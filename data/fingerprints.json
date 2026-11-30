@@ -1,285 +1,285 @@
 {
   "https://about.daangn.com/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
-    "hash": "c5d3f8e792d0b9a4a5df123a6f4de4565aea4ced1df73750ca572f744ce78af3",
+    "hash": "499cdee7ab837b2b86c62e4d34cee99669c965d32d60e3aff20de04c353d4faf",
     "status": 200
   },
   "https://about.google/company-info/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "b94ade5a7d8cb119aae831244f5553f1d1565ac582be37f1b93180a172e45ced",
     "status": 200
   },
   "https://about.google/company-info/philosophy/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "40e4d59d66f7cd1edb33d0356d531cbf1d42a0661966c3cd1aac1dd95aaee1f2",
     "status": 200
   },
   "https://amazon.jobs/content/en/how-we-hire/interview-loop": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
     "hash": "3d34098d750c05cf05ea975ded41797e659b0ab4736f31e7de0dee8d70418679",
     "status": 200
   },
   "https://careers.daangn.com/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
-    "hash": "928b73aa65d1f2cd6ad0d6ac29882f4c56b46d03f6db8f2f40be664f19fa0305",
+    "hash": "ba5c5d14c16177dc34fef7219c06090ed6a991bac9110e82f53c145f12ec2abb",
     "status": 200
   },
   "https://careers.daangn.com/culture/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "f2544167c2ca8700c24038ea4a59da6d40a06ee67612660d1f0c6b4084a9fde8",
     "status": 200
   },
   "https://careers.daangn.com/faq/%EC%A0%84%ED%98%95-%EA%B4%80%EB%A0%A8/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "f16e2f4f041ea7f94c5fa8b07d400741bd45e4d9143acf59cb48bccef88e74d9",
     "status": 200
   },
   "https://careers.daangn.com/faq/%EC%A7%80%EC%9B%90-%EA%B4%80%EB%A0%A8/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "fa6187e59aca5824439ed5bf14994b02b34e67bf7ffbf584e42c1baab19362ef",
     "status": 200
   },
   "https://careers.hootsuite.com/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "7de47e98adcdcdaed8fc0de2b1528fdfc3168f7f2c4d30b33d3e735e2668d4af",
     "status": 200
   },
   "https://careers.hootsuite.com/privacy-policy": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "169704ef3f54a33257d76254a0cd69fea68970636410561c172f9e6e18eef1ba",
     "status": 200
   },
   "https://careers.microsoft.com/v2/global/en/hiring-tips.html": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "bd6cf84a8cfad97688c0e0b80950c05ccafb1707a02ffb9e3fa2c69ca0ca46f3",
     "status": 200
   },
   "https://cohere.com/about": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
-    "hash": "47aa773e2282def7de673eff580f92225529514e07f72f1b449b7f68528b3959",
+    "hash": "8e1fa4c3fe8575295a021311b2daaaad9f384c8386188b382c272c18b34a894d",
     "status": 200
   },
   "https://cohere.com/careers": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
-    "hash": "561c4fa900977d73f600fd1d5b5a3e279cf53e45d67e8f56bcdd17b3b9cbb00a",
+    "hash": "9af08a852b68da962b7f003d16da40bc883afed73340b423288990d3b6b8e413",
     "status": 200
   },
   "https://images.nvidia.com/aem-dam/en-zz/Solutions/about-us/NVIDIA-Code-of-Conduct-External.pdf": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
-    "hash": "ab2b7c29e0fb6289ad88f4aed28a6a56fa04b71aaec526cd1ef47e74a4bf734d",
+    "hash": "17f2d1448d89483d42bd42a4931ae253c4d3249911846b56937607182c1ff5e1",
     "status": 200
   },
   "https://openai.com/about/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
-    "hash": "9bca545fc96be510e4a871baf533d9ca04ac777bafba398b98b42eeaab1fd443",
+    "hash": "214ad3cb14418415847989272ee5662cc3a10bf2c06c49be9e4554eeeb4e32d3",
     "status": 200
   },
   "https://openai.com/careers/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "c8bdee6ad28cefd6e2ecaaf6d65837ea91ded214dd541d01f8dba6a04fbffba5",
     "status": 200
   },
   "https://openai.com/interview-guide/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "71f51f157ce8971c169c3c6bd98ba21285a66f753f017c18ac8264bd6a09caba",
     "status": 200
   },
   "https://shopify.engineering/nail-your-technical-shopify-interview": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "2bda3092b4bfac4f547522e1e43333e4e80f60743d7bafeeaa1a7cca6306ed39",
     "status": 200
   },
   "https://stripe.com/careers": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
     "hash": "7b5bbceca8f721250ade0d8ae8b9c15c2dbd7c5e48e62f2df9fc6f7f3cc1123d",
     "status": 200
   },
   "https://stripe.com/careers/compatibility": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
     "hash": "ca22c293be5105e39fe14c16d779dad080813153b2319bdb0e9523094cf433be",
     "status": 200
   },
   "https://stripe.com/careers/search": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
-    "hash": "ea99bf1ef3236c69f455eb875ef96b10f94b02bc646bc392334c6e5e54ab6365",
+    "hash": "f4d7f522cf45c76ac3a04506eeb647586899f965fdf543f2996130384e609856",
     "status": 200
   },
   "https://support.google.com/googlecareers/answer/6095391": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "27e32ab3dc1d6c23fb2131b620958b33449deeb448e7a1d31f7f5f7389328e68",
     "status": 200
   },
   "https://toss.im/career/faq/302": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/faq/305": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/faq/306": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/faq/307": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/faq/313": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/faq/315": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://toss.im/career/joining-guide": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "1d1ae3fb79003e6b6e39aac6da38dc0cd050c408215201b7af80538071da86dc",
     "status": 200
   },
   "https://toss.im/company": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "d774ca83c5bfa7c6a2e05c118385a20ab54ad64846b89ace4c796a0a2bf9dbd1",
     "status": 200
   },
   "https://www.aboutamazon.com/about-us": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
-    "hash": "deab0ecdfe21a3f535457d064f9c27b468cce65ca8add8c805ac31d89e2709ac",
+    "hash": "e29b75278f6ed7bfd8a6dd140acd25407c77c7b93e87eac3fb43507b23beb400",
     "status": 200
   },
   "https://www.amazon.jobs/content/en/faq/application": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
     "hash": "2dfca6523109a104dfde077ea38e6aa178618b521ffc42b6d8597fcf2875e62c",
     "status": 200
   },
   "https://www.amazon.jobs/content/en/how-we-hire": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
     "hash": "246d4d6787069a1afb99f5943a955a16e19dbab4c9d3a3c9954627489b94ad84",
     "status": 200
   },
   "https://www.amazon.jobs/content/en/our-workplace/leadership-principles": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
     "hash": "913fc7585808fc87d38ee2e710bcb108db485ca550ae8521b12d5cfb5f23c5d2",
     "status": 200
   },
   "https://www.anthropic.com/candidate-ai-guidance": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "e30c9d88fda5e37c2bd6966eb2cfbf8ac86400773123b56cdea03b98c379eec2",
     "status": 200
   },
   "https://www.anthropic.com/careers": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "afe4dff2f7adda886d5113f17dcf5f6c630107ee5c26a9bdc40302ce2cda2e65",
     "status": 200
   },
   "https://www.anthropic.com/company": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "410040170362751473fc99df9a89b42445a1810d89513c0836894f94a65feb3f",
     "status": 200
   },
   "https://www.apple.com/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
-    "hash": "a8d672ec8b276bd7d96bbb6a97fa5fe53cabe2b1645444814cda9d9a3189d918",
+    "hash": "4245d83bc6e1910226c6fc86508f90e552715780ce9d8b925c2128ed6bf70727",
     "status": 200
   },
   "https://www.databricks.com/company/about-us": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "714088fe695c46d6221422d536687909cbd4453c3cbea1e9002a3e2ebf4550fb",
     "status": 200
   },
   "https://www.databricks.com/company/careers/culture": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "a483eb875bf6648fa25ff8fb6eba56fe66c65bc59caee8abb587cbbd6921b8a9",
     "status": 200
   },
   "https://www.databricks.com/company/careers/interview-prep": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "d4f3b27787a4434c5bf82e150198ea6ebe422d1e6a615c6697abad8c63fbbe8c",
     "status": 200
   },
   "https://www.google.com/about/careers/applications/how-we-hire/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "6b9c331e3740f013f32b8601be053ec97228df2738d2b8773a8ac725cf256377",
     "status": 200
   },
   "https://www.hootsuite.com/about": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "769ed477bcb6b77ea582ce4472906ae258cf090e869643dad13571780fefb815",
     "status": 200
   },
   "https://www.meta.com/about/company-info/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "cae495ed386f7c33b5c941bb86d767f6b1fd75891be8aef30580087239e30410",
     "status": 200
   },
   "https://www.metacareers.com/culture": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://www.metacareers.com/hiring-process/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "manual",
     "status": 200
   },
   "https://www.microsoft.com/en-us/about": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "3b980dd1d4077290a4710fac4327221d87272d88cae79a34ff67532f8e7c2a41",
     "status": 200
   },
   "https://www.nvidia.com/en-us/about-nvidia/careers/how-we-hire/": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "hash": "2a18d895700bc7576c5b43bef2cb80e03168c54e1b3cbb0d67fa57c9aadc5c13",
     "status": 200
   },
   "https://www.shopify.com/careers": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
-    "hash": "d4e21c67eae5922df9f25d2333cd539bc5055bc9cf895c48ce2c52ab699dddb9",
+    "hash": "03d8a4063cbac703b651722812b44eba49cd85d2009f04a16a27dbb9c36cc2d0",
     "status": 200
   },
   "https://www.shopify.com/careers/candidate-guide/ai-usage": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
     "hash": "8a50fae433e365d345bb5f8a8218a3f2e805f319a8192ae4e0ebd57a5dc0d1ba",
     "status": 200
   },
   "https://www.shopify.com/careers/candidate-guide/are-you-ready": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
     "hash": "2528240bbb64424ebbc9b2014a3be8b0faaa28710cf281861f661498f770b228",
     "status": 200
   },
   "https://www.shopify.com/careers/candidate-guide/world-view": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-16",
     "hash": "191932d0dde027e97c6be58cbf48c06d1fc15427d48f80f911d2b424327d7182",
     "status": 200
   },
   "https://www.shopify.com/careers/extraordinary": {
-    "checked": "2026-11-23",
+    "checked": "2026-11-30",
     "flaggedSince": "2026-11-23",
     "hash": "32a8fd8c798138031f99f759e5b47a963e82cde36890ed1850ff3dd064b60150",
     "status": 200
