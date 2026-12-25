@@ -208,7 +208,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 - **Links are taken apart and built again:** https, exact host, exact path. Whatever follows a `?` is dropped, except the board and the job number on Greenhouse's embed address, which are checked like the others. `start_fill` takes Ashby and Greenhouse. The lookups also take Lever. No address from the page is ever opened as it came.
 - **It connects only to** `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, with at most one request a second to each job board. It opens no port and has no background service.
 - **Programs are started with a fixed list of arguments,** never through a shell.
-- **At most one start a minute and ten a day.** The page says when the next one is possible.
+- **At most one start a minute and ten a day.** The page says when the next one is possible. The app may run two copies of the helper at once, so numbers and limits are claimed in the request folder and never counted in memory alone.
 - **No packages, no updating itself.** The files in the release are the files in this repository. With a lookup it also reads the newest version number from a small new file on our public site, and the page then says that a newer helper exists.
 - **It keeps little:** request and state files, readable by their owner only, and copies of the public dataset in the system's temporary folder, as the company lookup skill does.
 
@@ -312,7 +312,7 @@ Each is its own piece of work, in this order unless the maintainer says otherwis
 
 ## How we know it works
 
-- Helper tests feed it hostile input: look-alike hosts, links with odd characters or line breaks, unknown fields, too many jobs, a wrong count, a double press, the same request opened again, a replaced, a taken and an expired request, one job in several batches, a missing and an old skill. Tools, fields, labels and names are pinned by a test.
+- Helper tests feed it hostile input: look-alike hosts, links with odd characters or line breaks, unknown fields, too many jobs, a wrong count, a double press, the same request opened again, a replaced, a taken and an expired request, one job in several batches, a missing and an old skill. Tools, fields, labels and names are pinned by a test. Two copies started together make one request, and a message holding the rare line separator U+2028, which pasted text can contain, still gets its answer.
 - A test proves the helper reads and writes only in `requests/` and its own copies of the public dataset, and calls no host outside its four.
 - The page is tested with the helper connected, missing, installed but in the wrong view, too old, refused by the person and slow; as an owner, an editor and a viewer; and with every word in the state table, an unknown one included.
 - "Mark applied" is tested on jobs that moved on, were closed, were deleted or got another link meanwhile, and when one of several writes fails. The hand-over note is tested on a second computer, after a lost session, and after three weeks away.
