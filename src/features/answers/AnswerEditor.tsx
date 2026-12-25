@@ -22,7 +22,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   const { repo, caps } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const toast = useToast();
   const sampleCap = useCapability(caps.sample);
@@ -47,7 +47,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   const remove = async () => {
     if (used.length) return;
     const ok = await confirm({ title: `Delete "${answer.title}"?`, message: "This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("answers", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("answers", id)))) onClose();
   };
   return (
     <Drawer open wide title={answer.title} onClose={onClose}

@@ -8,7 +8,7 @@ import { useConfirm } from "../../ui/Confirm";
 import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsent } from "../../ui/useUnsent";
+import { useUnsentHere } from "../../ui/useUnsent";
 import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
 import { PickListEditor } from "./PickListEditor";
@@ -17,9 +17,9 @@ import { StorageMeter } from "./StorageMeter";
 export function SettingsPage() {
   const { repo } = useApp();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
-  const [fx, setFx, sendFx] = useUnsent("new exchange rate", { currency: "", rate: "" });
+  const [fx, setFx, sendFx] = useUnsentHere("new exchange rate", { currency: "", rate: "" });
   const [fxError, setFxError] = useState<string | null>(null);
   const w = settings.priorityWeights;
 
@@ -44,7 +44,7 @@ export function SettingsPage() {
     });
   const reset = async () => {
     const ok = await confirm({ title: "Reset settings?", message: "Pick lists, weights, rates and cadence return to defaults. Your records are untouched.", confirmLabel: "Reset", typed: "RESET" });
-    if (ok) void run(() => repo.saveSettings(defaultSettings(settings.homeTz, nowIso())));
+    if (ok) void erase(() => repo.saveSettings(defaultSettings(settings.homeTz, nowIso())));
   };
 
   return (

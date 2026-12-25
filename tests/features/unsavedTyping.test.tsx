@@ -320,3 +320,73 @@ describe("closing a drawer with Escape", () => {
     await waitFor(async () => expect((await read(db, "companies/co_1")).hq).toBe("Toronto"));
   });
 });
+
+describe("deleting a record with something in it that is not saved", () => {
+  /** What is typed in a field, or in the box for a tag, and never saved. */
+  const kinds: [string, string, string, Record<string, string>][] = [
+    ["applications/app_1", "Delete application", "Team", { "Applied on": "0202-01-01", Tags: "remote" }],
+    ["companies/co_2", "Delete company", "HQ", { Name: "", "Tech stack": "Go" }],
+    ["contacts/ct_1", "Delete contact", "Title", { Name: "", "Last contacted": "0202-01-01" }],
+    ["interviews/iv_1", "Delete round", "Location", { "Thank-you sent on": "0202-01-01" }],
+    ["assets/as_1", "Delete asset", "Version", { Name: "" }],
+    ["answers/an_1", "Delete answer", "Question it answers", { Title: "", Tags: "teamwork" }],
+    ["prep/pr_1", "Delete prep item", "Source URL", { Title: "", Patterns: "graphs" }],
+  ];
+  const toasts = () => [...document.querySelectorAll(".toast")].map((t) => t.textContent);
+  const type = (label: string, value: string) => fireEvent.change(input(label), { target: { value } });
+  /** Like the platform, takes a record off the page before its delete has landed when `atOnce`, and puts it back when that fails. */
+  function heldDelete(db: Db, atOnce: boolean) {
+    let answer: (ok: boolean) => void = () => {};
+    const wrapped = { ...db, doc: (path: string) => ({ ...db.doc(path), delete: async () => {
+      const before = await read(db, path);
+      if (atOnce) await db.doc(path).delete();
+      if (await new Promise<boolean>((resolve) => { answer = resolve; })) return db.doc(path).delete();
+      if (atOnce) await put(db, path, before);
+      throw { code: "invalid_argument", message: "" };
+    } }) } as Db;
+    return { wrapped, answer: (ok: boolean) => act(async () => { answer(ok); await new Promise((r) => setTimeout(r, 0)); }) };
+  }
+  async function deleting(path: string, button: string, label: string, more: Record<string, string>, atOnce: boolean) {
+    const db = await seeded();
+    const held = heldDelete(db, atOnce);
+    const slow = heldDb(held.wrapped);
+    await show(slow.db, `#/${path}`);
+    type(label, "only typed");
+    fireEvent.blur(input(label));
+    await act(() => slow.release(false));
+    expect(toasts()).toHaveLength(1);
+    for (const [other, text] of Object.entries(more)) type(other, text);
+    fireEvent.click(screen.getByText(button, { selector: "button" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Delete", { selector: "button" })); });
+    return { db, slow, ...held };
+  }
+
+  it.each(kinds.flatMap((kind) => [false, true].map((atOnce) => [...kind, atOnce] as const)))("%s: says nothing more, with %s and %s, %o, atOnce %s", async (path, button, label, more, atOnce) => {
+    const { db, slow, answer } = await deleting(path, button, label, more, atOnce);
+    await answer(true);
+    await waitFor(() => expect(drawer()).toBeNull());
+    await act(slow.release);
+    expect((await db.doc(path).get()).exists).toBe(false);
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it.each([false, true])("keeps or saves it when the delete fails, atOnce %s", async (atOnce) => {
+    const { db, slow, answer } = await deleting("contacts/ct_1", "Delete contact", "Title", {}, atOnce);
+    await answer(false);
+    expect(toasts()).toHaveLength(2);
+    if (!atOnce) {
+      expect(input("Title").value).toBe("only typed");
+      fireEvent.blur(input("Title"));
+    }
+    await act(slow.release);
+    expect((await read(db, "contacts/ct_1")).title).toBe("only typed");
+  });
+
+  it("still says so when it was somebody else who deleted the record", async () => {
+    const db = await seeded();
+    await show(db, "#/contacts/ct_1");
+    type("Title", "only typed");
+    await act(() => db.doc("contacts/ct_1").delete());
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+  });
+});

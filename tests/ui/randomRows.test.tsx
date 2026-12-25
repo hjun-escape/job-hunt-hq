@@ -9,9 +9,8 @@ import { createStore, useStoreState, type Store } from "../../src/store/store";
 import { startSync } from "../../src/store/sync";
 import { RowsEditor } from "../../src/ui/RowsEditor";
 import { ToastContext } from "../../src/ui/Toast";
-import { DraftPlace } from "../../src/ui/useDraft";
 import { useSaver } from "../../src/ui/useSaver";
-import { createUnsent, UnsentContext } from "../../src/ui/useUnsent";
+import { createUnsent, DraftPlace, UnsentContext } from "../../src/ui/useUnsent";
 import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";

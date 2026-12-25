@@ -16,7 +16,7 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const [preview, setPreview] = useState(false);
   const item = state.prep[id];
@@ -27,7 +27,7 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const patch = (p: PrepPatch) => run(() => (typeof p === "function" ? repo.modify("prep", id, p) : repo.update("prep", id, p)));
   const remove = async () => {
     const ok = await confirm({ title: `Delete "${item.title}"?`, message: "Its notes are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("prep", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("prep", id)))) onClose();
   };
   return (
     <Drawer open title={item.title} onClose={onClose}

@@ -230,10 +230,27 @@ describe("SettingsPage", () => {
       window.location.hash = "#/settings";
       render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db) }} />);
       await screen.findByRole("heading", { name: "Settings" });
-      const lists = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists;
+      const stored = async () => (await db.doc("settings/main").get()).data() as unknown as Settings;
+      const lists = async () => (await stored()).pickLists;
       const status = async (id: string) => (await lists()).statuses.find((s) => s.id === id);
-      return { slow, settings, write, lists, status };
+      return { db, slow, settings, write, stored, lists, status };
     }
+    const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
+    const toasts = () => [...document.querySelectorAll(".toast")].map((t) => t.textContent);
+    const showing = () => screen.getByLabelText<HTMLSelectElement>("List").value;
+    /** Types in a box, leaves it, and lets that save fail. */
+    const failing = async (slow: Awaited<ReturnType<typeof show>>["slow"], label: string, value: string) => {
+      type(label, value);
+      fireEvent.blur(box(label));
+      await act(() => slow.release(false));
+      expect(box(label).value).toBe(value);
+    };
+    const confirm = (word: string, button: string) => {
+      const dialog = screen.getByRole("alertdialog");
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: word } });
+      return act(async () => { fireEvent.click(within(dialog).getByText(button, { selector: "button" })); });
+    };
+    const reset = () => { press("Reset settings to defaults"); return confirm("RESET", "Reset"); };
 
     it("keeps a label that could not be saved, also after another page was open, and tries it again", async () => {
       const { slow, status } = await show();
@@ -284,6 +301,148 @@ describe("SettingsPage", () => {
       fireEvent.blur(box("Rank applied"));
       await act(slow.release);
       expect((await status("applied"))?.stageRank).toBe(7);
+    });
+
+    it("forgets what was not saved once the settings have been reset, so that leaving does not undo it", async () => {
+      const { slow, stored, status } = await show();
+      await failing(slow, "Desire weight", "0.9");
+      await failing(slow, "Rank applied", "7");
+      type("Label applied", "Offer");
+      fireEvent.blur(box("Label applied"));
+      expect(toasts().at(-1)).toMatch(/already exists/);
+      type("New entry", "Take-home");
+      type("Currency code", "usd");
+      const before = toasts().length;
+      await reset();
+      type("Follow-up cadence (days)", "10");
+      await act(slow.release);
+      expect(["Desire weight", "Rank applied", "Label applied", "New entry", "Currency code"].map((label) => box(label).value)).toEqual(["0.4", "3", "Applied", "", ""]);
+      expect(screen.queryByText("Not saved yet.")).toBeNull();
+      await go("#/");
+      await act(slow.release);
+      expect((await stored()).priorityWeights.desire).toBe(0.4);
+      // Typed after the person had confirmed, so it is newer than the reset.
+      expect((await stored()).followUpCadenceDays).toBe(10);
+      expect(await status("applied")).toMatchObject({ label: "Applied", stageRank: 3 });
+      expect(toasts()).toHaveLength(before);
+    });
+
+    it("does not undo a reset that is still on its way when the page is left", async () => {
+      const { slow, stored } = await show();
+      await failing(slow, "Desire weight", "0.9");
+      await reset();
+      type("Display currency", "eur");
+      await go("#/");
+      await act(slow.release);
+      await act(slow.release);
+      await act(slow.release);
+      expect(await stored()).toMatchObject({ displayCurrency: "EUR", priorityWeights: { desire: 0.4 } });
+    });
+
+    it("keeps what was not saved when the reset fails, and saves what was finished meanwhile", async () => {
+      const { slow, stored } = await show();
+      await failing(slow, "Desire weight", "0.9");
+      type("New entry", "Take-home");
+      await reset();
+      type("Display currency", "eur");
+      fireEvent.blur(box("Display currency"));
+      await act(() => slow.release(false));
+      expect(["Desire weight", "New entry", "Display currency"].map((label) => box(label).value)).toEqual(["0.9", "Take-home", "eur"]);
+      await act(slow.release);
+      expect((await stored()).displayCurrency).toBe("EUR");
+      await go("#/");
+      await act(slow.release);
+      expect((await stored()).priorityWeights.desire).toBe(0.9);
+    });
+
+    it("forgets what was not saved of all that a full restore has replaced, and of nothing else", async () => {
+      const { db, slow, settings, stored } = await show();
+      const app = (id: string) => buildApplication({ companyId: "co_1", title: id, countryId: "CA", channelId: "linkedin", statusId: "applied" }, id, NOW);
+      const phones = (value: string) => ({ ...defaultProfile(NOW), phones: [{ label: "CA", value }] });
+      const put = (path: string, doc: object) => act(() => db.doc(path).set(doc as Record<string, unknown>));
+      const note = async (id: string, text?: string) => {
+        await go(`#/applications/${id}`);
+        fireEvent.click(screen.getByText("Activity", { selector: "[role=tab]" }));
+        if (text) type("New note", text);
+        return box("New note").value;
+      };
+      for (const id of ["app_1", "app_2"]) await put(`applications/${id}`, app(id));
+      await put("profile/main", phones("111"));
+      await note("app_1", "half a note");
+      await go("#/contacts");
+      type("New contact name", "Robin Vale");
+      await go("#/profile");
+      type("Phone numbers 1 Number", "222");
+      await put("profile/main", phones("333"));
+      expect(document.body.textContent).toContain('Not saved: "222"');
+      await go("#/settings");
+      await failing(slow, "Display currency", "eur");
+
+      const backup = buildBackup({ settings, profile: phones("111"), applications: { app_1: app("app_1") }, companies: {}, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} }, NOW);
+      fireEvent.change(box("Restore from backup"), { target: { files: [new File([JSON.stringify(backup)], "good.json", { type: "application/json" })] } });
+      await screen.findByText(/good\.json/);
+      fireEvent.click(box("Replace everything"));
+      press("Restore");
+      await confirm("REPLACE", "Replace");
+      await go("#/");
+      for (let i = 0; i < 4; i++) await act(slow.release);
+      expect(toasts().at(-1)).toBe("Restored 3 documents and deleted 1.");
+      await act(slow.release);
+      expect((await stored()).displayCurrency).toBe("CAD");
+      await go("#/profile");
+      expect(document.body.textContent).not.toContain("Not saved");
+      expect(await note("app_1")).toBe("");
+      await go("#/contacts");
+      expect(box("New contact name").value).toBe("Robin Vale");
+    });
+
+    it("brings a new entry that could not be saved back with its own list", async () => {
+      const { slow, lists } = await show();
+      const list = (name: string) => fireEvent.change(screen.getByLabelText("List"), { target: { value: name } });
+      type("New entry", "Take-home");
+      press("Add");
+      list("countries");
+      await act(() => slow.release(false));
+      expect([showing(), box("New entry").value]).toEqual(["statuses", "Take-home"]);
+      press("Add");
+      expect(showing()).toBe("statuses");
+      await act(slow.release);
+      const labels = async () => { const { statuses, countries } = await lists(); return [statuses, countries].map((its) => its.some((e) => e.label === "Take-home")); };
+      expect(await labels()).toEqual([true, false]);
+      expect([showing(), box("New entry").value]).toEqual(["statuses", ""]);
+      // Someone who changes the list themselves means the entry for that one.
+      type("New entry", "Japan");
+      list("countries");
+      expect([showing(), box("New entry").value]).toEqual(["countries", "Japan"]);
+      press("Add");
+      await act(() => slow.release(false));
+      expect([showing(), box("New entry").value]).toEqual(["countries", "Japan"]);
+      press("Add");
+      await act(slow.release);
+      expect((await lists()).countries.at(-1)?.label).toBe("Japan");
+      expect(showing()).toBe("countries");
+    });
+
+    it("says that a label was not saved when its entry has been removed elsewhere", async () => {
+      const { slow, settings, write, status } = await show();
+      type("Label ghosted", "Never answered");
+      const statuses = settings.pickLists.statuses.filter((s) => s.id !== "ghosted");
+      await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+      await act(slow.release);
+      expect(toasts()).toEqual(['"Never answered" was not saved: its entry has been removed from the list.']);
+      expect(document.body.textContent).not.toContain("Saved");
+      expect(await status("ghosted")).toBeUndefined();
+    });
+
+    it("says nothing about a label that was not saved when its entry is deleted here", async () => {
+      const { slow, status } = await show();
+      await failing(slow, "Label ghosted", "Never answered");
+      const before = toasts().length;
+      fireEvent.click(screen.getByLabelText("Delete ghosted"));
+      await act(slow.release);
+      await act(slow.release);
+      expect(await status("ghosted")).toBeUndefined();
+      expect(toasts()).toHaveLength(before);
     });
   });
 

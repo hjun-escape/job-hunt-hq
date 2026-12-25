@@ -21,7 +21,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
   const settings = useSettings();
   const assets = useCapability(caps.assets);
   const downloads = useCapability(caps.downloads);
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const toast = useToast();
   const [problem, setProblem] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
     const ok = await confirm({ title: `Delete ${asset.name}?`, message: asset.file ? "Its file is deleted from storage too. This cannot be undone." : "This cannot be undone.", confirmLabel: "Delete" });
     if (!ok) return;
     const file = asset.file;
-    if (!(await run(() => repo.remove("assets", id)))) return;
+    if (!(await erase(() => repo.remove("assets", id)))) return;
     if (file) {
       try { await assets?.delete(file.assetId); } catch { toast.show("The record was deleted but storage could not delete its file yet.", "error"); }
     }

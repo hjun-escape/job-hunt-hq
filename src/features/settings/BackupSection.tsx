@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { saveText } from "../../capabilities/downloads";
-import { buildBackup, planRestore, validateBackup, type Backup, type RestoreMode } from "../../domain/backup";
+import { buildBackup, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
 import { nowIso } from "../../domain/ids";
 import { COLLECTIONS, type CollectionName } from "../../domain/types";
@@ -10,6 +10,7 @@ import { useCapability } from "../../store/useCapability";
 import { useConfirm } from "../../ui/Confirm";
 import { Field } from "../../ui/fields";
 import { useToast } from "../../ui/Toast";
+import { UnsentContext } from "../../ui/useUnsent";
 
 const LABELS: Record<CollectionName, string> = { applications: "Applications", companies: "Companies", contacts: "Contacts", assets: "Assets", answers: "Answers", interviews: "Interviews", prep: "Prep" };
 
@@ -22,6 +23,8 @@ async function readFileText(file: File): Promise<string> {
     r.readAsText(file);
   });
 }
+/** The place in the app of what this step writes or deletes. */
+const placeOf = (step: RestoreStep) => ("collection" in step ? `/${step.collection}/${step.kind === "delete" ? step.id : step.doc.id}` : `/${step.kind}`);
 const summary = (b: Backup) => COLLECTIONS.map((c) => `${(b[c] as unknown[]).length} ${c}`).join(", ");
 
 export function BackupSection() {
@@ -32,6 +35,7 @@ export function BackupSection() {
   const profile = useProfile();
   const toast = useToast();
   const confirm = useConfirm();
+  const unsent = useContext(UnsentContext);
   const [csvCollection, setCsvCollection] = useState<CollectionName>("applications");
   const [pending, setPending] = useState<{ backup: Backup; fileName: string } | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
@@ -79,7 +83,9 @@ export function BackupSection() {
     setBusy(true);
     setProgress({ done: 0, total: steps.length });
     try {
-      const r = await runRestore(repo, steps, { onProgress: setProgress });
+      const restoring = runRestore(repo, steps, { onProgress: setProgress });
+      if (mode === "replace") unsent.erase(steps.map(placeOf), restoring.then((r) => r.written + r.deleted, () => 0));
+      const r = await restoring;
       if (r.stopped === "quota_exceeded") toast.show(`Storage is full: wrote ${r.written} of ${writes} documents before stopping.`, "error");
       else if (r.stopped === "error") toast.show(`Restore stopped after ${r.written} of ${writes} documents: ${r.error}`, "error");
       else toast.show(`Restored ${r.written} documents${r.deleted ? ` and deleted ${r.deleted}` : ""}.`, "success");

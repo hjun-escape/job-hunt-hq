@@ -3,13 +3,13 @@ import type { Application } from "../../domain/types";
 import { useApp, useSettings } from "../../store/context";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, useUnsentHere } from "../../ui/useUnsent";
 
 export function ActivityTab({ app }: { app: Application }) {
   const { repo } = useApp();
   const settings = useSettings();
   const { run, status } = useSaver();
-  const [note, setNote, sendNote] = useUnsent(`note ${app.id}`, "");
+  const [note, setNote, sendNote] = useUnsentHere("note", "");
   const label = (id?: string) => settings.pickLists.statuses.find((s) => s.id === id)?.label ?? id ?? "";
   const add = () => {
     if (note.trim()) sendNote((text) => run(() => repo.logActivity(app.id, { type: "note", text: text.trim() })));

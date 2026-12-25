@@ -5,9 +5,9 @@ import { adoptRows, newKey, rowKeys, withKeys } from "../store/rowKeys";
 import { copyText } from "./copyText";
 import { DateField, SelectField, TextField } from "./fields";
 import { ToastContext } from "./Toast";
-import { DraftPlace, type CommitOutcome } from "./useDraft";
+import type { CommitOutcome } from "./useDraft";
 import { NothingSaved } from "./useSaver";
-import { useUnsent } from "./useUnsent";
+import { DraftPlace, useUnsentHere } from "./useUnsent";
 
 export type RowsColumn<T> =
   | { key: keyof T & string; label: string; type?: "text" | "date"; placeholder?: string }
@@ -32,7 +32,7 @@ interface Props<T extends object> {
 export function RowsEditor<T extends object>({ label, rows, columns, blank, onChange, disabled, addLabel = "Add row", rowLabel }: Props<T>) {
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
-  const [lost, setLost] = useUnsent<Record<string, { text: string; cell: string }>>(place === null ? null : `${place} ${label} not saved`, {});
+  const [lost, setLost] = useUnsentHere<Record<string, { text: string; cell: string }>>(`${label} not saved`, {});
   const shown = useRef(rows);
   // Lists of the store have their keys. A parent may also pass new ones of its own.
   const keysOf = (now: T[]) => { adoptRows(shown.current, now); return rowKeys(now); };

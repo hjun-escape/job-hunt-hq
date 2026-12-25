@@ -1,8 +1,7 @@
-import { useContext } from "react";
 import { newId } from "../../domain/ids";
 import type { ChecklistItem } from "../../domain/types";
-import { DraftPlace, type CommitOutcome } from "../../ui/useDraft";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import type { CommitOutcome } from "../../ui/useDraft";
+import { isEnter, useUnsentHere } from "../../ui/useUnsent";
 
 interface Props {
   items: ChecklistItem[];
@@ -12,8 +11,7 @@ interface Props {
 }
 
 export function ChecklistEditor({ items, onChange, disabled }: Props) {
-  const place = useContext(DraftPlace);
-  const [draft, setDraft, sendDraft] = useUnsent(place === null ? null : `${place} checklist item`, "");
+  const [draft, setDraft, sendDraft] = useUnsentHere("checklist item", "");
   const add = () => {
     if (!draft.trim()) return;
     sendDraft((text) => {

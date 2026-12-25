@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { StrictMode, useLayoutEffect, type ComponentType, type ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateField, NumberField, TextArea, TextField } from "../../src/ui/fields";
-import { DraftPlace } from "../../src/ui/useDraft";
+import { createUnsent, DraftPlace, UnsentContext } from "../../src/ui/useUnsent";
 import { ToastProvider } from "../../src/ui/Toast";
 
 interface FieldProps {
@@ -370,6 +370,28 @@ describe("a field that leaves the screen while someone is typing in it", () => {
     type("");
     rerender(page(null, {}));
     expect(screen.getByRole("status").textContent).toBe('What you typed in "Team" was not saved.');
+  });
+
+  it("lets go of what was typed before its record was replaced, and of nothing typed since", async () => {
+    const typedIn = vi.fn(async () => true);
+    const unsent = createUnsent();
+    let finish: (count: number) => void = () => {};
+    const replace = () => unsent.erase(["/other"], new Promise((resolve) => { finish = resolve; }));
+    const { rerender } = render(<UnsentContext value={unsent}>{page("other", { other: typedIn })}</UnsentContext>);
+    for (const done of [() => {}, () => fireEvent.blur(box())]) {
+      type("typed");
+      replace();
+      done();
+      expect(box().value).toBe("typed");
+      await act(async () => finish(1));
+      expect(box().value).toBe("other");
+    }
+    replace();
+    type("typed since");
+    await act(async () => finish(1));
+    expect(box().value).toBe("typed since");
+    rerender(<UnsentContext value={unsent}>{page(null, {})}</UnsentContext>);
+    expect(typedIn.mock.calls).toEqual([["typed since"]]);
   });
 
   it("does not save when strict mode takes the field off the screen and puts it back to check it", () => {

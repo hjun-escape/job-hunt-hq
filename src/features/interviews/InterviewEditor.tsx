@@ -17,7 +17,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const iv = state.interviews[id];
   if (!iv) return <Drawer open title="Round not found" onClose={onClose}><p className="muted">This interview round no longer exists.</p></Drawer>;
@@ -34,7 +34,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
   const roundLabel = pl.roundTypes.find((r) => r.id === iv.roundTypeId)?.label ?? iv.roundTypeId;
   const remove = async () => {
     const ok = await confirm({ title: `Delete this ${roundLabel} round?`, message: "Its notes and checklist are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("interviews", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("interviews", id)))) onClose();
   };
   return (
     <Drawer open wide onClose={onClose}

@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useContext, useLayoutEffect, useState } from "react";
 import { addEntry, moveEntry, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, updateEntry } from "../../domain/pickLists";
 import type { ColorToken, PickEntry, PickListName, StatusEntry } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
-import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { NothingSaved, useSaver } from "../../ui/useSaver";
+import { DraftPlace, isEnter, useUnsent, useUnsentHere } from "../../ui/useUnsent";
 
 const COLORS: ColorToken[] = ["gray", "blue", "purple", "green", "red", "amber"];
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
@@ -15,11 +15,14 @@ export function PickListEditor() {
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
+  const place = useContext(DraftPlace);
   const toast = useToast();
-  const [label, setLabel, sendLabel] = useUnsent("new pick list entry", "");
-  // Kept with the label, which would otherwise come back next to another list than it was typed for.
   const [name, setName] = useUnsent<PickListName>("pick list", "statuses");
+  const [typed, setTyped, sendTyped] = useUnsentHere<{ label: string; list: PickListName } | null>("new entry", null);
+  const label = typed?.label ?? "";
+  // An entry that could not be saved comes back with the list it was typed for.
+  useLayoutEffect(() => { if (typed) setName(typed.list); }, [typed]);
   const [addError, setAddError] = useState<string | null>(null);
   const list = settings.pickLists[name] as PickEntry[];
   const used = referencedPickIds(state, name);
@@ -30,9 +33,13 @@ export function PickListEditor() {
   /** Applies `fn` to this list as it stands at write time, inside the settings singleton's
    * write chain -- so switching lists (or two edits landing close together) never clobbers a
    * sibling list or a sibling edit with a copy of settings read before either write settled. */
-  const commit = (fn: (current: PickEntry[]) => PickEntry[]) =>
-    run(() => repo.modifySettings((cur) => ({ pickLists: { ...cur.pickLists, [name]: fn(cur.pickLists[name] as PickEntry[]) } })));
-  const editStatus = (id: string, patch: Partial<Omit<StatusEntry, "id">>) => commit((curList) => updateEntry(curList as StatusEntry[], id, patch));
+  const write = (fn: (current: PickEntry[]) => PickEntry[]) =>
+    repo.modifySettings((cur) => ({ pickLists: { ...cur.pickLists, [name]: fn(cur.pickLists[name] as PickEntry[]) } }));
+  const commit = (fn: (current: PickEntry[]) => PickEntry[]) => run(() => write(fn));
+  const edit = (id: string, patch: Partial<Omit<StatusEntry, "id">>) => commit((curList) => {
+    if (!curList.some((e) => e.id === id)) throw new NothingSaved(`${patch.label ? `"${patch.label}"` : "Your change"} was not saved: its entry has been removed from the list.`);
+    return updateEntry(curList as StatusEntry[], id, patch);
+  });
 
   const add = () => {
     const text = label.trim();
@@ -48,7 +55,7 @@ export function PickListEditor() {
     // slugId/stageRank are computed inside the updater, from the list as it stands at write
     // time -- not the rendered `list` -- so two concurrent adds never generate the same id
     // or stageRank from a copy of the list read before the other's write settled.
-    sendLabel(() => commit((curList) => {
+    sendTyped(() => commit((curList) => {
       const id = slugId(text, curList);
       const entry = isStatus
         ? { id, label: text, color: "gray" as const, group: "open" as const, stageRank: Math.max(0, ...(curList as StatusEntry[]).filter((s) => s.group === "open").map((s) => s.stageRank)) + 1 }
@@ -62,13 +69,17 @@ export function PickListEditor() {
       <div className="toolbar">
         <label className="field">
           <span className="field-label">List</span>
-          <select value={name} onChange={(e) => setName(e.target.value as PickListName)}>
+          <select value={name} onChange={(e) => {
+            const chosen = e.target.value as PickListName;
+            setName(chosen);
+            setTyped((now) => now && { ...now, list: chosen });
+          }}>
             {NAMES.map((n) => <option key={n} value={n}>{PICK_LIST_LABELS[n]}</option>)}
           </select>
         </label>
         <label className="field">
           <span className="field-label">New entry</span>
-          <input value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
+          <input value={label} placeholder="Label" onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
         <button type="button" className="btn primary" onClick={add} disabled={repo.readOnly}>Add</button>
         <SaveIndicator status={status} />
@@ -87,56 +98,58 @@ export function PickListEditor() {
             {list.map((e, i) => {
               const s = e as StatusEntry;
               const inUse = used.has(e.id);
+              const row = `${place} ${name} ${e.id}`;
               return (
-                <tr key={`${name}:${e.id}`}>
-                  <td>
-                    {/* Lists share ids, so an unfinished save is remembered with the list's name. */}
-                    <TextField inTable label={`Label ${e.id}`} draftName={`${name} label ${e.id}`} value={e.label}
-                      onCommit={(text) => {
-                        // Renaming a row is a separate action from the "New entry" add flow above;
-                        // clear any stale add-error so it doesn't linger alongside this row's own feedback.
-                        setAddError(null);
-                        const v = text.trim();
-                        if (!v) return false;
-                        if (clash(list, v, e.id)) {
-                          toast.show(`An entry labelled "${v}" already exists in this list.`, "error");
-                          return false;
-                        }
-                        return commit((curList) => updateEntry(curList, e.id, { label: v }));
-                      }} />
-                  </td>
-                  <td>
-                    <select aria-label={`Color ${e.id}`} value={e.color ?? "gray"} onChange={(ev) => void commit((curList) => updateEntry(curList, e.id, { color: ev.target.value as ColorToken }))}>
-                      {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </td>
-                  {isStatus ? (
-                    <>
-                      <td>
-                        <select aria-label={`Group ${e.id}`} value={s.group} onChange={(ev) => void editStatus(e.id, { group: ev.target.value as StatusEntry["group"] })}>
-                          <option value="open">open</option><option value="won">won</option><option value="lost">lost</option>
-                        </select>
-                      </td>
-                      <td>
-                        <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} onCommit={(n) => (n === null ? false : editStatus(e.id, { stageRank: n }))} />
-                      </td>
-                    </>
-                  ) : null}
-                  <td><input type="checkbox" aria-label={`Archive ${e.id}`} checked={!!e.archived} onChange={(ev) => void commit((curList) => updateEntry(curList, e.id, { archived: ev.target.checked }))} /></td>
-                  <td>
-                    {/* Locate the entry by id inside the updater, not by its rendered index `i`:
-                        a click applied after a sibling move already shifted this list would
-                        otherwise swap whatever now sits at index `i`, silently undoing or
-                        misapplying the move. */}
-                    <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={i === 0} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1))}>↑</button>
-                    <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
-                  </td>
-                  <td>
-                    <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || repo.readOnly}
-                      title={inUse ? "In use by existing records; archive it instead" : "Delete"}
-                      onClick={() => void commit((curList) => removeEntry(curList, e.id))}>Delete</button>
-                  </td>
-                </tr>
+                <DraftPlace key={row} value={row}>
+                  <tr>
+                    <td>
+                      <TextField inTable label={`Label ${e.id}`} value={e.label}
+                        onCommit={(text) => {
+                          // Renaming a row is a separate action from the "New entry" add flow above;
+                          // clear any stale add-error so it doesn't linger alongside this row's own feedback.
+                          setAddError(null);
+                          const v = text.trim();
+                          if (!v) return false;
+                          if (clash(list, v, e.id)) {
+                            toast.show(`An entry labelled "${v}" already exists in this list.`, "error");
+                            return false;
+                          }
+                          return edit(e.id, { label: v });
+                        }} />
+                    </td>
+                    <td>
+                      <select aria-label={`Color ${e.id}`} value={e.color ?? "gray"} onChange={(ev) => void edit(e.id, { color: ev.target.value as ColorToken })}>
+                        {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </td>
+                    {isStatus ? (
+                      <>
+                        <td>
+                          <select aria-label={`Group ${e.id}`} value={s.group} onChange={(ev) => void edit(e.id, { group: ev.target.value as StatusEntry["group"] })}>
+                            <option value="open">open</option><option value="won">won</option><option value="lost">lost</option>
+                          </select>
+                        </td>
+                        <td>
+                          <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} onCommit={(n) => (n === null ? false : edit(e.id, { stageRank: n }))} />
+                        </td>
+                      </>
+                    ) : null}
+                    <td><input type="checkbox" aria-label={`Archive ${e.id}`} checked={!!e.archived} onChange={(ev) => void edit(e.id, { archived: ev.target.checked })} /></td>
+                    <td>
+                      {/* Locate the entry by id inside the updater, not by its rendered index `i`:
+                          a click applied after a sibling move already shifted this list would
+                          otherwise swap whatever now sits at index `i`, silently undoing or
+                          misapplying the move. */}
+                      <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={i === 0} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1))}>↑</button>
+                      <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
+                    </td>
+                    <td>
+                      <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || repo.readOnly}
+                        title={inUse ? "In use by existing records; archive it instead" : "Delete"}
+                        onClick={() => void erase(() => write((curList) => removeEntry(curList, e.id)), row)}>Delete</button>
+                    </td>
+                  </tr>
+                </DraftPlace>
               );
             })}
           </tbody>

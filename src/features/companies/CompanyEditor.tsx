@@ -5,7 +5,7 @@ import { Drawer } from "../../ui/Drawer";
 import { Field, TagInput, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsent } from "../../ui/useUnsent";
+import { useUnsentHere } from "../../ui/useUnsent";
 
 const isSafeUrl = (u: string) => /^https?:\/\//i.test(u);
 
@@ -13,9 +13,9 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
-  const [newSource, setNewSource, sendSource] = useUnsent(`new source ${id}`, { label: "", url: "" });
+  const [newSource, setNewSource, sendSource] = useUnsentHere("new source", { label: "", url: "" });
   const company = state.companies[id];
   const ro = repo.readOnly;
 
@@ -41,7 +41,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   const remove = async () => {
     if (linked.length || contacts.length) return;
     const ok = await confirm({ title: `Delete ${company.name}?`, message: "Notes and sponsorship info on this company are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("companies", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("companies", id)))) onClose();
   };
   const deleteBlockedBy = [linked.length ? "applications" : null, contacts.length ? "contacts" : null].filter(Boolean).join(" and ");
 

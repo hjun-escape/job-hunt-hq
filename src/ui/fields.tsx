@@ -1,10 +1,10 @@
-import { useContext, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { rawDate } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
 import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
 import { boxDate, useDateDraft } from "./useDateDraft";
-import { DraftPlace, NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
-import { isEnter, useUnsent } from "./useUnsent";
+import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { isEnter, useUnsentHere } from "./useUnsent";
 
 /** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. */
 export function Field({ label, children, hint, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; htmlFor?: string; inTable?: boolean }) {
@@ -205,8 +205,7 @@ interface TagProps {
 export function TagInput({ label, value, onChange, placeholder = "Add and press Enter", suggestions, disabled }: TagProps) {
   const id = useId();
   const listId = useId();
-  const place = useContext(DraftPlace);
-  const [draft, setDraft, sendDraft] = useUnsent(place === null ? null : `${place} ${label}`, "");
+  const [draft, setDraft, sendDraft] = useUnsentHere(label, "");
   /** The person has typed since this box came on screen or last sent a tag. */
   const typed = useRef(false);
   const add = () => {

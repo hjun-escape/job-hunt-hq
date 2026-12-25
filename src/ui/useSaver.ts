@@ -1,9 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { useToast } from "./Toast";
+import { DraftPlace, UnsentContext } from "./useUnsent";
 
 export type SaveStatus = "idle" | "saving" | "saved" | "failed";
 
-/** Thrown by a save that finds nothing left to write to, when the page itself says what was not saved. */
+/** Thrown by a save that finds nothing left to write to. Without a message, the page itself says what was not saved. */
 export class NothingSaved extends Error {}
 
 /** Runs a write, tracks its status for an indicator, and toasts failures with the repository's message. */
@@ -24,17 +25,24 @@ export function useSaver() {
         timer.current = setTimeout(() => setStatus("idle"), 1500);
         return true;
       } catch (e) {
-        if (e instanceof NothingSaved) setStatus("idle");
-        else {
-          setStatus("failed");
-          toast.show(e instanceof Error ? e.message : "Could not save.", "error");
-        }
+        setStatus(e instanceof NothingSaved ? "idle" : "failed");
+        const message = e instanceof Error ? e.message : "Could not save.";
+        if (message) toast.show(message, "error");
         return false;
       }
     },
     [toast],
   );
-  return { status, run };
+  const unsent = useContext(UnsentContext);
+  const here = useContext(DraftPlace);
+  /** `run` for a delete or a reset that the person has just confirmed. What they had typed in that place, or
+   * else on this page or record, and was not saved goes with it. */
+  const erase = (fn: () => Promise<unknown>, place = here ?? ""): Promise<boolean> => {
+    const saved = run(fn);
+    unsent.erase([place], saved.then(Number));
+    return saved;
+  };
+  return { status, run, erase };
 }
 
 export function saveLabel(status: SaveStatus): string {

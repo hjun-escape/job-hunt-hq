@@ -28,7 +28,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const guard = useDraftGuard();
   const app = state.applications[id];
@@ -46,7 +46,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
   const score = priorityScore(app, settings.priorityWeights);
   const remove = async () => {
     const ok = await confirm({ title: `Delete ${app.title} at ${company?.name ?? "?"}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("applications", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("applications", id)))) onClose();
   };
 
   return (

@@ -15,7 +15,7 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const [useFor, setUseFor] = useState("");
   const contact = state.contacts[id];
@@ -41,7 +41,7 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
   const remove = async () => {
     if (referenced) return;
     const ok = await confirm({ title: `Delete ${contact.name}?`, message: "This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("contacts", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("contacts", id)))) onClose();
   };
 
   return (
