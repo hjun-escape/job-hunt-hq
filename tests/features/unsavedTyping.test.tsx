@@ -143,10 +143,10 @@ describe("coming back to a field while its save is on its way", () => {
     ["a company closed with Escape", "companies/co_1", "notes", "#/companies/co_1", "Notes", () => fireEvent.keyDown(window, { key: "Escape" }), () => go("#/companies/co_1")],
     ["the profile page", "profile/main", "sensitiveNote", "#/profile", "Where sensitive documents live", () => go("#/prep"), () => go("#/profile")],
   ];
-  async function leaveAndReturn([, path, key, hash, label, leave, comeBack]: (typeof cases)[number]) {
+  async function leaveAndReturn([, path, key, hash, label, leave, comeBack]: (typeof cases)[number], atOnce = false) {
     const db = await seeded();
     await put(db, path, { ...(await read(db, path)), [key]: "old" });
-    const slow = heldDb(db);
+    const slow = heldDb(db, atOnce);
     window.location.hash = hash;
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db) }} />);
     await waitFor(() => expect(document.body.textContent).not.toMatch(/Loading…|Connecting to storage/));
@@ -172,6 +172,17 @@ describe("coming back to a field while its save is on its way", () => {
     await act(slow.release);
     expect(await stored()).toBe("a long new text!");
     expect(field().value).toBe("a long new text!");
+  });
+
+  it.each(cases)("%s: tries again when that save fails, though storage already showed it", async (...row) => {
+    const { slow, stored, field } = await leaveAndReturn(row, true);
+    await act(() => slow.release(false));
+    expect(await stored()).toBe("old");
+    expect(field().value).toBe("a long new text");
+    fireEvent.blur(field());
+    await act(slow.release);
+    expect(await stored()).toBe("a long new text");
+    expect(field().value).toBe("a long new text");
   });
 
   it("follows what is stored again once that save has landed", async () => {

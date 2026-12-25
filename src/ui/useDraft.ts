@@ -58,8 +58,9 @@ interface DraftOptions<T> {
 
 interface FieldState<T> {
   draft: T;
-  /** The draft as last shown from storage or last saved. */
-  settled: T;
+  /** The draft as last shown from storage or last saved. `null` when that is not known: storage can show
+   * a save before it lands, so what a field finds there on arriving may yet fail to be saved. */
+  settled: { draft: T } | null;
   /** Drafts being saved, oldest first. */
   saving: Sent<T>[];
   /** The person's draft is neither stored nor on its way there: it changed after it was last shown or
@@ -81,7 +82,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
   const key = place === null ? null : `${place} ${draftName}`;
-  const state = useRef<FieldState<T>>({ draft: stored, settled: stored, saving: [], typed: false, lastStored: stored, unseen: false });
+  const state = useRef<FieldState<T>>({ draft: stored, settled: { draft: stored }, saving: [], typed: false, lastStored: stored, unseen: false });
   const [draft, setDraft] = useState(stored);
   /** The person was done with the draft, and it could not be saved. */
   const [unsaved, setUnsaved] = useState(false);
@@ -91,7 +92,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     const s = state.current;
     const newest = s.saving[s.saving.length - 1] === sent;
     s.saving = s.saving.filter((other) => other !== sent);
-    if (ok) s.settled = sent.draft;
+    if (ok) s.settled = { draft: sent.draft };
     else if (newest && !s.typed && !sent.byButton && same(s.draft, sent.draft)) {
       s.typed = true;
       setUnsaved(true);
@@ -124,7 +125,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     }
     if (!s.unseen || s.saving.length > 0 || hasTyping()) return;
     s.unseen = false;
-    s.settled = stored;
+    s.settled = { draft: stored };
     if (same(s.draft, stored)) return;
     s.draft = stored;
     setDraft(stored);
@@ -147,7 +148,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
       return false;
     } else {
       // No promise: the stored value follows on its own, and nothing says when.
-      s.settled = s.draft;
+      s.settled = { draft: s.draft };
       s.unseen = false;
     }
     return true;
@@ -157,8 +158,8 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
   const commit = (): boolean => {
     const s = state.current;
     if (!s.typed) return true;
-    const previous = s.saving.length > 0 ? s.saving[s.saving.length - 1].draft : s.settled;
-    if (same(s.draft, previous)) {
+    const previous = s.saving.length > 0 ? s.saving[s.saving.length - 1] : s.settled;
+    if (previous && same(s.draft, previous.draft)) {
       s.typed = false;
       setUnsaved(false);
       lookAgain();
@@ -199,6 +200,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     const missed = sent.filter((one) => !s.saving.includes(one));
     s.saving = [...s.saving, ...missed];
     missed.forEach(watch);
+    if (missed.some((one) => same(one.draft, stored))) s.settled = null;
     if (missed.length > 0 && !s.typed) {
       s.draft = missed[missed.length - 1].draft;
       setDraft(s.draft);

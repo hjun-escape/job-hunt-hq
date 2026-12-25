@@ -17,17 +17,27 @@ export function gatedDb(db: DB): { db: DB; flush: () => Promise<void> } {
 }
 
 /** Wraps a fake db so each `set` waits for its own `release()`, oldest first: a slow save whose end
- * the test decides. */
-export function heldDb(db: DB): { db: DB; release: () => Promise<void> } {
-  const waiting: (() => void)[] = [];
+ * the test decides. `release(false)` makes it fail. With `atOnce` the page sees its own write before
+ * that, as on the platform, and sees it go again when the save fails. */
+export function heldDb(db: DB, atOnce = false): { db: DB; release: (ok?: boolean) => Promise<void> } {
+  const waiting: ((ok: boolean) => void)[] = [];
   const wrapped = {
     ...db,
     doc: (path: string) => {
       const real = db.doc(path);
-      return { ...real, set: (body: Record<string, unknown>) => new Promise<void>((resolve) => { waiting.push(resolve); }).then(() => real.set(body)) };
+      const set = async (body: Record<string, unknown>) => {
+        const before = await real.get();
+        if (atOnce) await real.set(body);
+        const mine = await real.get();
+        const ok = await new Promise<boolean>((resolve) => { waiting.push(resolve); });
+        if (ok) return real.set(body);
+        if (atOnce && (await real.get()) === mine) await real.set(before.data() as Record<string, unknown>);
+        throw { code: "invalid_argument", message: "" };
+      };
+      return { ...real, set };
     },
   } as unknown as DB;
   // A write reaches `set` a few promise steps after the edit that asked for it, and lands a few after it is let go.
   const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-  return { db: wrapped, release: async () => { await settle(); waiting.shift()?.(); await settle(); } };
+  return { db: wrapped, release: async (ok = true) => { await settle(); waiting.shift()?.(ok); await settle(); } };
 }
