@@ -8,6 +8,7 @@ import {
   PLACE_ALIASES,
   ROLE_ALIASES,
   closest,
+  countsTooLow,
   metrosIn,
   normalize,
   rank,
@@ -181,6 +182,16 @@ describe("places that cover only part of what they name", () => {
       "This covers only positions the source lists without a province. It is not a total for Canada.",
     );
     expect(rank(sweUs, meta, "US").note).toMatch(/only filings the source lists without a state/);
+  });
+});
+
+describe("metro areas whose figures are too low", () => {
+  it("is every one in Connecticut, also one that crosses its border", () => {
+    const places = {
+      ...meta.places, "cbsa:25540": "Hartford-West Hartford-East Hartford, CT", "cbsa:99999": "Example, MA-CT",
+    };
+    const low = Object.keys(places).filter((id) => countsTooLow(id, { ...meta, places }));
+    expect(low.sort()).toEqual(["cbsa:14860", "cbsa:25540", "cbsa:99999"]);
   });
 });
 

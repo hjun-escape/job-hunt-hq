@@ -273,6 +273,20 @@ export function partialPlace(id) {
   return id.includes("-") ? { leftoverOnly: true } : { noRegionGiven: true };
 }
 
+/** What to say with the figures of the places that `countsTooLow` is true for. */
+export const TOO_LOW =
+  "Figures for metro areas in Connecticut are too low, because many filings there could be placed only at state " +
+  "level. They cannot be compared between years.";
+
+/**
+ * Whether a place is a metro area in Connecticut. A worksite there is matched to one only when the source names its
+ * planning region: LCA files mostly do from the second quarter of fiscal 2026, PERM files rarely.
+ * @param {string} id a place id
+ * @param {Meta} meta
+ */
+export const countsTooLow = (id, meta) =>
+  id.startsWith("cbsa:") && regionsOfMetro(id, meta.places[id] ?? "").includes("US-CT");
+
 /** The headline figure of a row or total: filings in the US, approved positions in Canada. @param {UsCell | CaCell} c */
 const countOf = (c) => ("filings" in c ? c.filings : c.positions);
 

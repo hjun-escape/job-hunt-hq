@@ -356,6 +356,89 @@ describe("company", () => {
   });
 });
 
+describe("metro areas in Connecticut", () => {
+  const TOO_LOW = /metro areas in Connecticut are too low.*only at state level.*cannot be compared between years/;
+  const BRIDGEPORT = "cbsa:14860";
+
+  /** Databricks with some LCA filings in Connecticut, and none there in PERM. */
+  function withConnecticut() {
+    const file = sample("databricks.json");
+    const { cells } = file.sponsorship.lca.find((b: any) => b.year === 2026);
+    cells.push({ role: "software-engineer", place: BRIDGEPORT, filings: 500 }, { role: "all", place: "US-CT", filings: 400 });
+    files.set("companies/databricks.com.json", file);
+  }
+  const latest = async (...filter: string[]) => {
+    const { lca, perm, lmia } = (await ok("company", "databricks.com", ...filter)).companies[0].programs;
+    return { lca: lca.latestComplete, perm: perm.latestComplete, lmia: lmia.latestComplete };
+  };
+
+  it("says that a company's figures there are too low, and does not blame small counts", async () => {
+    withConnecticut();
+    const { lca, perm } = await latest("--place", "Bridgeport");
+    expect(lca.filtered[0].atLeastFilings).toBe(500);
+    expect(lca.filtered[0].note).toMatch(TOO_LOW);
+    expect(perm.filtered[0].rows).toEqual([]);
+    expect(perm.filtered[0].note).toMatch(/^No rows match\. This does not mean zero\./);
+    expect(perm.filtered[0].note).toMatch(TOO_LOW);
+    for (const { filtered } of [lca, perm]) expect(filtered[0].note).not.toMatch(/small counts/i);
+  });
+
+  it.each([[["--place", "Connecticut"]], [["--place", "usa"]], [["--role", "swe"]]])(
+    "says so for rows reached through %j",
+    async (filter) => {
+      withConnecticut();
+      const { lca } = await latest(...filter);
+      expect(lca.filtered[0].rows.map((row: any) => row.place)).toContain(BRIDGEPORT);
+      expect(lca.filtered[0].note).toMatch(TOO_LOW);
+    },
+  );
+
+  it("says so for the top places", async () => {
+    withConnecticut();
+    const { lca, perm } = await latest();
+    expect(lca.topPlaces[0].id).toBe(BRIDGEPORT);
+    expect(lca.note).toMatch(TOO_LOW);
+    expect(perm).not.toHaveProperty("note");
+  });
+
+  it("does not say so elsewhere, or for a program that does not cover the place", async () => {
+    const { lca } = await latest("--place", "Seattle");
+    expect(lca.filtered[0]).not.toHaveProperty("note");
+    expect(lca).not.toHaveProperty("note");
+    const { lmia } = (await ok("company", "cohere.com", "--place", "Bridgeport")).companies[0].programs;
+    expect(lmia.latestComplete.filtered[0].note).toMatch(/^This program covers only Canada[^.]*\.$/);
+  });
+
+  it("says so for a ranked list, also one with no employers", async () => {
+    const [empty] = (await ok("who", "--role", "swe", "--place", "Bridgeport")).lists;
+    expect(empty.employers).toEqual([]);
+    expect(empty.note).toMatch(/does not mean that no one sponsors there/);
+    expect(empty.note).toMatch(TOO_LOW);
+
+    const file = sample("swe-us.json");
+    file.places[BRIDGEPORT] = [{ id: "amazon.com", name: "Amazon", n: 9 }];
+    files.set("reverse/us/software-engineer.json", file);
+    await rm(tmp, { recursive: true });
+    const [list] = (await ok("who", "--role", "swe", "--place", "Bridgeport")).lists;
+    expect(list.employers).toHaveLength(1);
+    expect(list.note).toMatch(TOO_LOW);
+    expect(list.note).toMatch(/Employers can be missing.*or ranked too low/);
+  });
+
+  it("says so for the metro lists of a state and of the country, and only for those in Connecticut", async () => {
+    const file = sample("swe-us.json");
+    file.places[BRIDGEPORT] = [{ id: "amazon.com", name: "Amazon", n: 90000 }];
+    files.set("reverse/us/software-engineer.json", file);
+    for (const place of ["Connecticut", "usa"]) {
+      const { lists } = await ok("who", "--role", "swe", "--place", place);
+      const there = lists.filter((l: any) => l.place.id === BRIDGEPORT);
+      expect(there).toHaveLength(1);
+      expect(there[0].note).toMatch(TOO_LOW);
+      for (const list of lists.filter((l: any) => l !== there[0])) expect(list.note ?? "").not.toMatch(TOO_LOW);
+    }
+  });
+});
+
 describe("who", () => {
   it("ranks employers for a role in a place", async () => {
     const out = await ok("who", "--role", "swe", "--place", "nyc");

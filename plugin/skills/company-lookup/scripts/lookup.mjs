@@ -182,19 +182,25 @@ function rowOut({ n, pay, ...row }, unit) {
 
 const atLeastOut = (unit) => (unit === "filings" ? "atLeastFilings" : "atLeastPositions");
 
-function filteredOut(lib, { atLeast, rows }, want, program) {
+function filteredOut(lib, meta, { atLeast, rows }, want, program) {
   const unit = program === "lmia" ? "positions" : "filings";
   const covers = PROGRAM_COUNTRY[program];
   const shown = rows.slice(0, MAX_ROWS).map((row) => ({ ...rowOut(row, unit), ...lib.partialPlace(row.place) }));
   const notes = [];
+  const placeTooLow = want.place && lib.countsTooLow(want.place.id, meta);
   if (want.place && countryOf(want.place.id) !== covers) {
     notes.push(
       `This program covers only ${COUNTRY_NAME[covers]}, so it cannot have rows for a place in ` +
         `${COUNTRY_NAME[countryOf(want.place.id)]}.`,
     );
   } else if (!rows.length) {
-    notes.push("No rows match. Small counts are left out of the breakdown, so this does not mean zero.");
+    notes.push(
+      placeTooLow
+        ? `No rows match. This does not mean zero. ${lib.TOO_LOW}`
+        : "No rows match. Small counts are left out of the breakdown, so this does not mean zero.",
+    );
   }
+  if (shown.some((row) => lib.countsTooLow(row.place, meta))) notes.push(lib.TOO_LOW);
   if (shown.some((row) => row.leftoverOnly)) {
     notes.push(
       `Rows marked leftoverOnly hold ${lib.LEFT_OVER}. They are not totals for the state or province, ` +
@@ -231,7 +237,8 @@ function filteredOut(lib, { atLeast, rows }, want, program) {
  * The latest complete year; `filtered` holds one result per place asked for. A year without figures has nothing
  * to filter, so `wanted` (whether a role or place was asked for) adds that to its note.
  */
-function latestOut({ year, headline, tooFew, noBlock, pay, topRoles, topPlaces, ...rest }, filtered, unit, wanted) {
+function latestOut(lib, meta, latest, filtered, unit, wanted) {
+  const { year, headline, tooFew, noBlock, pay, topRoles, topPlaces, positionsOnFilings } = latest;
   const unfiltered = wanted
     ? " The role or place filter could not be applied for this year. That is not the same as none found."
     : "";
@@ -247,10 +254,11 @@ function latestOut({ year, headline, tooFew, noBlock, pay, topRoles, topPlaces, 
   return {
     year,
     [unit]: headline,
-    ...(rest.positionsOnFilings ? { positionsOnFilings: rest.positionsOnFilings } : {}),
+    ...(positionsOnFilings ? { positionsOnFilings } : {}),
     ...(pay ? { pay: payOut(pay) } : {}),
     topRoles: top(topRoles),
     topPlaces: top(topPlaces),
+    ...(topPlaces.some((place) => lib.countsTooLow(place.id, meta)) ? { note: lib.TOO_LOW } : {}),
     ...(filtered.length ? { filtered } : {}),
   };
 }
@@ -300,10 +308,10 @@ function companyOut(lib, meta, file, role, places) {
     const unit = name === "lmia" ? "positions" : "filings";
     const filtered = summaries.flatMap((summary, i) => {
       const found = summary.programs[name].latestComplete.filtered;
-      return found ? [filteredOut(lib, found, wants[i], name)] : [];
+      return found ? [filteredOut(lib, meta, found, wants[i], name)] : [];
     });
     programsOut[name] = {
-      latestComplete: latestOut(program.latestComplete, filtered, unit, wants.length > 0),
+      latestComplete: latestOut(lib, meta, program.latestComplete, filtered, unit, wants.length > 0),
       ...(program.partial ? { partial: yearOut(program.partial, unit) } : {}),
       history: program.history.map((year) => yearOut(year, unit)),
     };
@@ -384,6 +392,9 @@ function rankedOut(lib, meta, reverseFile, country, place, within) {
   }
   if (!employers.length) {
     notes.push("No employers are listed for this place. This does not mean that no one sponsors there.");
+  }
+  if (lib.countsTooLow(place.id, meta)) {
+    notes.push(`${lib.TOO_LOW} Employers can be missing from this list or ranked too low.`);
   }
   return {
     ...(heading ? { heading } : {}),
