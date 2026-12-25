@@ -21,7 +21,7 @@ The design's step 3 has two halves that share no files. This plan is the first: 
 ## Global Constraints
 
 - Names: author `hjun-escape`, name `job-hunt-hq-helper`, shown name `Job Hunt HQ Helper`. First version `0.1.0`.
-- It connects only to `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, over https, without following redirects. Each running copy asks each job board at most once a second.
+- It connects only to `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, over https, without following redirects. Each running copy starts at most one request a second at each job board. That is also what every text says, never that a board receives at most one a second: opening a connection takes time, so the first two can arrive a little closer together.
 - No packages, no port, no child process, no updating itself. Nothing is read, written or requested when the helper starts, except its own files.
 - It writes only copies of the public dataset, through `plugin/skills/company-lookup/scripts/data.mjs`.
 - "A closed board, a failed request and a company that moved to another board all read 'could not check', never 'closed'."
@@ -465,9 +465,10 @@ it("keeps an emoji built of several signs", () => {
 ```
 
 - [ ] **Step 2:** Run it. Expected: FAIL, the hidden signs are still there.
-- [ ] **Step 3: Implement.** Every place that used `visible` uses `visibleText`. A number in the HTML that stands for a hidden sign must go as well, so it runs on the text after the entities are read, and an emoji whose parts come as numbers is looked at whole.
+- [ ] **Step 3: Implement.** Every place that used `visible` uses `visibleText`, and `oneLine` is exported for Task 5b. A number in the HTML that stands for a hidden sign must go as well, so it runs on the text after the entities are read, and an emoji whose parts come as numbers is looked at whole.
 - [ ] **Step 4:** Run `tests/helper` and `npm run typecheck`. Expected: PASS, the speed tests too.
 - [ ] **Step 5: Commit** `fix(helper): leave nothing in a post that only Claude would see`.
+- [ ] **Step 6: A test without chance, from the review of Task 3d.** In `tests/helper/web.test.ts` the 300 doors find `Math.round` only in most runs. Replace them: `vi.mock` of `node:timers/promises` notes each delay, `now` is a fake, and for 0, 0.25, 0.4, 0.5, 0.6, 0.75, 0.999, 1 and 400.6 ms already passed it expects `Math.trunc(delay) - 1 >= 1000 - passed`. The two single doors on the real clock stay. `Math.round(ms) + 1`, `ms + 1`, `Math.ceil(ms)` and `ms` must each fail in every run. The comment in `web.mjs` says that a request starts, not that it has left. **Commit** `test(helper): check the wait between two requests without a clock`.
 
 ### Task 4c: No country that the place's own words speak against
 

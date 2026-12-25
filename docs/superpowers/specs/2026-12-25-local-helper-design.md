@@ -213,7 +213,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 - **`start_fill` takes no free text.** Unknown fields, titles, notes and folders are refused, so an order hidden in a job title goes nowhere.
 - **Links are taken apart and built again:** https, exact host, exact path. Whatever follows a `?` is dropped, except the board and the job number on Greenhouse's embed address, which are checked like the others. `start_fill` takes Ashby and Greenhouse. The lookups also take Lever. No address from the page is ever opened as it came.
-- **It connects only to** `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, with at most one request a second to each job board. It opens no port and has no background service.
+- **It connects only to** `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, and it starts at most one request a second at each job board. It opens no port and has no background service.
 - **Programs are started with a fixed list of arguments,** never through a shell.
 - **At most one start a minute and ten a day.** The page says when the next one is possible. The app may run two copies of the helper at once, so numbers and limits are claimed in the request folder and never counted in memory alone.
 - **No packages, no updating itself.** The files in the release are the files in this repository. With a lookup it also reads the newest version number from a small new file on our public site, and the page then says that a newer helper exists.
