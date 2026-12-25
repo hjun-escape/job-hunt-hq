@@ -177,7 +177,8 @@ These change. The first two replace rows of Task 3, the others are new:
 - [ ] **Step 3: Implement.**
   - The line for the letter before a virama takes U+200C or U+200D, and the letter is one (`\p{L}`) of the ten scripts whose viramas are listed: Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala.
   - The Khmer line takes `[\u17b6-\u17ba\u17be\u17c6\u17d0]`. Its comment says "a sign above it", not "a vowel".
-  - `MARKS` finds what is too much, and not the whole run: `/(?<=(?:\p{M}[\u200c\u200d]?){30})[\p{M}\u200c\u200d]{1,1000}/gu`, replaced by nothing. A pattern that repeats without an end over millions of signs runs out of stack. The steps of a thousand are for speed: one sign at a time took fifty times as long.
+  - `MARKS` and `UNSURE` no longer repeat without an end: a pattern that does runs out of stack over millions of signs. They take steps of up to a thousand signs. (Changed while building.) `MARKS` takes a run once, from its first mark. The pattern planned here first looked back over 30 marks from every sign, and was ten to twenty times slower on a text with many runs just below the limit.
+  - The marks are looked for in pieces of about 100,000 characters, cut only in front of a sign that is no mark and no joiner. Node keeps a list of all that a replace with "$1" finds, and twenty million letters with one mark each end the whole program. (Found by the review.)
   - The sentence that a caller limits the text goes.
 - [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`. Then the old and the new function side by side on 300,000 random texts of the pieces in "gives the same when it runs again": they differ only in joiners. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): keep either joiner in front of a virama, and take a text of any length`.
