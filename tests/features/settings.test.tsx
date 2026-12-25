@@ -136,9 +136,8 @@ describe("SettingsPage", () => {
 
   it("hides the export buttons when downloads are unavailable", async () => {
     await open("#/settings");
-    await screen.findByRole("heading", { name: "Backup and restore" });
+    await screen.findByText(/Downloads are not available in this view/);
     expect(screen.queryByRole("button", { name: "Download backup (JSON)" })).toBeNull();
-    expect(screen.getByText(/Downloads are not available in this view/)).toBeTruthy();
   });
 
   it("validates a restore file, shows problems, and merges a valid one", async () => {
