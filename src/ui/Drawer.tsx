@@ -13,8 +13,13 @@ interface DrawerProps {
 }
 
 export function Drawer({ open, title, onClose, children, footer, wide, closeGuard }: DrawerProps) {
+  const asideRef = useRef<HTMLElement>(null);
   const attempt = useCallback(async () => {
     if (closeGuard && !(await closeGuard())) return;
+    // Fields save on blur, and Escape leaves the focus in the field: end the typing first, as the
+    // click on the close button does.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && asideRef.current?.contains(focused)) focused.blur();
     onClose();
   }, [closeGuard, onClose]);
   useEffect(() => {
@@ -25,7 +30,6 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, attempt]);
-  const asideRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;

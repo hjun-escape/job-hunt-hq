@@ -73,7 +73,7 @@ export function CompaniesPage({ parts }: PageProps) {
       <Table rows={rows} columns={columns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
         onRowClick={(c) => navigate(`/companies/${c.id}`)} selectedId={parts[0]}
         emptyText="No companies yet. Add one above, or create an application and its company is created for you." />
-      {parts[0] ? <CompanyEditor id={parts[0]} onClose={() => navigate("/companies")} /> : null}
+      {parts[0] ? <CompanyEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/companies")} /> : null}
     </section>
   );
 }

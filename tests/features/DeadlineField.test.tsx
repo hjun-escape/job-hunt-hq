@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DeadlineField } from "../../src/features/applications/DeadlineField";
+import type { Deadline } from "../../src/domain/types";
 
 describe("DeadlineField", () => {
   it("keeps the user's zone choice when the parent re-renders with an equal deadline object", () => {
@@ -16,5 +17,82 @@ describe("DeadlineField", () => {
   it("respects disabled", () => {
     render(<DeadlineField value={undefined} homeTz="America/Toronto" onCommit={() => {}} disabled />);
     expect((screen.getByLabelText("Deadline date") as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe("DeadlineField while a save is on its way", () => {
+  const sep = (day: number): Deadline => ({ at: `2026-09-${day}T14:59:59.999Z`, tz: "Asia/Seoul", dateOnly: true });
+
+  function mount(start: Deadline | undefined) {
+    const sent: { value: Deadline | undefined; finish: (ok: boolean) => void }[] = [];
+    const onCommit = (value: Deadline | undefined) => new Promise<boolean>((finish) => { sent.push({ value, finish }); });
+    const { rerender } = render(<DeadlineField value={start} homeTz="America/Toronto" onCommit={onCommit} />);
+    const store = (value: Deadline | undefined) => rerender(<DeadlineField value={value} homeTz="America/Toronto" onCommit={onCommit} />);
+    return {
+      sent, store,
+      date: () => screen.getByLabelText(/^Deadline date/) as HTMLInputElement,
+      zone: () => screen.getByLabelText("Deadline timezone") as HTMLSelectElement,
+      only: () => screen.getByLabelText("Date only") as HTMLInputElement,
+      land: (n: number) => act(async () => { store(sent[n].value); sent[n].finish(true); }),
+      fail: (n: number) => act(async () => { sent[n].finish(false); }),
+    };
+  }
+
+  it("keeps a newer date, zone and time of day when an earlier save lands", async () => {
+    const f = mount(sep(20));
+    fireEvent.change(f.date(), { target: { value: "2026-09-21" } });
+    fireEvent.change(f.date(), { target: { value: "2026-09-22" } });
+    fireEvent.change(f.zone(), { target: { value: "America/Vancouver" } });
+    fireEvent.click(f.only());
+    expect(f.sent).toHaveLength(4);
+    await f.land(0);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["2026-09-22T23:59", "America/Vancouver", false]);
+    await f.land(1);
+    await f.land(2);
+    await f.land(3);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["2026-09-22T23:59", "America/Vancouver", false]);
+    expect(f.sent[3].value).toEqual({ at: "2026-09-23T06:59:00.000Z", tz: "America/Vancouver", dateOnly: false });
+  });
+
+  it("keeps a zone chosen before there is a date when a deadline arrives from elsewhere", () => {
+    const f = mount(undefined);
+    fireEvent.change(f.zone(), { target: { value: "America/Vancouver" } });
+    f.store(sep(20));
+    expect(f.zone().value).toBe("America/Vancouver");
+    fireEvent.change(f.date(), { target: { value: "2026-09-25" } });
+    expect(f.sent.map((s) => s.value)).toEqual([{ at: "2026-09-26T06:59:59.999Z", tz: "America/Vancouver", dateOnly: true }]);
+  });
+
+  it("clears a date that was typed a moment ago and has not landed yet", async () => {
+    const f = mount(undefined);
+    fireEvent.change(f.date(), { target: { value: "2026-09-25" } });
+    fireEvent.change(f.date(), { target: { value: "" } });
+    expect(f.sent.map((s) => s.value?.dateOnly)).toEqual([true, undefined]);
+    await f.land(0);
+    expect(f.date().value).toBe("");
+    await f.land(1);
+    expect(f.date().value).toBe("");
+  });
+
+  it("keeps the zone and time of day while a date is half typed", async () => {
+    // Typing the 0 of "09" leaves a date input empty until the next digit, and that empty value is saved.
+    const f = mount({ at: "2026-09-20T05:00:00.000Z", tz: "Asia/Seoul", dateOnly: false });
+    fireEvent.change(f.date(), { target: { value: "" } });
+    await f.land(0);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["", "Asia/Seoul", false]);
+    fireEvent.change(f.date(), { target: { value: "2026-09-21T14:00" } });
+    expect(f.sent.map((s) => s.value)).toEqual([undefined, { at: "2026-09-21T05:00:00.000Z", tz: "Asia/Seoul", dateOnly: false }]);
+  });
+
+  it("Clear empties the field at once, and a failed clear brings the deadline back", async () => {
+    const f = mount(sep(20));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(f.sent.map((s) => s.value)).toEqual([undefined]);
+    expect(f.date().value).toBe("");
+    await f.fail(0);
+    expect([f.date().value, f.zone().value]).toEqual(["2026-09-20", "Asia/Seoul"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await f.land(1);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["", "America/Toronto", true]);
   });
 });

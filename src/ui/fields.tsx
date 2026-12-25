@@ -1,25 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { PickEntry, Rating } from "../domain/types";
-
-/** What a field's `onCommit` may return: nothing/`true` means "saved, keep the draft",
- * `false` (or a rejected promise) means "the save failed, revert to the last committed value"
- * so Enter/blur is not a no-op the next time the caller tries the same edit. */
-type CommitOutcome = void | boolean | Promise<boolean | void>;
-
-function isPromiseLike(v: unknown): v is Promise<boolean | void> {
-  return !!v && typeof (v as { then?: unknown }).then === "function";
-}
-
-/** Calls `revert` when `outcome` is (or resolves/rejects to) a failure. */
-function afterCommit(outcome: CommitOutcome, revert: () => void): void {
-  if (isPromiseLike(outcome)) {
-    outcome.then((ok) => {
-      if (ok === false) revert();
-    }, revert);
-    return;
-  }
-  if (outcome === false) revert();
-}
+import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
   return (
@@ -41,20 +22,7 @@ interface TextProps {
 }
 export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  const last = useRef(value); // last committed value: Enter then blur commits once
-  useEffect(() => {
-    setDraft(value);
-    last.current = value;
-  }, [value]);
-  const commit = () => {
-    if (draft === last.current) return;
-    last.current = draft;
-    afterCommit(onCommit(draft), () => {
-      last.current = value;
-      setDraft(value);
-    });
-  };
+  const { draft, edit, commit } = useDraft({ stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id}>
       <input
@@ -63,7 +31,7 @@ export function TextField({ label, value, onCommit, placeholder, type = "text", 
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") commit();
@@ -95,12 +63,7 @@ interface TextAreaProps {
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  const last = useRef(value);
-  useEffect(() => {
-    setDraft(value);
-    last.current = value;
-  }, [value]);
+  const { draft, edit, commit } = useDraft({ stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id}>
       <textarea
@@ -109,15 +72,8 @@ export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabl
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          if (draft === last.current) return;
-          last.current = draft;
-          afterCommit(onCommit(draft), () => {
-            last.current = value;
-            setDraft(value);
-          });
-        }}
+        onChange={(e) => edit(e.target.value)}
+        onBlur={commit}
       />
     </Field>
   );
@@ -132,29 +88,21 @@ interface NumberProps {
   step?: number;
   disabled?: boolean;
 }
+const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value == null ? "" : String(value));
-  const last = useRef<number | null>(value);
-  useEffect(() => {
-    setDraft(value == null ? "" : String(value));
-    last.current = value;
-  }, [value]);
-  const commit = () => {
-    const trimmed = draft.trim();
-    const next = trimmed === "" ? null : Number(trimmed);
-    if (next !== null && Number.isNaN(next)) return;
-    if (next === last.current) return;
-    last.current = next;
-    afterCommit(onCommit(next), () => {
-      last.current = value;
-      setDraft(value == null ? "" : String(value));
-    });
-  };
+  const { draft, edit, commit } = useDraft({
+    stored: value == null ? "" : String(value),
+    same: (a, b) => Object.is(toNumber(a), toNumber(b)),
+    save: (text) => {
+      const next = toNumber(text);
+      return Number.isNaN(next) ? UNFINISHED : onCommit(next);
+    },
+  });
   return (
     <Field label={label} htmlFor={id}>
       <input id={id} type="number" inputMode="decimal" value={draft} min={min} max={max} step={step} disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+        onChange={(e) => edit(e.target.value)} onBlur={commit}
         onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
     </Field>
   );
@@ -187,14 +135,16 @@ export function SelectField({ label, value, options, onChange, allowEmpty = true
 interface DateProps {
   label: string;
   value: string;
-  onCommit: (value: string) => void;
+  onCommit: (value: string) => CommitOutcome;
   disabled?: boolean;
 }
+/** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
+  const { draft, edit, commit } = useDraft({ stored: value, save: (date) => onCommit(date) });
   return (
     <Field label={label} htmlFor={id}>
-      <input id={id} type="date" value={value} disabled={disabled} onChange={(e) => onCommit(e.target.value)} />
+      <input id={id} type="date" value={draft} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />
     </Field>
   );
 }

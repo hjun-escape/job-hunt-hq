@@ -55,7 +55,7 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
         <TextField label="Email" type="email" value={contact.email ?? ""} onCommit={(v) => patch({ email: opt(v) })} disabled={ro} />
         <TextField label="Phone" value={contact.phone ?? ""} onCommit={(v) => patch({ phone: opt(v) })} disabled={ro} />
         <UrlField label="LinkedIn" value={contact.linkedin ?? ""} onCommit={(v) => patch({ linkedin: opt(v) })} disabled={ro} />
-        <DateField label="Last contacted" value={contact.lastContactedAt ?? ""} onCommit={(v) => void patch({ lastContactedAt: opt(v) })} disabled={ro} />
+        <DateField label="Last contacted" value={contact.lastContactedAt ?? ""} onCommit={(v) => patch({ lastContactedAt: opt(v) })} disabled={ro} />
         <NumberField label="Follow up every (days)" value={contact.followUpEveryDays ?? null} min={1} onCommit={(v) => patch({ followUpEveryDays: v ?? undefined })} disabled={ro} />
       </div>
 
@@ -64,8 +64,8 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
           <h3>Referral</h3>
           <div className="grid-3">
             <SelectField label="Referral status" value={contact.referral?.status ?? "not_asked"} options={REFERRAL} onChange={(v) => { if (v) void modify((c) => ({ referral: { ...referralOf(c), status: v as ReferralStatus } })); }} allowEmpty={false} disabled={ro} />
-            <DateField label="Asked on" value={contact.referral?.askedAt ?? ""} onCommit={(v) => void modify((c) => ({ referral: { ...referralOf(c), askedAt: opt(v) } }))} disabled={ro} />
-            <DateField label="Submitted on" value={contact.referral?.submittedAt ?? ""} onCommit={(v) => void modify((c) => ({ referral: { ...referralOf(c), submittedAt: opt(v) } }))} disabled={ro} />
+            <DateField label="Asked on" value={contact.referral?.askedAt ?? ""} onCommit={(v) => modify((c) => ({ referral: { ...referralOf(c), askedAt: opt(v) } }))} disabled={ro} />
+            <DateField label="Submitted on" value={contact.referral?.submittedAt ?? ""} onCommit={(v) => modify((c) => ({ referral: { ...referralOf(c), submittedAt: opt(v) } }))} disabled={ro} />
           </div>
         </div>
       ) : null}
@@ -74,8 +74,8 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
         <div className="section">
           <h3>Reference</h3>
           <div className="grid-2">
-            <DateField label="Consent given on" value={reference.consentAt ?? ""} onCommit={(v) => void modify((c) => ({ reference: { ...refOf(c), consentAt: opt(v) } }))} disabled={ro} />
-            <DateField label="Last told to expect a call" value={reference.lastNotifiedAt ?? ""} onCommit={(v) => void modify((c) => ({ reference: { ...refOf(c), lastNotifiedAt: opt(v) } }))} disabled={ro} />
+            <DateField label="Consent given on" value={reference.consentAt ?? ""} onCommit={(v) => modify((c) => ({ reference: { ...refOf(c), consentAt: opt(v) } }))} disabled={ro} />
+            <DateField label="Last told to expect a call" value={reference.lastNotifiedAt ?? ""} onCommit={(v) => modify((c) => ({ reference: { ...refOf(c), lastNotifiedAt: opt(v) } }))} disabled={ro} />
           </div>
           <h4>Used for</h4>
           {reference.usedInApplicationIds.length === 0 ? <p className="muted">Not used yet.</p> : (

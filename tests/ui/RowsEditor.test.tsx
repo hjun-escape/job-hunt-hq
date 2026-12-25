@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RowsEditor } from "../../src/ui/RowsEditor";
 
 type Row = { label: string; value: string };
@@ -47,5 +47,54 @@ describe("RowsEditor", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByLabelText("Phone numbers 1 Number"));
     });
+  });
+
+  const columns = [{ key: "label" as const, label: "Label" }, { key: "value" as const, label: "Number" }];
+  const editor = (rows: Row[], onChange: (update: (current: Row[]) => Row[]) => Promise<boolean> | void) =>
+    <RowsEditor<Row> label="Phone numbers" rows={rows} columns={columns} blank={() => ({ label: "", value: "" })} onChange={onChange} />;
+  const number = (n: number) => screen.getByLabelText(`Phone numbers ${n} Number`) as HTMLInputElement;
+
+  it("lets a cell know when its save is still on its way, and when it failed", async () => {
+    const finish: ((ok: boolean) => void)[] = [];
+    const onChange = vi.fn(() => new Promise<boolean>((resolve) => { finish.push(resolve); }));
+    const { rerender } = render(editor([{ label: "CA", value: "" }], onChange));
+    fireEvent.change(number(1), { target: { value: "1 " } });
+    fireEvent.keyDown(number(1), { key: "Enter" });
+    fireEvent.change(number(1), { target: { value: "1 2" } });
+    fireEvent.change(number(1), { target: { value: "1 " } });
+    await act(async () => { rerender(editor([{ label: "CA", value: "1" }], onChange)); finish[0](true); });
+    expect(number(1).value).toBe("1 ");
+    fireEvent.change(number(1), { target: { value: "1 2" } });
+    fireEvent.blur(number(1));
+    await act(async () => { finish[1](false); });
+    expect(number(1).value).toBe("1");
+  });
+
+  it("keeps unsaved typing with its own row when another row is removed", () => {
+    const onChange = vi.fn();
+    const [ca, kr, us]: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }, { label: "US", value: "3" }];
+    const { rerender } = render(editor([ca, kr, us], onChange));
+    fireEvent.change(number(2), { target: { value: "22" } });
+    rerender(editor([{ ...kr }, { ...us }], onChange));
+    expect([number(1).value, number(2).value]).toEqual(["22", "3"]);
+    fireEvent.blur(number(1));
+    expect(onChange.mock.lastCall![0]([kr, us])).toEqual([{ label: "KR", value: "22" }, us]);
+  });
+
+  it("does not move unsaved typing of a removed row into the row that takes its place", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(editor([{ label: "CA", value: "1" }, { label: "KR", value: "2" }], onChange));
+    fireEvent.change(number(1), { target: { value: "11" } });
+    rerender(editor([{ label: "KR", value: "2" }], onChange));
+    expect(number(1).value).toBe("2");
+    fireEvent.blur(number(1));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsaved typing when a row is added", () => {
+    const { rerender } = render(editor([{ label: "CA", value: "1" }], () => {}));
+    fireEvent.change(number(1), { target: { value: "11" } });
+    rerender(editor([{ label: "CA (home)", value: "1" }, { label: "", value: "" }], () => {}));
+    expect([number(1).value, number(2).value]).toEqual(["11", ""]);
   });
 });

@@ -151,7 +151,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
           emptyText='No applications match. Add one with "New application".' />
       )}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
-      {parts[0] ? <ApplicationDetail id={parts[0]} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
+      {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
     </section>
   );
 }

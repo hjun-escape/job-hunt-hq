@@ -61,7 +61,7 @@ export function AssetsPage({ parts }: PageProps) {
         </div>
       ))}
       {orphans.length ? <div className="section"><h2>Other</h2><Table rows={orphans} columns={columns} onRowClick={(a) => navigate(`/assets/${a.id}`)} selectedId={parts[0]} /></div> : null}
-      {parts[0] ? <AssetEditor id={parts[0]} onClose={() => navigate("/assets")} /> : null}
+      {parts[0] ? <AssetEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/assets")} /> : null}
     </section>
   );
 }

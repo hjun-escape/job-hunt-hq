@@ -58,7 +58,7 @@ export function AnswersPage({ parts }: PageProps) {
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add answer</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(a) => navigate(`/answers/${a.id}`)} selectedId={parts[0]} emptyText="No answers yet. Store the answers, STAR stories and email templates you reuse." />
-      {parts[0] ? <AnswerEditor id={parts[0]} onClose={() => navigate("/answers")} /> : null}
+      {parts[0] ? <AnswerEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/answers")} /> : null}
     </section>
   );
 }

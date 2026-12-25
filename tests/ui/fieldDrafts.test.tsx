@@ -1,0 +1,305 @@
+import { describe, it, expect, vi } from "vitest";
+import { useLayoutEffect, type ComponentType, type ReactNode } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { DateField, NumberField, TextArea, TextField } from "../../src/ui/fields";
+
+interface FieldProps {
+  label: string;
+  value: string;
+  onCommit: (value: string) => Promise<boolean>;
+}
+
+/** Mounts one field under a parent whose saves finish when the test says so. As in the app, the
+ * stored value changes first and the save's promise resolves after it. */
+function mount(Field: ComponentType<FieldProps>, start = "old") {
+  const sent: { text: string; finish: (ok: boolean) => void }[] = [];
+  const onCommit = vi.fn((text: string) => new Promise<boolean>((resolve) => { sent.push({ text, finish: resolve }); }));
+  const view = render(<Field label="Team" value={start} onCommit={onCommit} />);
+  const input = screen.getByLabelText("Team") as HTMLInputElement;
+  const store = (value: string) => view.rerender(<Field label="Team" value={value} onCommit={onCommit} />);
+  return {
+    input,
+    store,
+    type: (value: string) => fireEvent.change(input, { target: { value } }),
+    enter: () => fireEvent.keyDown(input, { key: "Enter" }),
+    blur: () => fireEvent.blur(input),
+    land: (n: number, stored: string) => act(async () => { store(stored); sent[n].finish(true); }),
+    fail: (n: number) => act(async () => { sent[n].finish(false); }),
+    texts: () => sent.map((s) => s.text),
+  };
+}
+
+describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, ComponentType<FieldProps>][])("%s keeps what a person types", (_name, Field) => {
+  it("keeps typing done after a save was sent when that save lands", async () => {
+    const f = mount(Field);
+    f.type("Eng");
+    f.blur();
+    f.type("Engine");
+    await f.land(0, "Eng");
+    expect(f.input.value).toBe("Engine");
+    f.blur();
+    expect(f.texts()).toEqual(["Eng", "Engine"]);
+  });
+
+  it("keeps newer typing when the save stored a tidied copy of the text", async () => {
+    const f = mount(Field);
+    f.type("Eng ");
+    f.blur();
+    f.type("Eng t");
+    await f.land(0, "Eng");
+    expect(f.input.value).toBe("Eng t");
+    f.blur();
+    expect(f.texts()).toEqual(["Eng ", "Eng t"]);
+  });
+
+  it("keeps newer typing that has come back to the text that was sent", async () => {
+    const f = mount(Field);
+    f.type("Eng ");
+    f.blur();
+    f.type("Eng t");
+    f.type("Eng ");
+    await f.land(0, "Eng");
+    expect(f.input.value).toBe("Eng ");
+    f.type("Eng x");
+    f.blur();
+    expect(f.texts()).toEqual(["Eng ", "Eng x"]);
+  });
+
+  it("does not put older text back when the first of two saves lands", async () => {
+    const f = mount(Field);
+    f.type("one");
+    f.blur();
+    f.type("one two");
+    f.blur();
+    await f.land(0, "one");
+    expect(f.input.value).toBe("one two");
+    f.type("one two three");
+    await f.land(1, "one two");
+    expect(f.input.value).toBe("one two three");
+    f.blur();
+    await f.land(2, "one two three");
+    expect(f.input.value).toBe("one two three");
+    expect(f.texts()).toEqual(["one", "one two", "one two three"]);
+  });
+
+  it("shows what is stored once every save has finished", async () => {
+    const f = mount(Field);
+    f.type("Eng ");
+    f.blur();
+    await f.land(0, "Eng");
+    expect(f.input.value).toBe("Eng");
+    // Tidied down to what was already stored: the stored value never changes, the field still has to.
+    f.type("Eng  ");
+    f.blur();
+    await f.land(1, "Eng");
+    expect(f.input.value).toBe("Eng");
+  });
+
+  it("goes back to the stored value when the newest save fails after an older one landed", async () => {
+    const f = mount(Field);
+    f.type("one");
+    f.blur();
+    f.type("two");
+    f.blur();
+    await f.land(0, "one");
+    await f.fail(1);
+    expect(f.input.value).toBe("one");
+  });
+
+  it("keeps newer typing when a save fails, and saves the text that failed if asked again", async () => {
+    const f = mount(Field);
+    f.type("new");
+    f.blur();
+    f.type("newer");
+    await f.fail(0);
+    expect(f.input.value).toBe("newer");
+    f.type("new");
+    f.blur();
+    expect(f.texts()).toEqual(["new", "new"]);
+  });
+
+  it("keeps newer typing equal to the text that failed, and saves it on blur", async () => {
+    const f = mount(Field);
+    f.type("new");
+    f.blur();
+    f.type("newer");
+    f.type("new");
+    await f.fail(0);
+    expect(f.input.value).toBe("new");
+    f.blur();
+    expect(f.texts()).toEqual(["new", "new"]);
+  });
+
+  it("shows a change from elsewhere only when there is no unsaved typing", () => {
+    const f = mount(Field);
+    f.store("from another tab");
+    expect(f.input.value).toBe("from another tab");
+    f.type("mine");
+    f.store("from Claude");
+    expect(f.input.value).toBe("mine");
+    f.blur();
+    expect(f.texts()).toEqual(["mine"]);
+  });
+
+  it("shows a change it held back once the typing is undone, without saving over it", () => {
+    const f = mount(Field);
+    f.type("older");
+    f.store("from Claude");
+    f.type("old");
+    f.blur();
+    expect(f.input.value).toBe("from Claude");
+    expect(f.texts()).toEqual([]);
+  });
+
+  it("keeps typing done before the field's first effect has run", () => {
+    // The parent's layout effect runs after the field is on the page and before passive effects.
+    const TypesAtOnce = ({ children }: { children: ReactNode }) => {
+      useLayoutEffect(() => { fireEvent.change(screen.getByLabelText("Team"), { target: { value: "early" } }); }, []);
+      return children;
+    };
+    const onCommit = vi.fn(async () => true);
+    render(<TypesAtOnce><Field label="Team" value="old" onCommit={onCommit} /></TypesAtOnce>);
+    const input = screen.getByLabelText("Team") as HTMLInputElement;
+    expect(input.value).toBe("early");
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledWith("early");
+  });
+
+  it("never writes an older value into the input while a save lands", async () => {
+    const real = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value") as PropertyDescriptor;
+    const realArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value") as PropertyDescriptor;
+    const written: string[] = [];
+    const spy = (d: PropertyDescriptor): PropertyDescriptor => ({ ...d, set(v: string) { written.push(v); d.set?.call(this, v); } });
+    Object.defineProperty(HTMLInputElement.prototype, "value", spy(real));
+    Object.defineProperty(HTMLTextAreaElement.prototype, "value", spy(realArea));
+    try {
+      const f = mount(Field);
+      f.type("Eng ");
+      f.blur();
+      written.length = 0;
+      await f.land(0, "Eng");
+      expect(f.input.value).toBe("Eng");
+      expect([...new Set(written)]).toEqual(["Eng"]);
+    } finally {
+      Object.defineProperty(HTMLInputElement.prototype, "value", real);
+      Object.defineProperty(HTMLTextAreaElement.prototype, "value", realArea);
+    }
+  });
+});
+
+describe("TextField", () => {
+  it("saves once for Enter followed by blur, also after the save has landed", async () => {
+    const f = mount(TextField);
+    f.type("Eng ");
+    f.enter();
+    f.blur();
+    await f.land(0, "Eng");
+    f.enter();
+    f.blur();
+    expect(f.texts()).toEqual(["Eng "]);
+  });
+
+  it("keeps the text after a save whose outcome the caller does not report, and follows the stored value", () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(<TextField label="Team" value="old" onCommit={onCommit} />);
+    const input = screen.getByLabelText("Team") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Eng " } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("Eng ");
+    rerender(<TextField label="Team" value="Eng" onCommit={onCommit} />);
+    expect(input.value).toBe("Eng");
+  });
+
+  it("goes back to the stored value when the caller refuses the text", () => {
+    render(<TextField label="Team" value="old" onCommit={() => false} />);
+    const input = screen.getByLabelText("Team") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("old");
+  });
+});
+
+describe("NumberField", () => {
+  function mountNumber(start: number | null) {
+    const finish: ((ok: boolean) => void)[] = [];
+    const onCommit = vi.fn((_value: number | null) => new Promise<boolean>((resolve) => { finish.push(resolve); }));
+    const { rerender } = render(<NumberField label="Min" value={start} onCommit={onCommit} />);
+    const input = screen.getByLabelText("Min") as HTMLInputElement;
+    const store = (value: number | null) => rerender(<NumberField label="Min" value={value} onCommit={onCommit} />);
+    return {
+      input, onCommit, store,
+      type: (value: string) => fireEvent.change(input, { target: { value } }),
+      land: (n: number, value: number | null) => act(async () => { store(value); finish[n](true); }),
+      fail: (n: number) => act(async () => { finish[n](false); }),
+    };
+  }
+
+  it("keeps digits typed after a save was sent, and shows the stored number once nothing newer is typed", async () => {
+    const f = mountNumber(5);
+    f.type("10");
+    fireEvent.keyDown(f.input, { key: "Enter" });
+    f.type("100");
+    await f.land(0, 10);
+    expect(f.input.value).toBe("100");
+    fireEvent.blur(f.input);
+    expect(f.onCommit.mock.calls).toEqual([[10], [100]]);
+    await f.land(1, 90); // the caller may store another number than the one it was given
+    expect(f.input.value).toBe("90");
+  });
+
+  it("keeps newer digits after a failed save and can save the failed number again", async () => {
+    const f = mountNumber(5);
+    f.type("10");
+    fireEvent.blur(f.input);
+    f.type("100");
+    await f.fail(0);
+    expect(f.input.value).toBe("100");
+    f.type("10");
+    fireEvent.blur(f.input);
+    expect(f.onCommit.mock.calls).toEqual([[10], [10]]);
+  });
+
+  it("does not save the same number written another way", () => {
+    const f = mountNumber(5);
+    f.type("5.0");
+    fireEvent.blur(f.input);
+    expect(f.onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("DateField", () => {
+  it("saves each change at once, and does not put the old date back while the save is on its way", async () => {
+    const f = mount(DateField, "2026-09-01");
+    f.type("2026-10-01");
+    expect(f.texts()).toEqual(["2026-10-01"]);
+    f.store("2026-09-01"); // anything else that makes the page render again
+    expect(f.input.value).toBe("2026-10-01");
+    f.type("2026-10-12");
+    expect(f.texts()).toEqual(["2026-10-01", "2026-10-12"]);
+    await f.land(0, "2026-10-01");
+    expect(f.input.value).toBe("2026-10-12");
+    await f.land(1, "2026-10-12");
+    expect(f.input.value).toBe("2026-10-12");
+    f.blur();
+    expect(f.texts()).toHaveLength(2);
+  });
+
+  it("goes back to the stored date when the save fails, and can save that date again", async () => {
+    const f = mount(DateField, "2026-09-01");
+    f.type("2026-10-01");
+    await f.fail(0);
+    expect(f.input.value).toBe("2026-09-01");
+    f.type("2026-10-01");
+    expect(f.texts()).toEqual(["2026-10-01", "2026-10-01"]);
+  });
+
+  it("can be cleared, and shows a date set from elsewhere", async () => {
+    const f = mount(DateField, "2026-09-01");
+    f.type("");
+    expect(f.texts()).toEqual([""]);
+    await f.land(0, "");
+    expect(f.input.value).toBe("");
+    f.store("2026-11-05");
+    expect(f.input.value).toBe("2026-11-05");
+  });
+});

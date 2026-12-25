@@ -44,7 +44,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
         <SelectField label="Round type" value={iv.roundTypeId} options={pl.roundTypes} onChange={(v) => { if (v) void patch({ roundTypeId: v }); }} allowEmpty={false} disabled={ro} />
         <SelectField label="Format" value={iv.format} options={FORMATS} onChange={(v) => { if (v) void patch({ format: v as Interview["format"] }); }} allowEmpty={false} disabled={ro} />
       </div>
-      <ZonedTimeField label="Scheduled" value={iv.scheduledAt} homeTz={settings.homeTz} onCommit={(v) => void patch({ scheduledAt: v })} disabled={ro} />
+      <ZonedTimeField label="Scheduled" value={iv.scheduledAt} homeTz={settings.homeTz} onCommit={(v) => patch({ scheduledAt: v })} disabled={ro} />
       <p className="muted">{formatSlot(iv.scheduledAt, settings.homeTz)}</p>
       <div className="grid-3">
         <NumberField label="Duration (minutes)" value={iv.durationMin ?? null} min={5} step={5} onCommit={(v) => patch({ durationMin: v ?? undefined })} disabled={ro} />
@@ -61,7 +61,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
         <div className="grid-3">
           <RatingField label="Self rating" value={iv.selfRating} onChange={(v) => void patch({ selfRating: v as Rating | null })} disabled={ro} />
           <SelectField label="Outcome" value={iv.outcome} options={OUTCOMES} onChange={(v) => { if (v) void patch({ outcome: v as Interview["outcome"] }); }} allowEmpty={false} disabled={ro} />
-          <DateField label="Thank-you sent on" value={iv.thankYouSentAt ?? ""} onCommit={(v) => void patch({ thankYouSentAt: opt(v) })} disabled={ro} />
+          <DateField label="Thank-you sent on" value={iv.thankYouSentAt ?? ""} onCommit={(v) => patch({ thankYouSentAt: opt(v) })} disabled={ro} />
         </div>
       </div>
       <TextArea label="Notes" rows={5} value={iv.notes} onCommit={(v) => patch({ notes: v })} disabled={ro} />

@@ -75,7 +75,7 @@ export function InterviewsPage({ parts }: PageProps) {
         </div>
       ))}
       {all.length ? <><h2>All rounds</h2><Table rows={all} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(i) => navigate(`/interviews/${i.id}`)} selectedId={parts[0]} /></> : null}
-      {parts[0] ? <InterviewEditor id={parts[0]} onClose={() => navigate("/interviews")} /> : null}
+      {parts[0] ? <InterviewEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/interviews")} /> : null}
     </section>
   );
 }

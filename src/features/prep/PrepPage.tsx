@@ -60,7 +60,7 @@ export function PrepPage({ parts }: PageProps) {
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add prep item</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(p) => navigate(`/prep/${p.id}`)} selectedId={parts[0]} emptyText="No prep items yet. Track coding problems, system design topics and behavioral stories here." />
-      {parts[0] ? <PrepEditor id={parts[0]} onClose={() => navigate("/prep")} /> : null}
+      {parts[0] ? <PrepEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/prep")} /> : null}
     </section>
   );
 }

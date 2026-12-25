@@ -1,48 +1,46 @@
-import { useEffect, useState } from "react";
 import { formatForHome, makeZoned, toLocalInputValue } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
 import { allTimeZones } from "./timeZones";
+import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 interface Props {
   label: string;
   value: ZonedInstant | undefined;
   homeTz: string;
-  onCommit: (value: ZonedInstant | undefined) => void;
+  onCommit: (value: ZonedInstant | undefined) => CommitOutcome;
   disabled?: boolean;
 }
 
 /** A timed instant with its source zone; stores UTC + zone, shows the home-zone time beside it (spec §4). */
 export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Props) {
-  const at = value?.at;
-  const valueTz = value?.tz;
-  const [tz, setTz] = useState(valueTz ?? homeTz);
-  const [draft, setDraft] = useState(at && valueTz ? toLocalInputValue(at, valueTz, false) : "");
-  useEffect(() => {
-    setTz(valueTz ?? homeTz);
-    setDraft(at && valueTz ? toLocalInputValue(at, valueTz, false) : "");
-  }, [at, valueTz, homeTz]);
-  const commit = (d: string, z: string) => {
-    if (!d) {
-      if (value) onCommit(undefined);
-      return;
-    }
-    try {
-      onCommit(makeZoned(d, z));
-    } catch {
-      /* partial input while typing */
-    }
-  };
+  const { draft, edit, commit, replace } = useDraft({
+    stored: { time: value ? toLocalInputValue(value.at, value.tz, false) : "", tz: value?.tz ?? homeTz },
+    same: (a, b) => a.time === b.time && a.tz === b.tz,
+    // A half-typed time counts as none, and no zone is stored without a time: leave the chosen one.
+    show: (stored, onScreen) => (stored.time ? stored : { ...onScreen, time: "" }),
+    save: ({ time, tz }, previous) => {
+      if (!time) return previous.time ? onCommit(undefined) : UNFINISHED;
+      let zoned: ZonedInstant;
+      try {
+        zoned = makeZoned(time, tz);
+      } catch {
+        return UNFINISHED; // partial input while typing
+      }
+      return onCommit(zoned);
+    },
+  });
+  const change = (part: Partial<typeof draft>) => { edit({ ...draft, ...part }); commit(); };
   const shown = value ? formatForHome(value, homeTz) : null;
   return (
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="row zoned-row">
-        <input aria-label={`${label} date and time`} type="datetime-local" value={draft} disabled={disabled}
-          onChange={(e) => { setDraft(e.target.value); commit(e.target.value, tz); }} />
-        <select aria-label={`${label} timezone`} value={tz} disabled={disabled} onChange={(e) => { setTz(e.target.value); commit(draft, e.target.value); }}>
+        <input aria-label={`${label} date and time`} type="datetime-local" value={draft.time} disabled={disabled}
+          onChange={(e) => change({ time: e.target.value })} />
+        <select aria-label={`${label} timezone`} value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
           {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
         </select>
-        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => onCommit(undefined)}>Clear</button> : null}
+        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => replace({ time: "", tz: homeTz }, onCommit(undefined))}>Clear</button> : null}
       </div>
       {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · ${shown.source} there` : ""}</span> : null}
     </div>
