@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
@@ -22,19 +22,31 @@ async function collect(it: AsyncIterable<Record<string, string>>) {
  * the sheets, the order the streaming reader resolves without spooling. "dol" puts workbook.xml and the relationships first and
  * styles.xml and sharedStrings.xml after the sheets (as the DOL files do); "workbook-last" keeps the
  * exceljs order. The repack also drops the data descriptors that exceljs's own zip writer produces.
+ * "inline" text goes in the cells themselves (exceljs's streaming writer), so there is no sharedStrings.xml.
  */
 async function xlsx(
   name: string,
   sheets: Record<string, unknown[][]>,
   order: "strings-first" | "dol" | "workbook-last" = "strings-first",
+  text: "shared" | "inline" = "shared",
 ): Promise<string> {
-  const wb = new ExcelJS.Workbook();
-  for (const [title, rows] of Object.entries(sheets)) {
-    const ws = wb.addWorksheet(title);
-    for (const r of rows) ws.addRow(r);
-  }
   const file = path.join(dir, name);
-  await wb.xlsx.writeFile(file);
+  if (text === "shared") {
+    const wb = new ExcelJS.Workbook();
+    for (const [title, rows] of Object.entries(sheets)) {
+      const ws = wb.addWorksheet(title);
+      for (const r of rows) ws.addRow(r);
+    }
+    await wb.xlsx.writeFile(file);
+  } else {
+    const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: file });
+    for (const [title, rows] of Object.entries(sheets)) {
+      const ws = wb.addWorksheet(title);
+      for (const r of rows) ws.addRow(r).commit();
+      ws.commit();
+    }
+    await wb.commit();
+  }
   const src = await JSZip.loadAsync(readFileSync(file));
   const names = Object.keys(src.files).filter((n) => !src.files[n].dir);
   const rank = (n: string) => {
@@ -176,12 +188,53 @@ describe("readRows (xlsx)", () => {
     expect(rows[4999]).toEqual({ A: `name ${4999 % 97}`, B: "2026-03-31", C: "4999" });
   });
 
+  describe("on a slow disk", () => {
+    // exceljs copies a sheet that precedes sharedStrings.xml to a temp file. While that write was pending, the
+    // zip parser could reach the end of the archive and end its stream with the parts after the sheet still
+    // unread, so a busy disk made this layout fail at random. 50 ms stands in for a slow flush.
+    async function readSlowly(file: string, expected: string[]) {
+      const create = fs.createWriteStream;
+      const slow = vi.spyOn(fs, "createWriteStream").mockImplementation(((...args: Parameters<typeof create>) => {
+        const s = create(...args);
+        (s as unknown as { _final: (cb: () => void) => void })._final = (cb) => setTimeout(cb, 50);
+        return s;
+      }) as typeof create);
+      try {
+        return await collect(readRows(file, expected));
+      } finally {
+        slow.mockRestore();
+      }
+    }
+    const data: unknown[][] = [["A", "B", "C"]];
+    for (let i = 0; i < 5000; i++) data.push([`name ${i % 97}`, new Date(Date.UTC(2026, 2, 31)), i]);
+    const last = { A: `name ${4999 % 97}`, B: "2026-03-31", C: "4999" };
+
+    it("still resolves shared strings and dates in the DOL layout", async () => {
+      const rows = await readSlowly(await xlsx("slow-dol.xlsx", { S: data }, "dol"), ["A", "B", "C"]);
+      expect(rows).toHaveLength(5000);
+      expect(rows[4999]).toEqual(last);
+    });
+
+    it("still formats dates when the text is inline and styles.xml comes after the sheet", async () => {
+      // Without shared strings nothing throws: a lost styles.xml would turn every date into a serial number.
+      const rows = await readSlowly(await xlsx("slow-inline.xlsx", { S: data }, "dol", "inline"), ["A", "B", "C"]);
+      expect(rows).toHaveLength(5000);
+      expect(rows[4999]).toEqual(last);
+    });
+  });
+
   it("does not find a header beyond maxHeaderScan", async () => {
     const file = await xlsx("deep.xlsx", {
       S: [["t"], ["t"], ["t"], ["A", "B"], ["1", "2"]],
     });
     await expect(collect(readRows(file, ["A", "B"], { maxHeaderScan: 3 }))).rejects.toBeInstanceOf(HeaderMismatchError);
     expect(await collect(readRows(file, ["A", "B"], { maxHeaderScan: 4 }))).toHaveLength(1);
+  });
+
+  it("rejects a file that is not a zip, such as an error page saved as .xlsx", async () => {
+    const file = path.join(dir, "not-a-zip.xlsx");
+    writeFileSync(file, "<html><body>Service unavailable</body></html>");
+    await expect(collect(readRows(file, ["A"]))).rejects.toThrow("not-a-zip.xlsx: not a readable xlsx file (no zip directory)");
   });
 });
 
@@ -255,16 +308,23 @@ describe("readRows temp file cleanup", () => {
   const expectNoLeak = (before: Set<string>) =>
     vi.waitFor(() => expect([...spool()].filter((n) => !before.has(n))).toEqual([]), { timeout: 3000, interval: 25 });
 
+  // A workbook without sharedStrings.xml: exceljs copies its sheet to a temp file whatever the part order.
   async function spooledFile(name: string) {
     const data: unknown[][] = [["A", "B"]];
     for (let i = 0; i < 5000; i++) data.push([`v${i}`, i]);
-    return xlsx(name, { S: data }, "dol");
+    return xlsx(name, { S: data }, "dol", "inline");
   }
 
   it("removes the spooled sheet after a full read", async () => {
     const file = await spooledFile("clean-full.xlsx");
     const before = spool();
-    expect(await collect(readRows(file, ["A", "B"]))).toHaveLength(5000);
+    const writes = vi.spyOn(fs, "createWriteStream");
+    try {
+      expect(await collect(readRows(file, ["A", "B"]))).toHaveLength(5000);
+      expect(writes).toHaveBeenCalled(); // the fixture really was spooled
+    } finally {
+      writes.mockRestore();
+    }
     await expectNoLeak(before);
   });
 

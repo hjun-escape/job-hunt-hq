@@ -1,7 +1,9 @@
 // Streaming spreadsheet row reader. Every loader goes through readRows, which yields only the expected
 // columns, so personal columns in the government files never leave this module.
 import { createReadStream } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import ExcelJS from "exceljs";
 
 export class HeaderMismatchError extends Error {
@@ -50,18 +52,89 @@ export function cellText(v: unknown): string {
 /** One sheet row: raw cells (array index = column position + base) and its 1-based row number. */
 type RawRow = { cells: unknown[]; rowNumber: number };
 
+/** A part exceljs reads as a worksheet (its own pattern, unanchored as in exceljs). */
+const WORKSHEET_PART = /xl\/worksheets\/sheet\d+[.]xml/;
+
+/**
+ * Byte ranges of a zip file with every worksheet moved after all the other parts. Each entry's local record
+ * (header, data and any data descriptor) moves whole and nothing is decompressed; the central directory and
+ * the end record follow unchanged, since the streaming parser only reads past them.
+ */
+async function sheetsLast(fh: FileHandle, name: string): Promise<[number, number][]> {
+  const bad = (why: string) => new Error(`${name}: not a readable xlsx file (${why})`);
+  const { size } = await fh.stat();
+  const tail = Buffer.alloc(Math.min(size, 22 + 0xffff)); // the end record and the longest possible comment
+  await fh.read(tail, 0, tail.length, size - tail.length);
+  let end = tail.length - 22;
+  while (end >= 0 && !(tail.readUInt32LE(end) === 0x06054b50 && end + 22 + tail.readUInt16LE(end + 20) <= tail.length)) end--;
+  if (end < 0) throw bad("no zip directory");
+  const count = tail.readUInt16LE(end + 10);
+  const dirSize = tail.readUInt32LE(end + 12);
+  const dirStart = tail.readUInt32LE(end + 16);
+  if (count === 0xffff || dirStart === 0xffffffff) throw bad("zip64 is not supported");
+  if (dirStart + dirSize > size) throw bad("zip directory out of range");
+  const dir = Buffer.alloc(dirSize);
+  await fh.read(dir, 0, dirSize, dirStart);
+  const entries: { start: number; sheet: boolean }[] = [];
+  for (let p = 0, k = 0; k < count; k++) {
+    if (p + 46 > dir.length || dir.readUInt32LE(p) !== 0x02014b50) throw bad("broken zip directory");
+    const nameEnd = p + 46 + dir.readUInt16LE(p + 28);
+    const start = dir.readUInt32LE(p + 42);
+    if (start === 0xffffffff) throw bad("zip64 is not supported");
+    entries.push({ start, sheet: WORKSHEET_PART.test(dir.toString("utf8", p + 46, nameEnd)) });
+    p = nameEnd + dir.readUInt16LE(p + 30) + dir.readUInt16LE(p + 32);
+  }
+  entries.sort((a, b) => a.start - b.start);
+  const records = entries.map((e, i) => ({ sheet: e.sheet, range: [e.start, entries[i + 1]?.start ?? dirStart] as [number, number] }));
+  if (records.some(({ range: [from, to] }) => from >= to)) throw bad("overlapping zip entries");
+  return [
+    [0, entries[0]?.start ?? dirStart], // anything before the first entry stays first
+    ...records.filter((r) => !r.sheet).map((r) => r.range),
+    ...records.filter((r) => r.sheet).map((r) => r.range),
+    [dirStart, size],
+  ];
+}
+
+async function* readRanges(fh: FileHandle, ranges: [number, number][]): AsyncGenerator<Buffer> {
+  for (const [from, to] of ranges) {
+    for (let pos = from; pos < to; ) {
+      const len = Math.min(1 << 16, to - pos);
+      const { buffer, bytesRead } = await fh.read(Buffer.allocUnsafe(len), 0, len, pos);
+      // The file shrank. Stop here: the zip parser then reports the cut-off archive as an ordinary error,
+      // where a throw from a piped source would go unhandled.
+      if (bytesRead === 0) return;
+      yield buffer.subarray(0, bytesRead);
+      pos += bytesRead;
+    }
+  }
+}
+
 async function* xlsxRows(file: string, sheet: string | undefined): AsyncGenerator<RawRow> {
-  const reader = new ExcelJS.stream.xlsx.WorkbookReader(file, {
+  // Excel, and so DOL and ESDC, writes the sheets before styles.xml and sharedStrings.xml. Read in that order,
+  // exceljs copies each sheet to a temp file and waits for the write; meanwhile its zip parser buffers the small
+  // parts that follow and, on reaching the end of the archive, ends its stream with them still unread. The sheet
+  // was then read without its shared strings (an error) or styles (dates as serial numbers). Feeding exceljs
+  // the same archive with the sheets last means it has those parts before it meets a sheet.
+  const fh = await open(file, "r");
+  let ranges: [number, number][];
+  try {
+    ranges = await sheetsLast(fh, path.basename(file));
+  } catch (e) {
+    await fh.close();
+    throw e;
+  }
+  const input = Readable.from(readRanges(fh, ranges), { objectMode: false });
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(input, {
     sharedStrings: "cache",
     styles: "cache",
     worksheets: "emit",
   });
   // exceljs reads the sheet list only when workbook.xml precedes the sheets in the zip; seed an empty
-  // model so the other order does not throw (sheet names then fall back to "sheet N").
+  // model so a zip without one does not throw (sheet names then fall back to "sheet N").
   (reader as unknown as { model: unknown }).model = { sheets: [] };
-  // When styles.xml and sharedStrings.xml follow the sheet (the DOL files), exceljs spools the sheet to a
-  // temp file and deletes it only after the sheet iterator has run to its end. The iterators are driven by
-  // hand so that stopping early (or an error) still runs them to the end and the file is deleted.
+  // A workbook without sharedStrings.xml is still copied to a temp file, which exceljs deletes only after the
+  // sheet iterator has run to its end. The iterators are driven by hand so that stopping early (or an error)
+  // still runs them to the end and the file is deleted.
   const sheets = reader[Symbol.asyncIterator]();
   let rows: AsyncIterator<unknown> | null = null;
   let finished = false;
@@ -82,7 +155,7 @@ async function* xlsxRows(file: string, sheet: string | undefined): AsyncGenerato
         yield { cells: row.values, rowNumber: row.number };
       }
       rows = null;
-      await sheets.next(); // lets exceljs delete the spooled temp file
+      await sheets.next(); // lets exceljs delete a spooled temp file
       break;
     }
     finished = true;
@@ -95,6 +168,8 @@ async function* xlsxRows(file: string, sheet: string | undefined): AsyncGenerato
         // the original exit reason (error or early stop) is what the caller sees
       }
     }
+    input.destroy();
+    await fh.close(); // waits for a read still in flight
   }
 }
 
