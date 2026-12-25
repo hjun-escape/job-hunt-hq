@@ -73,6 +73,30 @@ const UNSURE_AGAIN = new RegExp(`(?<=${UNSURE.source})${UNSURE.source}{1,1000}`,
  */
 const MARKS = /(?<!\p{M}[\u200c\u200d]?)((?:\p{M}[\u200c\u200d]?){1,29}\p{M}?)|(?<=\p{M}[\u200c\u200d]?)[\p{M}\u200c\u200d]{1,1000}/gu;
 
+/** How many characters limitMarks looks through at a time. */
+export const PIECE = 100_000;
+
+/** Where a text can be cut without cutting a run of marks: in front of a sign that is no mark and no joiner. */
+const CUT = /[^\p{M}\u200c\u200d]/gu;
+
+/**
+ * The text with at most 30 marks in a run, made in one piece after the other. Node keeps a list of all that a replace
+ * with "$1" finds, and twenty million letters with one mark each are too many for it: the whole program ends, and no
+ * catch helps. Where there is no place to cut, the text is one long run, in which MARKS finds little.
+ * @param {string} text
+ * @returns {string}
+ */
+function limitMarks(text) {
+  const pieces = [];
+  for (let from = 0; from < text.length; ) {
+    CUT.lastIndex = from + PIECE;
+    const to = CUT.exec(text)?.index ?? text.length;
+    pieces.push(text.slice(from, to).replace(MARKS, "$1"));
+    from = to;
+  }
+  return pieces.join("");
+}
+
 /**
  * The text without what nobody can see. Every line break becomes \n, and signs that only some programs show become
  * one space for each run, so that two words never become one.
@@ -80,9 +104,11 @@ const MARKS = /(?<!\p{M}[\u200c\u200d]?)((?:\p{M}[\u200c\u200d]?){1,29}\p{M}?)|(
  * Apple logo or an icon; a combining Japanese voice mark behind any other letter than those above, which some programs
  * draw; the joiner behind the Arabic letter heh at the end of a word, and those of Javanese, Balinese and Mongolian;
  * and marks above 30 on one letter. A pattern of ordinary spaces is not touched.
+ * Tried with sixty million characters of each kind. A much longer text can use up the memory, which ends the program.
  * @param {string} text
  * @returns {string}
  */
 export function visibleText(text) {
-  return text.replace(LINE_BREAK, "\n").replace(UNSEEN, "").replace(UNSURE_AGAIN, "").replace(UNSURE, " ").replace(MARKS, "$1");
+  const seen = text.replace(LINE_BREAK, "\n").replace(UNSEEN, "").replace(UNSURE_AGAIN, "").replace(UNSURE, " ");
+  return limitMarks(seen);
 }

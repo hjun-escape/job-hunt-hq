@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { visibleText } from "../../helper/visible.mjs";
+import { PIECE, visibleText } from "../../helper/visible.mjs";
 
 /** One of each kind of sign that shows nothing, the ends of every range, and the two halves of a letter. */
 const SIGNS = "ad 34f 61c 115f 1160 17b4 180b 180e 200b 200c 200d 200e 200f 202a 202e 2060 2064 2065 2066 2069 206f fe00 fe0f feff fff0 fff9 fffa fffb fffc 1bca0 1d173 e0001 e0041 e007f e0100 e01ef e0fff d83d dc69".split(" ");
@@ -151,6 +151,25 @@ describe("visibleText", () => {
     // The length first, so that a wrong result does not print millions of signs.
     expect(result.length).toBe(expected.length);
     expect(result).toBe(expected);
+  }, 30_000);
+
+  // One replace over all of these ends the whole program, and no catch helps: see limitMarks.
+  it("takes twenty million letters with one mark each", () => {
+    const text = "a\u0301".repeat(20_000_000);
+    // Not toBe(text), which would print millions of signs.
+    expect(visibleText(text) === text).toBe(true);
+  }, 60_000);
+
+  it("gives the same wherever a long text is cut", () => {
+    // Forty marks, some of them two units long and some with a joiner, between letters that have marks and joiners too.
+    const part = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d";
+    const expected = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d";
+    const differ: number[] = [];
+    for (let at = 0; at <= part.length; at++) {
+      const before = "x".repeat(PIECE - at);
+      if (visibleText(before + part) !== before + expected) differ.push(at);
+    }
+    expect(differ).toEqual([]);
   }, 30_000);
 
   // The best of three runs, because another program on the machine can slow one down.
