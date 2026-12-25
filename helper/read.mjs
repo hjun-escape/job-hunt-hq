@@ -324,6 +324,69 @@ function codesByName() {
   return codes;
 }
 
+/**
+ * More names that count against another country and are no answer themselves. ISO writes some countries in another way
+ * than Intl, some have an older or a shorter name, and Kosovo has no code of ISO. Georgia is the state or the country,
+ * so it goes with no other country than the United States.
+ */
+const MORE_NAMES = Object.entries({
+  US: ["georgia"],
+  BA: ["bosnia"],
+  BQ: ["bonaire"],
+  CD: ["congo"],
+  CI: ["cote d'ivoire", "ivory coast"],
+  CV: ["cabo verde"],
+  LA: ["lao"],
+  MM: ["myanmar", "burma"],
+  MO: ["macao"],
+  PN: ["pitcairn"],
+  PS: ["palestine"],
+  RU: ["russian federation"],
+  SK: ["slovak republic"],
+  SY: ["syrian arab republic"],
+  SZ: ["swaziland"],
+  TF: ["french southern territories"],
+  TL: ["east timor"],
+  VA: ["holy see"],
+  VC: ["st. vincent"],
+  VI: ["virgin islands"],
+  VN: ["viet nam"],
+  XK: ["kosovo"],
+});
+
+/** Places with the name of a country that lies elsewhere. They count as no country. */
+const NO_COUNTRIES =
+  "new mexico|new jersey|jersey city|new england|new south wales|panama city|south jordan|west jordan|" +
+  "port of spain|fort-de-france";
+
+/** Every name to look for within a place, written as `searchable` writes it. @type {Map<string, string | undefined>} */
+const NAMES = new Map([
+  ...[...CODES].map(([name, code]) => /** @type {const} */ ([searchable(name), code])),
+  ...MORE_NAMES.flatMap(([code, names]) => names.map((name) => /** @type {const} */ ([searchable(name), code]))),
+  ...NO_COUNTRIES.split("|").map((name) => /** @type {const} */ ([name, undefined])),
+]);
+
+/** Finds a name as words of their own. The longest comes first: Northern Ireland is not Ireland. */
+const ANY_NAME = new RegExp(
+  `(?<![a-z])(?:${[...NAMES.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[^a-z ]/g, "\\$&"))
+    .join("|")})(?![a-z])`,
+  "g",
+);
+
+/** Small letters without accents, and one way to write a space, "and", "St." and "U.S.". @param {string} text */
+function searchable(text) {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/&/g, " and ")
+    .replace(/\s+/g, " ")
+    .replace(/\b(?:saint|st\.)/g, "st")
+    .replace(/\b([a-z])\.(?![a-z]{2})/g, "$1");
+}
+
 const WAYS_OF_WORKING = new Set(["remote", "hybrid", "on-site", "onsite", "office"]);
 
 /**
@@ -333,17 +396,25 @@ const WAYS_OF_WORKING = new Set(["remote", "hybrid", "on-site", "onsite", "offic
  * @returns {string | undefined}
  */
 export function countryIn(place) {
-  const places = visible(textOf(place)).split(/[;|\u2022\n\u2028\u2029]| or /i);
-  return theOnly(places.filter((each) => each.trim()).map(countryOfOne));
+  const text = visible(textOf(place));
+  const places = text.split(/[;|\u2022\u00b7\u2192\n\u2028\u2029]|\sor\s/i).filter((each) => each.trim());
+  const country = theOnly(places.map(countryOfOne));
+  if (!country) return undefined;
+  // Another name counts wherever it stands: "US only, Canada".
+  const found = searchable(text).match(ANY_NAME) ?? [];
+  return found.every((name) => (NAMES.get(name) ?? country) === country) ? country : undefined;
 }
 
-/** @param {string} place */
+/** The country that stands last in a place, as a whole part. @param {string} place */
 function countryOfOne(place) {
-  const parts = place.split(/[,/()[\]]| [-\u2013\u2014] /).map(withoutWayOfWorking).filter(Boolean);
-  const country = CODES.get(parts.at(-1) ?? "");
-  // In "London, UK and Paris, France" the UK stands in a part that is no name as a whole. It still counts against France.
-  const names = parts.flatMap((part) => part.split(/ (?:and|&|\+) /));
-  return names.every((name) => (CODES.get(name) ?? country) === country) ? country : undefined;
+  // "London / Paris, France" are two places, "Remote / Canada" is one.
+  const pieces = place.split(/\s\/\s/).map(partsOf).filter((parts) => parts.length);
+  return theOnly(pieces.map((parts) => CODES.get(parts[parts.length - 1])));
+}
+
+/** The parts of a place in small letters, without the words about the way of working. @param {string} place */
+function partsOf(place) {
+  return place.split(/[,/()[\]]|\s[-\u2013\u2014]\s/).map(withoutWayOfWorking).filter(Boolean);
 }
 
 /** @param {string} part */

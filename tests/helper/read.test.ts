@@ -171,6 +171,9 @@ describe("countryIn", () => {
     ["Remote Canada", "CA"],
     ["Hybrid | on-site OFFICE", undefined],
     ["Seoul Office, SOUTH KOREA (On-site)", "KR"],
+    ["Canada Office", "CA"],
+    ["Onsite - Canada", "CA"],
+    ["Canada (Onsite)", "CA"],
     ["Toronto, Canada [Hybrid]", "CA"],
     // Two names of one country are no contradiction.
     ["London, England, United Kingdom", "GB"],
@@ -197,6 +200,109 @@ describe("countryIn", () => {
     // Signs nobody can see do not hide a name.
     ["Toronto, Can\u202eada", "CA"],
   ])("finds the country in %j as well", (place, code) => expect(countryIn(place)).toBe(code));
+
+  it.each([
+    // Whatever stands between the names of two countries, or beside them.
+    "Americas: US, Canada",
+    "US only, Canada",
+    "US-East, Canada",
+    "Remote in US, Canada",
+    "London UK / Paris, France",
+    "London, UK \u00b7 Paris, France",
+    "London, UK \u2192 Paris, France",
+    "London, UK-Paris, France",
+    "London, UK&Paris, France",
+    "London, U.K.Paris, France",
+    "Paris, France und Berlin, Germany",
+    "Seoul, South Korea \ubc0f Tokyo, Japan",
+    "Seoul, South Korea\uc640 Tokyo, Japan",
+    "London, UK\u00a0or\u00a0Paris, France",
+    "Mexico City, Toronto, Canada",
+    // Names that are no answer, and other ways to write one.
+    "Tbilisi, Georgia / Yerevan, Armenia",
+    "Tbilisi, Georgia, Armenia",
+    "Amsterdam, The Netherlands / Berlin, Germany",
+    "Amsterdam, The Netherlands, Berlin, Germany",
+    "U.S.A. / Canada",
+    "U.S.A, Canada",
+    "Hanoi, Viet Nam / Singapore",
+    "Hanoi, Viet Nam, Singapore",
+    "Bosnia and Herzegovina, Croatia",
+    "Trinidad and Tobago, Canada",
+    "Saint Lucia, Canada",
+    "Ciudad de M\u00e9xico, Canada",
+    "T\u00dcRK\u0130YE, Germany",
+    // They have their own rules for visas.
+    "Hong Kong SAR, China",
+    "Macau SAR, China",
+    // A sign between two places, and one of them names no country.
+    "London / Singapore",
+    "London \u00b7 Paris, France",
+    "London \u2192 Paris, France",
+    "London\u00a0/\u00a0Paris, France",
+    "London\u00a0or\u00a0Paris, France",
+  ])("gives no country for the two places in %j", (place) => expect(countryIn(place)).toBeUndefined());
+
+  it.each([
+    ["Paris, France \u00b7 Lyon, France", "FR"],
+    ["Paris, France \u2192 Lyon, France", "FR"],
+    ["Paris, France / Lyon, France", "FR"],
+    ["Toronto, Canada / Remote", "CA"],
+    ["Remote / Canada", "CA"],
+    ["Remote / Hybrid", undefined],
+    ["Remote\u00a0-\u00a0USA", "US"],
+    // Places with the name of a country that lies elsewhere.
+    ["Albuquerque, New Mexico, USA", "US"],
+    ["Jersey City, New Jersey, USA", "US"],
+    ["Boston, New England, USA", "US"],
+    ["Panama City, Florida, USA", "US"],
+    ["South Jordan, Utah, USA", "US"],
+    ["West Jordan, Utah, USA", "US"],
+    ["Atlanta, Georgia, USA", "US"],
+    ["Sydney, New South Wales, Australia", "AU"],
+    ["Fort-de-France, Martinique", "MQ"],
+    ["Mexico City, Mexico", "MX"],
+    // The longest name counts, and only as a word of its own.
+    ["Belfast, Northern Ireland, UK", "GB"],
+    ["Port Moresby, Papua New Guinea", "PG"],
+    ["Vilnius, Lithuania", "LT"],
+    ["Indianapolis, USA", "US"],
+  ])("still finds the country in %j", (place, code) => expect(countryIn(place)).toBe(code));
+
+  describe("with the list of ISO 3166-1", () => {
+    const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+    const taken = letters
+      .flatMap((a) => letters.map((b) => a + b))
+      .filter((country) => readPost("lever", { ...lever, country }, "b")!.country === country);
+    const names = new Intl.DisplayNames("en", { type: "region" });
+
+    it("holds all 249 codes and no other that Intl has a name for", () => {
+      expect(taken).toHaveLength(249);
+      expect(taken.filter((code) => names.of(code) === code)).toEqual([]);
+      const others = "AC AN BU CP CQ CS DD DG DY EA EU EZ FX HV IC NH QO RH SU TA TP UK UN VD XA XB XK YD YU ZR ZZ".split(" ");
+      expect(taken.filter((code) => others.includes(code))).toEqual([]);
+    });
+
+    it("reads Intl's own name of each, but for those that our signs take apart and for Georgia", () => {
+      expect(taken.filter((code) => countryIn(names.of(code)) !== code)).toEqual(["CC", "CD", "CG", "GE", "MM", "SH"]);
+    });
+
+    it("lets each of them count against another country", () => {
+      const beside = (code: string) => (code === "CA" ? "Japan" : "Canada");
+      expect(taken.filter((code) => countryIn(`${names.of(code)}, ${beside(code)}`))).toEqual([]);
+      expect(taken.filter((code) => countryIn(`Remote in ${names.of(code)}, ${beside(code)}`))).toEqual([]);
+    });
+
+    it("lets the names of ISO count that Intl writes in another way, and older or shorter ones", () => {
+      const more = [
+        ...["Bonaire", "Bosnia", "Burma", "Cabo Verde", "Congo", "C\u00f4te d'Ivoire", "East Timor", "French Southern Territories"],
+        ...["Holy See", "Ivory Coast", "Kosovo", "Lao People's Democratic Republic", "Macao", "Myanmar", "Palestine", "Pitcairn"],
+        ...["Russian Federation", "Saint Vincent and the Grenadines", "Slovak Republic", "Swaziland", "Syrian Arab Republic"],
+        "Virgin Islands",
+      ];
+      expect(more.filter((name) => countryIn(`${name}, Canada`))).toEqual([]);
+    });
+  });
 
   it("knows every name of the list, and none that is only a word of the program", () => {
     const names = {
@@ -252,6 +358,24 @@ describe("htmlToText", () => {
     expect(htmlToText("a <b> b</b> <i>c</i>")).toBe("a b c");
   });
 
+  it("never makes one word of two cells", () => {
+    expect(htmlToText("<table><tr><th>Salary</th><td>$120,000</td></tr></table>")).toBe("Salary\n$120,000");
+    expect(htmlToText("<tr><td>Salary</td><td>$120,000</td></tr>")).toBe("Salary\n$120,000");
+  });
+
+  it.each([
+    ["\n\n", "p h1 h2 h3 h4 h5 h6 ul ol div"],
+    [
+      "\n",
+      "address article aside blockquote caption center dd details dl dt fieldset figcaption figure footer form header " +
+        "hr legend main nav pre section summary table tbody td tfoot th thead tr",
+    ],
+  ])("puts %j before and after each block", (lineBreak, tags) => {
+    for (const tag of tags.split(" ")) {
+      expect([tag, htmlToText(`a<${tag}>b`), htmlToText(`b</${tag}>c`)]).toEqual([tag, `a${lineBreak}b`, `b${lineBreak}c`]);
+    }
+  });
+
   it("keeps a point on the line of its text", () => {
     expect(htmlToText("<ul>\n<li>\n<p>a</p>\n</li>\n<li><div><b>b</b></div></li></ul>")).toBe("- a\n\n- b");
     expect(htmlToText("<ol><li></li><li>a<ul><li>b</li></ul></li><li></ol>c")).toBe("- a\n\n- b\n\nc");
@@ -284,7 +408,7 @@ describe("the text of a stranger", () => {
     },
   );
 
-  it.each([" ", ",", ";", " - ", " or ", " & ", "UK,", "UK;", "(", "a "])(
+  it.each([" ", ",", ";", " - ", " or ", " & ", " / ", "UK,", "UK;", "UK ", "u.", "south ", "\u0344", "(", "a "])(
     "is quick with a title and a place of 300,000 characters of %j",
     (piece) => {
       const text = `${piece.repeat(300_000 / piece.length)}x`;
