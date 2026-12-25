@@ -90,7 +90,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
           : tab === "interviews" ? <InterviewsTab app={app} />
           : tab === "answers" ? <AnswersTab app={app} patch={patch} onDraftDirty={setDraftDirty} />
           : tab === "activity" ? <ActivityTab app={app} />
-          : <NotesTab app={app} patch={patch} />}
+          : <NotesTab app={app} patch={patch} disabled={repo.readOnly} />}
       </div>
     </Drawer>
   );

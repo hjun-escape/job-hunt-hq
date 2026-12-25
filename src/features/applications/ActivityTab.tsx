@@ -23,7 +23,7 @@ export function ActivityTab({ app }: { app: Application }) {
   return (
     <div>
       <div className="row" style={{ marginBottom: 12 }}>
-        <input aria-label="New note" value={note} placeholder="Log a note (emailed recruiter, got the OA link…)"
+        <input aria-label="New note" value={note} disabled={repo.readOnly} placeholder="Log a note (emailed recruiter, got the OA link…)"
           onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
         <button type="button" className="btn" onClick={add} disabled={status === "saving" || repo.readOnly}>Add note</button>
         <SaveIndicator status={status} />
