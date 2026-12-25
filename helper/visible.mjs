@@ -3,23 +3,55 @@
 // nothing, and a whole sentence can be written in them: Claude would read what the person never saw.
 // Plain JavaScript with nothing from Node or a browser: the local helper runs it as it is, the page imports it.
 
+/** Every kind of line break, some of which only some programs show as one. */
+const LINE_BREAK = /\r\n|[\r\v\f\x85\u2028\u2029]/g;
+
 /**
- * One sign that nobody can see: a control character except tab and line break, half of a letter, a character that
- * Unicode says to show as nothing, or a mark around a note between the lines (U+FFF9 to U+FFFB).
- * Two signs build an emoji and stay where they do so. U+FE0F stays directly behind an emoji and inside a keycap
- * (1, U+FE0F, U+20E3). U+200D stays between two emoji, the first of them with one U+FE0F or one skin tone at most.
+ * Where a sign that shows nothing itself changes how the signs beside it look, so that it stays. Every neighbour named
+ * here stays as well, so a second run finds the kept sign in the same place.
+ */
+const AT_WORK = [
+  // U+FE0F directly behind an emoji, and inside a keycap (1, U+FE0F, U+20E3).
+  String.raw`\p{Extended_Pictographic}\ufe0f`,
+  String.raw`[0-9#*]\ufe0f(?=\u20e3)`,
+  // U+200D between two emoji, the first of them with one U+FE0F or one skin tone at most.
+  String.raw`\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?\u200d(?=\p{Extended_Pictographic})`,
+  // One U+200C between two Arabic letters, as Persian words have it. The first may carry one mark.
+  String.raw`(?!\p{DI})\p{sc=Arabic}(?:(?!\p{DI})\p{M})?\u200c(?=(?!\p{DI})\p{sc=Arabic})`,
+  // One U+200C or U+200D right behind a virama, the sign that joins two consonants in the scripts of India.
+  String.raw`[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca][\u200c\u200d]`,
+].join("|");
+
+/**
+ * One sign that shows nothing: half of a letter, a character that Unicode says to show as nothing (\p{DI}), a mark
+ * around a note between the lines (U+FFF9 to U+FFFB) or the place of an object that is not there (U+FFFC).
  * All is decided in one pass over the text as it came, and both halves of a letter go when something stands between
  * them, so what is left never joins into a new sign that nobody can see.
  */
-const UNSEEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\p{Cs}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb](?<!\p{Extended_Pictographic}\ufe0f|[0-9#*]\ufe0f(?=\u20e3)|\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?\u200d(?=\p{Extended_Pictographic}))/gu;
+const UNSEEN = new RegExp(String.raw`(?![\u3164\uffa0])[\p{Cs}\p{DI}\ufff9-\ufffc](?<!${AT_WORK})`, "gu");
 
 /**
- * The text without what nobody can see. Every line break becomes \n.
- * Lost on purpose: the joiners inside Persian and Indian words, which stay readable, and the flags of England,
- * Scotland and Wales, which become a black flag. A character that shows as a box stays: the person sees the box.
+ * Signs that some programs show as a gap or a box, and others not at all: control characters except tab and line
+ * break, two empty Korean letters, and private use. What a private-use sign shows is up to the font, so no list of
+ * the ones that show nothing can be complete.
+ */
+const UNSURE = /[\0-\x08\x0e-\x1f\x7f-\x9f\u3164\uffa0\p{Co}]+/gu;
+
+/**
+ * More than 30 marks in a row, with the joiners between and behind them; the first 30 are the group. This is the limit
+ * of Unicode's own "Stream-Safe Text Format": no language needs more, and to bring a long run to one form takes
+ * minutes. A run is only tried from its first mark, or many runs just below the limit would be slow.
+ */
+const MARKS = /(?<!\p{M}[\u200c\u200d]?)((?:\p{M}[\u200c\u200d]?){29}\p{M})[\u200c\u200d]?\p{M}[\p{M}\u200c\u200d]*/gu;
+
+/**
+ * The text without what nobody can see. Every line break becomes \n, and signs that only some programs show become
+ * one space for each run, so that two words never become one.
+ * Lost on purpose: the flags of England, Scotland and Wales, which become a black flag; private-use signs, such as the
+ * Apple logo or an icon; and marks above 30 on one letter. A pattern of ordinary spaces is not touched.
  * @param {string} text
  * @returns {string}
  */
 export function visibleText(text) {
-  return text.replace(/\r\n?/g, "\n").replace(UNSEEN, "");
+  return text.replace(LINE_BREAK, "\n").replace(UNSEEN, "").replace(UNSURE, " ").replace(MARKS, "$1");
 }
