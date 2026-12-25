@@ -149,3 +149,35 @@ U+FFFA, U+001B and U+0092 join the lists of signs that go or become a space. "Gi
 - [ ] **Step 3: Implement.** Three changes in `AT_WORK`: one U+200D between a letter (`\p{L}`, itself not a sign that shows nothing) and a virama; one U+200C between U+17C9 or U+17CA and a Khmer vowel (U+17B7 to U+17BA, U+17BE); up to two marks before the U+200C between Arabic letters. Two comments: that a mark named there can still be cut by `MARKS`, which then takes its joiner along, and under "Lost on purpose" the joiner behind the Arabic letter heh at the end of a word, and those of Javanese, Balinese and Mongolian. The function's comment also says that a caller limits texts to a few million characters first, because a longer run throws.
 - [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): keep the joiners that stand in front of a virama`.
+
+### Task 4: Either joiner, and no text that is too long
+
+**After Task 3.** Its review found three things. The same Bengali words are also written with U+200C in front of the virama (the Bengali texts of Chrome have it). Behind a Latin or Korean letter that joiner shows nothing and only hides bits. And a run of over four million marks throws, which a comment left to the callers.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`.
+
+- [ ] **Step 1: Failing tests.** These stay as they are:
+
+```ts
+"\u0987\u09a8\u09cd\u099f\u09be\u09b0\u200c\u09cd\u09af\u09be\u0995\u09cd\u099f", "\u09b0\u200c\u09cd\u09af\u09be\u09ae", "\u0930\u200c\u094d",   // "interact" and RAM
+"\u179f\u17ca\u200c\u17b6\u17c6", "\u1794\u17c9\u200c\u17d0\u1793", "\u1794\u17c9\u200c\u17c6",
+```
+
+These change. The first two replace rows of Task 3, the others are new:
+
+```ts
+["a\u200d\u094d", "a\u094d"], ["\u0930\u200c\u094d", "\u0930\u200c\u094d"],
+["\ud55c\u200d\u094d", "\ud55c\u094d"], ["\u0628\u200c\u094d", "\u0628\u094d"], ["\u0930\u200c\u200d\u094d", "\u0930\u094d"],
+["\u179f\u17ca\u200d\u17b8", "\u179f\u17ca\u17b8"], ["\u179f\u17ca\u200c\u200c\u17b8", "\u179f\u17ca\u17b8"], ["\u0628\u0651\u034f\u200c\u0628", "\u0628\u0651\u0628"],
+```
+
+"Keeps a joiner in Khmer" expects sixteen pairs: U+17C9 and U+17CA, each before U+17B6 to U+17BA, U+17BE, U+17C6 and U+17D0. A new test gives the function twelve million times U+0301 and twelve million signs of "\u094d\u200d" in turn: neither throws, 30 marks are left. The speed test takes the best of three runs, because another program on the machine can slow one down, and keeps its limit of one second.
+
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.**
+  - The line for the letter before a virama takes U+200C or U+200D, and the letter is one (`\p{L}`) of the ten scripts whose viramas are listed: Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala.
+  - The Khmer line takes `[\u17b6-\u17ba\u17be\u17c6\u17d0]`. Its comment says "a sign above it", not "a vowel".
+  - `MARKS` finds what is too much, and not the whole run: `/(?<=(?:\p{M}[\u200c\u200d]?){30})[\p{M}\u200c\u200d]{1,1000}/gu`, replaced by nothing. A pattern that repeats without an end over millions of signs runs out of stack. The steps of a thousand are for speed: one sign at a time took fifty times as long.
+  - The sentence that a caller limits the text goes.
+- [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`. Then the old and the new function side by side on 300,000 random texts of the pieces in "gives the same when it runs again": they differ only in joiners. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): keep either joiner in front of a virama, and take a text of any length`.
