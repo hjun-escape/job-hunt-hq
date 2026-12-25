@@ -76,7 +76,9 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
     onBlur: () => { if (!windowLeft()) done(); },
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key === "Enter") done();
-      else if (/^(\d|Backspace|Delete)$/.test(e.key)) begun.current = e.key.length === 1 && !box.current?.value;
+      else if (/^(Backspace|Delete)$/.test(e.key)) begun.current = false;
+      // Cmd+2 goes to another tab, and types nothing.
+      else if (/^\d$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) begun.current = !box.current?.value;
     },
   });
   const hint = !unsaved ? undefined : isDateUnfinished(draft.date) ? `${NOT_SAVED} Type the full date and year.` : NOT_SAVED;

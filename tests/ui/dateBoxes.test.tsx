@@ -269,6 +269,33 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     expect(g.texts()).toEqual([stored]);
   });
 
+  it.each(["metaKey", "ctrlKey", "altKey"])("does not take a digit pressed with %s for typing, which goes to another tab or zooms", async (held) => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    fireEvent.keyDown(f.input, { key: "2", [held]: true });
+    await f.blur();
+    expect(f.texts()).toEqual([""]);
+    document.body.innerHTML = "";
+    const g = mount("");
+    fireEvent.keyDown(g.input, { key: "0", [held]: true });
+    await g.blur();
+    expect(screen.queryByText(FINISH)).toBeNull();
+    await g.leave();
+    expect(g.message()).toBe("");
+  });
+
+  // In Chrome and WebKit, Backspace erases a part of the date whatever is held down with it.
+  it.each<[string, unknown[]]>([["2", []], ["Backspace", [""]]])("still knows of a 0 typed before Cmd and %s", async (key, saved) => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    fireEvent.keyDown(f.input, { key: "0" });
+    fireEvent.keyDown(f.input, { key, metaKey: true });
+    await f.blur();
+    expect(f.texts()).toEqual(saved);
+  });
+
   /** What takes up room in the field. A `.field-note` does not. */
   const room = () => [...(screen.getByLabelText(label).closest(".field") as Element).children].filter((el) => !el.classList.contains("field-note")).map((el) => el.className);
 
