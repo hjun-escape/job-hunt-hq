@@ -5,8 +5,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWeb, HOSTS, NotAllowed, readJson, TooBig, type Web } from "../../helper/web.mjs";
+
+// The real timer, unless a test puts another one in its place.
+vi.mock("node:timers/promises", async (load) => {
+  const real = await load<typeof import("node:timers/promises")>();
+  return { ...real, setTimeout: vi.fn(real.setTimeout) };
+});
 
 /** The time that has passed, in milliseconds. It moves on to the next timer once nothing else is left to do. */
 let time = 0;
@@ -246,17 +252,31 @@ describe("the turns at a job board", () => {
   });
 });
 
+describe("the wait that the helper brings itself", () => {
+  // Node's timer drops what is less than a millisecond and can ring up to one early. So of the delay it is asked for,
+  // the whole milliseconds less one are sure to pass. Together these rows find every way to round that is too short.
+  it.each([0, 0.25, 0.4, 0.5, 0.6, 0.75, 0.999, 1, 400.6])("asks for a full second when %s ms have passed", async (passed) => {
+    vi.mocked(sleep).mockClear().mockResolvedValueOnce(undefined);
+    let clock = 0;
+    const door = createWeb({ version: "0.1.0", now: () => clock, fetch: async () => new Response("{}") });
+    await door("https://api.lever.co/a");
+    clock = passed;
+    await door("https://api.lever.co/b");
+    const delays = vi.mocked(sleep).mock.calls.map(([delay]) => delay!);
+    expect(delays).toHaveLength(1);
+    expect(Math.trunc(delays[0]) - 1).toBeGreaterThanOrEqual(1000 - passed);
+  });
+});
+
 describe("with the real clock", () => {
   /** Keeps the thread busy, without load for the computer. */
   const hold = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
   /**
-   * Asks a new door for two requests to one job board, and gives the time between the moments they leave.
-   * The first fetch keeps the thread busy for `loadMs` before its request leaves. The second request is asked at once,
-   * or when the first has left and the thread was busy for another `laterMs`.
+   * Asks a new door for two requests to one job board at once, and gives the time between their starts.
+   * The first fetch keeps the thread busy for `loadMs` before its request starts.
    */
-  async function gapOfTwo(options: { timeoutMs?: number; loadMs?: number; laterMs?: number }) {
-    const { timeoutMs, loadMs = 0, laterMs = 0 } = options;
+  async function gapOfTwo({ timeoutMs, loadMs = 0 }: { timeoutMs?: number; loadMs?: number }) {
     const left: number[] = [];
     const real = createWeb({
       version: "0.1.0",
@@ -269,9 +289,7 @@ describe("with the real clock", () => {
       },
     });
     const ask = (word: string) => real(`https://api.lever.co/v0/postings/${word}`, { timeoutMs });
-    const first = ask("a");
-    if (laterMs) await first.then(() => hold(laterMs));
-    await Promise.all([first, ask("b")]);
+    await Promise.all([ask("a"), ask("b")]);
     return left[1] - left[0];
   }
 
@@ -282,15 +300,6 @@ describe("with the real clock", () => {
 
   it("keeps a full second after a fetch that first has to load, as the first one of a process does", async () => {
     expect(await gapOfTwo({ loadMs: 20 })).toBeGreaterThanOrEqual(1000);
-  });
-
-  it("keeps a full second between two requests, every time", async () => {
-    // A timer rings early only now and then, so one door shows little. Doors that all start in one moment show it
-    // only sometimes: their timers ring together, and mostly late. So three start in each of 100 milliseconds.
-    // Each door gets its second request about 0.6 ms after the first has left, 0.5 of it on hold. About 999.4 ms are
-    // then left to wait, so rounding down shows, and rounding to the nearest millisecond too.
-    const doors = Array.from({ length: 300 }, (_, i) => sleep(i % 100).then(() => gapOfTwo({ laterMs: 0.5 })));
-    expect(Math.min(...(await Promise.all(doors)))).toBeGreaterThanOrEqual(1000);
   });
 
   it("lets the next in line go at once, with the caller's own reason", async () => {

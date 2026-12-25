@@ -29,8 +29,8 @@ export class TooBig extends Error {
 
 /**
  * A fetch that reaches only HOSTS and starts at most one request a second at each job board.
- * It can be used wherever fetch is. `signal` also ends the wait for a turn. `timeoutMs` counts from the moment the
- * request leaves until its body is read.
+ * It can be used wherever fetch is. `signal` also ends the wait for a turn. `timeoutMs` counts from the start of the
+ * request until its body is read.
  * @param {object} options
  * @param {(url: string, init: RequestInit) => Promise<Response>} options.fetch
  * @param {string} options.version the helper's own, for the name it gives to each host
@@ -100,7 +100,7 @@ function createQueue({ now, wait }) {
       try {
         return start(); // Not awaited here: the next in line waits for this start and not for its answer.
       } finally {
-        lastStart = now(); // Not before the call: the first fetch of a process has to load before its request leaves.
+        lastStart = now(); // Not before the call: the first fetch of a process has to load before its request starts.
       }
     } finally {
       leave();
