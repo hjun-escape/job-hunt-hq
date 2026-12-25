@@ -1,0 +1,154 @@
+// @ts-check
+// The only door to the network. Links come from strangers, so this is the last place that keeps every request
+// on the helper's own hosts, whatever the rest of the helper asks for.
+
+import { setTimeout as sleep } from "node:timers/promises";
+
+/** @typedef {(url: string, init?: { signal?: AbortSignal, timeoutMs?: number }) => Promise<Response>} Web */
+/**
+ * Resolves once `ms` have passed and never before. Rejects as soon as the signal aborts.
+ * @typedef {(ms: number, signal?: AbortSignal) => Promise<void>} Wait
+ */
+
+const DATASET = "hjun-escape.github.io";
+const JOB_BOARDS = ["boards-api.greenhouse.io", "api.ashbyhq.com", "api.lever.co"];
+export const HOSTS = Object.freeze([DATASET, ...JOB_BOARDS]);
+
+/** Between the starts of two requests to one job board. */
+const GAP_MS = 1000;
+
+/** The address is not on one of our hosts. */
+export class NotAllowed extends Error {
+  name = "NotAllowed";
+}
+
+/** The body is longer than the caller allows. */
+export class TooBig extends Error {
+  name = "TooBig";
+}
+
+/**
+ * A fetch that reaches only HOSTS and starts at most one request a second at each job board.
+ * It can be used wherever fetch is. `signal` also ends the wait for a turn. `timeoutMs` counts from the moment the
+ * request leaves until its body is read.
+ * @param {object} options
+ * @param {(url: string, init: RequestInit) => Promise<Response>} options.fetch
+ * @param {string} options.version the helper's own, for the name it gives to each host
+ * @param {() => number} options.now in milliseconds since 1970
+ * @param {Wait} [options.wait]
+ * @returns {Web}
+ */
+export function createWeb({ fetch, version, now, wait = pause }) {
+  const queues = new Map(JOB_BOARDS.map((host) => [host, createQueue({ now, wait })]));
+
+  return async function web(url, { signal, timeoutMs } = {}) {
+    const { host, href } = allowed(url);
+    const start = () =>
+      fetch(href, {
+        method: "GET",
+        redirect: "error",
+        headers: { accept: "application/json", "user-agent": `job-hunt-hq-helper/${version}` },
+        signal: withLimit(signal, timeoutMs),
+      });
+    const inTurn = queues.get(host);
+    if (inTurn) return inTurn(start, signal);
+    signal?.throwIfAborted();
+    return start();
+  };
+}
+
+/** The address taken apart. What is checked here is what is sent, not the text it came from. @param {string} url */
+function allowed(url) {
+  const address = URL.canParse(url) ? new URL(url) : null;
+  // `host` names the port too, unless it is the usual one.
+  if (address?.protocol !== "https:" || !HOSTS.includes(address.host) || address.username || address.password) {
+    throw new NotAllowed("The helper does not ask this address.");
+  }
+  return address;
+}
+
+/** @param {AbortSignal} [signal] @param {number} [timeoutMs] */
+function withLimit(signal, timeoutMs) {
+  if (timeoutMs === undefined) return signal;
+  // Neither of the two keeps the program alive or leaves a listener on the caller's signal.
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/**
+ * Starts requests in the order they came, each at least GAP_MS after the one before. They may overlap.
+ * @param {{ now: () => number, wait: Wait }} options
+ */
+function createQueue({ now, wait }) {
+  let lastStart = -Infinity;
+  /** Resolves when everybody who has come so far has started or given up. @type {Promise<unknown>} */
+  let line = Promise.resolve();
+
+  /** @param {() => Promise<Response>} start @param {AbortSignal} [signal] */
+  return async function inTurn(start, signal) {
+    const ahead = line;
+    let leave = () => {};
+    const left = new Promise((resolve) => (leave = () => resolve(undefined)));
+    line = ahead.then(() => left);
+    try {
+      await unlessAborted(ahead, signal);
+      const passed = now() - lastStart;
+      // After the clock was set back, the last start lies in the future. That costs one gap and no more.
+      if (passed < GAP_MS) await wait(Math.min(GAP_MS - passed, GAP_MS), signal);
+      signal?.throwIfAborted();
+      lastStart = now();
+      return start(); // Not awaited here: the next in line waits for this start and not for its answer.
+    } finally {
+      leave();
+    }
+  };
+}
+
+/**
+ * Waits for the promise, or rejects as soon as the signal aborts.
+ * @param {Promise<unknown>} promise one that never rejects
+ * @param {AbortSignal} [signal]
+ */
+function unlessAborted(promise, signal) {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(() => {
+      signal.removeEventListener("abort", abort);
+      resolve(undefined);
+    });
+  });
+}
+
+/** Does not keep the program alive. @type {Wait} */
+async function pause(ms, signal) {
+  // One more, because Node's timers can ring up to a millisecond early.
+  // The sleep fails only when the signal aborts, and the caller then gets the signal's own reason, as from fetch.
+  await sleep(ms + 1, undefined, { signal, ref: false }).catch(() => signal?.throwIfAborted());
+}
+
+/**
+ * The parsed body. Its bytes are counted as they arrive, because a length header can be missing or wrong.
+ * @param {Response} response
+ * @param {number} maxBytes
+ * @returns {Promise<any>}
+ */
+export async function readJson(response, maxBytes) {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > maxBytes) {
+      reader.cancel().catch(() => {}); // Ends the request. Nobody has to wait for that.
+      throw new TooBig(`The answer is longer than ${maxBytes} bytes.`);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode());
+}

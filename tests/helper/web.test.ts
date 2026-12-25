@@ -1,0 +1,358 @@
+// @vitest-environment node
+import { spawnSync } from "node:child_process";
+import { getEventListeners } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createWeb, HOSTS, NotAllowed, readJson, TooBig, type Web } from "../../helper/web.mjs";
+
+/** The time that has passed, in milliseconds. It moves on to the next timer once nothing else is left to do. */
+let time = 0;
+/** What the clock shows beside that, because somebody has set it. */
+let shift = 0;
+let timers: { at: number; ring: () => void }[] = [];
+
+function wait(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      timers.splice(timers.indexOf(timer), 1);
+      reject(signal!.reason);
+    };
+    const ring = () => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    };
+    const timer = { at: time + ms, ring };
+    timers.push(timer);
+    signal?.addEventListener("abort", stop, { once: true });
+    setImmediate(() => {
+      const next = timers.sort((a, b) => a.at - b.at).shift();
+      if (!next) return;
+      time = next.at;
+      next.ring();
+    });
+  });
+}
+
+let web: Web;
+let calls: { url: string; init: RequestInit }[];
+/** When each request left, by the last word of its address. */
+let starts: Record<string, number>;
+/** How the network answers, by the same word. Every other request gets {}. */
+let answers: Record<string, () => Promise<Response>>;
+
+beforeEach(() => {
+  time = shift = 0;
+  [timers, calls, starts, answers] = [[], [], {}, {}];
+  web = createWeb({
+    version: "0.1.0",
+    now: () => time + shift,
+    wait,
+    fetch: async (url, init) => {
+      const word = url.slice(url.lastIndexOf("/") + 1);
+      calls.push({ url, init });
+      starts[word] = time;
+      return answers[word]?.() ?? new Response("{}");
+    },
+  });
+});
+
+const lever = (word: string, signal?: AbortSignal) => web(`https://api.lever.co/v0/postings/${word}`, { signal });
+const greenhouse = (word: string) => web(`https://boards-api.greenhouse.io/v1/boards/${word}`);
+const ashby = (word: string) => web(`https://api.ashbyhq.com/posting-api/job-board/${word}`);
+const dataset = (word: string) => web(`https://hjun-escape.github.io/job-hunt-hq/data/v1/${word}`);
+
+describe("where a request may go", () => {
+  it("knows four hosts", async () => {
+    expect([...HOSTS].sort()).toEqual([
+      "api.ashbyhq.com",
+      "api.lever.co",
+      "boards-api.greenhouse.io",
+      "hjun-escape.github.io",
+    ]);
+    for (const host of HOSTS) await web(`https://${host}/a?b=c`);
+    expect(calls.map(({ url }) => url)).toEqual(HOSTS.map((host) => `https://${host}/a?b=c`));
+  });
+
+  it("refuses every other address without a request", async () => {
+    for (const url of [
+      "http://api.lever.co/v0/postings/oakline", "https://api.eu.lever.co/v0/postings/oakline",
+      "https://api.lever.co.fernway.example/", "https://api.lever.co:8443/", "https://a:b@api.lever.co/",
+      "https://127.0.0.1/", "file:///etc/hosts", "data:,x", "/v0/postings", "",
+      "https://a@api.lever.co/", "https://:b@api.lever.co/", "https://api.lever.co@fernway.example/",
+      "https://fernway.example\\@api.lever.co/", "https://fernway.example/https://api.lever.co/",
+      "https://x.api.lever.co/", "https://api.lever.co./", "https://lever.co/", "//api.lever.co/",
+      "wss://api.lever.co/", "blob:https://api.lever.co/x", "https://jobs.lever.co/oakline",
+    ]) await expect(web(url), url).rejects.toBeInstanceOf(NotAllowed);
+    expect(calls).toEqual([]);
+  });
+
+  it("sends the address that it checked and not the text it came from", async () => {
+    await web("https:\\\\API.lever.co\\v0/x/../postings");
+    expect(calls[0].url).toBe("https://api.lever.co/v0/postings");
+  });
+
+  it("keeps the refused address out of the error, because errors end up in notes", async () => {
+    for (const url of ["https://sablemedia.example/x", "sablemedia"]) {
+      const error = await web(url).catch((error) => error);
+      expect(error.name).toBe("NotAllowed");
+      expect(`${error.message} ${JSON.stringify(error)} ${error.cause}`).not.toContain("sablemedia");
+    }
+  });
+
+  it("follows no redirect, gives its plain name and sends nothing else", async () => {
+    await web("https://api.ashbyhq.com/posting-api/job-board/sablemedia");
+    const init = {
+      method: "GET", redirect: "error", signal: undefined,
+      headers: { accept: "application/json", "user-agent": "job-hunt-hq-helper/0.1.0" },
+    };
+    expect(calls[0].init).toEqual(init);
+
+    // A caller can hand over a signal and a time limit and nothing more.
+    const more = { method: "POST", body: "x", redirect: "follow", headers: { cookie: "x" }, credentials: "include" };
+    await dataset("a").then(() => web("https://hjun-escape.github.io/b", more as any));
+    expect(calls[2].init).toEqual(init);
+  });
+});
+
+describe("the turns at a job board", () => {
+  it("starts one request a second at each job board, in order, and does not slow the dataset", async () => {
+    await Promise.all([
+      lever("a"), lever("b"), lever("c"), greenhouse("d"), dataset("e"), dataset("f"),
+      ashby("g"), ashby("h"), greenhouse("i"),
+    ]);
+    expect(starts).toEqual({ a: 0, b: 1000, c: 2000, d: 0, e: 0, f: 0, g: 0, h: 1000, i: 1000 });
+  });
+
+  it("waits only for the rest of the second", async () => {
+    await lever("a");
+    time = 400;
+    await lever("b");
+    time = 5000;
+    await lever("c");
+    expect(starts).toEqual({ a: 0, b: 1000, c: 5000 });
+  });
+
+  it("counts from start to start, whether a request fails or is never answered", async () => {
+    answers.a = () => Promise.reject(new TypeError("fetch failed"));
+    answers.b = () => new Promise(() => {});
+    const failed = expect(lever("a")).rejects.toThrow("fetch failed");
+    void lever("b");
+    await Promise.all([failed, lever("c")]);
+    expect(starts).toEqual({ a: 0, b: 1000, c: 2000 });
+  });
+
+  it("does not send a request whose caller gave up while it waited", async () => {
+    const stop = new AbortController();
+    const all = [lever("a"), lever("b", stop.signal), lever("c")];
+    stop.abort();
+    await expect(all[1]).rejects.toThrow();
+    await Promise.all([all[0], all[2]]);
+    expect(starts).toEqual({ a: 0, c: 1000 });
+  });
+
+  it("does not send a request whose caller had given up before", async () => {
+    const reason = new Error("enough");
+    for (const ask of [lever, (_: string, signal: AbortSignal) => web("https://hjun-escape.github.io/a", { signal })]) {
+      await expect(ask("a", AbortSignal.abort(reason))).rejects.toBe(reason);
+    }
+    await lever("b");
+    expect(starts).toEqual({ b: 0 });
+  });
+
+  it.each([
+    ["the next in line", "b", { a: 0, c: 1000, d: 2000 }],
+    ["one further back", "c", { a: 0, b: 1000, d: 2000 }],
+    ["the last one", "d", { a: 0, b: 1000, c: 2000 }],
+  ])("lets %s go at once and keeps the pace of the others", async (_, leaving, expected) => {
+    const stop = new AbortController();
+    const reason = new Error("enough");
+    const left: unknown[] = [];
+    void wait(400).then(() => stop.abort(reason));
+    await Promise.all(
+      ["a", "b", "c", "d"].map((word) =>
+        word === leaving ? lever(word, stop.signal).catch((error) => left.push(error, time)) : lever(word),
+      ),
+    );
+    expect(left).toEqual([reason, 400]);
+    expect(starts).toEqual(expected);
+  });
+
+  it("keeps the pace for somebody who comes after the only one in line has left", async () => {
+    const stop = new AbortController();
+    await lever("a");
+    const gone = expect(lever("b", stop.signal)).rejects.toThrow();
+    await wait(400).then(() => stop.abort());
+    await gone;
+    await lever("c");
+    expect(starts).toEqual({ a: 0, c: 1000 });
+  });
+
+  it("sends nothing when the caller gives up in the moment its turn comes", async () => {
+    const stop = new AbortController();
+    const reason = new Error("enough");
+    const waits: number[] = [];
+    const sent: string[] = [];
+    const late = createWeb({
+      version: "0.1.0",
+      now: () => time,
+      wait: async (ms) => {
+        time += ms;
+        waits.push(ms);
+        stop.abort(reason);
+      },
+      fetch: async (url) => (sent.push(url), new Response("{}")),
+    });
+    await late("https://api.lever.co/a");
+    await expect(late("https://api.lever.co/b", { signal: stop.signal })).rejects.toBe(reason);
+    await late("https://api.lever.co/c");
+    expect(sent).toEqual(["https://api.lever.co/a", "https://api.lever.co/c"]);
+    expect(waits).toEqual([1000]); // The turn that nobody took costs the next one nothing.
+  });
+
+  it("never waits longer than a second because the clock was set back", async () => {
+    await lever("a");
+    shift = -3_600_000;
+    const line = [lever("b"), lever("c")];
+    void wait(1500).then(() => (shift = -7_200_000)); // while c waits
+    await Promise.all([...line, lever("d")]);
+    expect(starts).toEqual({ a: 0, b: 1000, c: 2000, d: 3000 });
+  });
+
+  it("leaves nothing behind on a signal that lives long", async () => {
+    const { signal } = new AbortController();
+    const url = "https://api.lever.co/v0/postings/oakline";
+    await Promise.all([1, 2, 3].map(() => web(url, { signal, timeoutMs: 60_000 })));
+    expect(calls).toHaveLength(3);
+    expect(getEventListeners(signal, "abort")).toEqual([]);
+  });
+});
+
+describe("with the real clock", () => {
+  it("counts a request's time from its start and not from its place in the queue", async () => {
+    const left: number[] = [];
+    const real = createWeb({
+      version: "0.1.0",
+      now: Date.now,
+      fetch: async (_url, init) => {
+        left.push(Date.now());
+        init.signal!.throwIfAborted();
+        return new Response("{}");
+      },
+    });
+    const both = ["a", "b"].map((name) => real(`https://api.lever.co/v0/postings/${name}`, { timeoutMs: 500 }));
+    expect(await Promise.all(both)).toHaveLength(2); // the second one starts after 1,000
+    expect(left[1] - left[0]).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("lets the next in line go at once, with the caller's own reason", async () => {
+    const real = createWeb({ version: "0.1.0", now: Date.now, fetch: async () => new Response("{}") });
+    const stop = new AbortController();
+    const reason = new Error("enough");
+    await real("https://api.lever.co/a");
+    const gone = real("https://api.lever.co/b", { signal: stop.signal }).catch((error) => error);
+    await new Promise(setImmediate); // Now it sits in the timer.
+    const before = performance.now();
+    stop.abort(reason);
+    expect(await gone).toBe(reason);
+    expect(performance.now() - before).toBeLessThan(500);
+  });
+
+  it("lets the program end while a request waits for its turn or for its time to run out", () => {
+    const program = `
+      import { createWeb } from ${JSON.stringify(new URL("../../helper/web.mjs", import.meta.url).href)};
+      const fetch = async (url) => (console.log(url), new Response("{}"));
+      const web = createWeb({ version: "0.1.0", now: Date.now, fetch });
+      for (const word of ["a", "b"]) web("https://api.lever.co/" + word, { timeoutMs: 60_000 });
+    `;
+    const args = ["--input-type=module", "--eval", program];
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 4000 });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "https://api.lever.co/a\n", stderr: "" });
+  });
+});
+
+describe("with real requests", () => {
+  // A server on this computer stands in for the dataset's host, which has no queue.
+  let asked: string[] = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url!);
+    if (request.url === "/moved") return response.writeHead(302, { location: "/elsewhere" }).end();
+    response.writeHead(200).write('{"jobs":'); // The rest never comes.
+  });
+  const real = createWeb({
+    version: "0.1.0",
+    now: Date.now,
+    fetch: (url, init) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${new URL(url).pathname}`, init),
+  });
+  beforeAll(() => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)));
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  beforeEach(() => void (asked = []));
+
+  it("does not go where a redirect points", async () => {
+    await expect(real("https://hjun-escape.github.io/moved")).rejects.toThrow();
+    expect(asked).toEqual(["/moved"]);
+  });
+
+  it("stops a body that hangs when its time is over", async () => {
+    const response = await real("https://hjun-escape.github.io/hangs", { timeoutMs: 500 });
+    await expect(readJson(response, 1_000)).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it.each([{}, { timeoutMs: 60_000 }])("stops a body when the caller gives up, with %j", async (limit) => {
+    const stop = new AbortController();
+    const response = await real("https://hjun-escape.github.io/hangs", { signal: stop.signal, ...limit });
+    const read = readJson(response, 1_000);
+    const reason = new Error("enough");
+    stop.abort(reason);
+    await expect(read).rejects.toBe(reason);
+  });
+});
+
+describe("readJson", () => {
+  /** A body without an end, in pieces of 100 bytes. */
+  function endless(headers: Record<string, string>) {
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(100).fill(0x20));
+        pulled += 100;
+      },
+      cancel: () => void (cancelled = true),
+    });
+    return { response: new Response(body, { headers }), pulled: () => pulled, cancelled: () => cancelled };
+  }
+
+  it("stops reading a body past the limit, whatever its length header says", async () => {
+    const { response, pulled, cancelled } = endless({ "content-length": "10" });
+    await expect(readJson(response, 1_000)).rejects.toBeInstanceOf(TooBig);
+    expect(pulled()).toBeLessThan(5_000);
+    expect(cancelled()).toBe(true); // or the connection would stay open
+  });
+
+  it("holds the limit to the byte", async () => {
+    const text = '{"a":"é"}'; // 9 letters, 10 bytes
+    expect(await readJson(new Response(text, { headers: { "content-length": "999" } }), 10)).toEqual({ a: "é" });
+    await expect(readJson(new Response(text), 9)).rejects.toMatchObject({ name: "TooBig" });
+  });
+
+  it("puts letters together that arrive in two pieces", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const byte of Buffer.from('{"a":"서울\u2028"}')) c.enqueue(Uint8Array.of(byte));
+        c.close();
+      },
+    });
+    expect(await readJson(new Response(body), 1_000)).toEqual({ a: "서울\u2028" });
+  });
+
+  it("fails on what is not JSON, as response.json() does", async () => {
+    for (const body of ["<html>", '{"a":', "", null]) {
+      await expect(readJson(new Response(body), 1_000)).rejects.toBeInstanceOf(SyntaxError);
+    }
+  });
+});
