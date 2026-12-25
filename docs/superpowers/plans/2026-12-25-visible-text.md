@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Every character a person can see stays, in every script.
+- Every character a person can see stays, in every script. Private-use signs have no meaning of their own, and what they show is up to the font: they become a space (Task 2).
 - The result is the same when the function runs twice.
 - A million characters take less than a second.
 - No new package. Made-up people and companies only. No em dashes in documents.
@@ -74,3 +74,50 @@ Also: a list of turns goes out with each `content` cleaned and its roles untouch
   In `useSample`, both `run` and `runJson` clean what they are given just before it is sent.
 - [ ] **Step 4:** Run both files, `tests/features/ai.test.tsx` whole, `npm run typecheck` and `npm run build`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(ai): send Claude nothing that a person cannot see`.
+
+### Task 2: What only some programs show
+
+The review of Task 1 drew every sign that stays, in two programs on a Mac. U+FFFC and 30 private-use signs show nothing there, enough for a whole hidden sentence, so "a private-use sign shows as a box" was wrong. Which ones show nothing depends on the font, so no list of them can be complete: all of them go the same way. The review also found signs that show as a gap, whose loss joins two words, and a test of the second run that passed for wrong versions. And a joiner inside a Persian or Indian word changes how the word looks, so it stays there.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`.
+
+- [ ] **Step 1: Failing tests.** `SIGNS` (taken out) loses `0 8 b c 1f 7f 85 9f 3164 ffa0` and gains `fffc`. New tables, each between `서` and `울`:
+
+```ts
+it.each("0 8 e 1f 7f 80 84 86 9f 3164 ffa0 e000 f860 f870 f87f f8ff f0000 10fffd".split(" "))("makes %s a space", (hex) => expect(visibleText(`서${sign(hex)}울`)).toBe("서 울"));
+it.each("b c d 85 2028 2029".split(" "))("makes %s a line break", (hex) => expect(visibleText(`서${sign(hex)}울`)).toBe("서\n울"));
+```
+
+Kept as they are: the list of Task 1 without `\u2028` and `\ue000`, with `*️⃣` and `\ufffd`, and these words:
+
+```ts
+"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0628\u064e\u200c\u0628", "\u0915\u094d\u200d\u0937", "\u0915\u094d\u200c\u0937", "\u0dc1\u0dca\u200d\u0dbb\u0dd3"
+```
+
+Changed:
+
+```ts
+["a\ue000\u200b\uf870b", "a b"],
+["👩\ufe0f\ufe0f\u200d💻", "👩\ufe0f💻"], ["👩🏽\ufe0f", "👩🏽"],
+["a\u200cb", "ab"], ["\u0628\u200c", "\u0628"], ["\u0628\u200c\u200c\u0628", "\u0628\u0628"], ["\u0628\u061c\u200c\u0628", "\u0628\u0628"], ["\u0915\u094d\u200d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
+["Go" + "\u0336".repeat(300), "Go" + "\u0336".repeat(30)],
+```
+
+"Gives the same when it runs again" now goes through every sequence of one to four of these 19 pieces, 137,560 texts, with a time limit of 30 seconds for the test. Collect the texts that differ and expect none, instead of one `expect` for each:
+
+```ts
+["a", "1", "\u20e3", "👩", "💻", "🏽", "\ufe0f", "\u200d", "\u200b", "\udb40", "\udc41", "\r", "\n", "\u200c", "\u0628", "\u061c", "\u094d", "\ue000", "\u0301".repeat(30)]
+```
+
+The test of the speed also takes `"\u0301"`, `"\u0301".repeat(29) + "a"`, `"\u0628\u200c"`, `"\u094d\u200d"`, `"\ue000"` and `"\u3164a"`.
+
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement,** in this order:
+  1. Every line break becomes `\n`: `\r\n`, `\r`, U+000B, U+000C, U+0085, U+2028, U+2029.
+  2. What shows nothing goes, as in Task 1, now up to U+FFFC. Two more joiners stay: one U+200C between two Arabic letters (`\p{sc=Arabic}`; the first may carry a mark, `\p{M}`), and one U+200C or U+200D right behind a virama (U+094D, 09CD, 0A4D, 0ACD, 0B4D, 0BCD, 0C4D, 0CCD, 0D4D, 0DCA). No neighbour may itself be a sign that shows nothing.
+  3. What some programs show as a gap or a box, and others not at all, becomes one space for each run: the other control characters, U+3164, U+FFA0 and private use (`\p{Co}`).
+  4. More than 30 marks in a row (`\p{M}`) are cut to 30, with the joiners between and behind them. This is the limit of Unicode's own "Stream-Safe Text Format". Longer runs only serve to hide or to stop a program: bringing them to one form takes minutes.
+
+  The comment names what is lost on purpose: the three flags, private-use signs such as the Apple logo or an icon, and marks above 30. A pattern of ordinary spaces is not touched.
+- [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`, `npm run build`, then the whole suite once in two halves. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): turn signs that only some programs show into a space`.
