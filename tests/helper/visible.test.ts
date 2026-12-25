@@ -28,6 +28,10 @@ describe("visibleText", () => {
     "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0628\u064e\u200c\u0628", "\u0915\u094d\u200d\u0937", "\u0915\u094d\u200c\u0937", "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
     // The joiner stands in front of the virama: RAM and rank in Bengali, rally in Kannada, two touching letters in Sinhala.
     "\u09b0\u200d\u09cd\u09af\u09be\u09ae", "\u09b0\u200d\u09cd\u09af\u09be\u0982\u0995", "\u0cb0\u200d\u0ccd\u0caf\u0cbe\u0cb2\u0cbf", "\u0d9a\u200d\u0dca\u0d9a",
+    // The same with U+200C, which Bengali texts also have: "interact" and RAM, and a Hindi letter.
+    "\u0987\u09a8\u09cd\u099f\u09be\u09b0\u200c\u09cd\u09af\u09be\u0995\u09cd\u099f", "\u09b0\u200c\u09cd\u09af\u09be\u09ae", "\u0930\u200c\u094d",
+    // A Khmer sign before a vowel of two signs, and before two signs that are not vowels.
+    "\u179f\u17ca\u200c\u17b6\u17c6", "\u1794\u17c9\u200c\u17d0\u1793", "\u1794\u17c9\u200c\u17c6",
     // A Khmer sign before its vowel, a Persian letter with two marks, and the ends of the keycaps.
     "\u179f\u17ca\u200c\u17b8", "\u0628\u0651\u064e\u200c\u0628", "0\ufe0f\u20e3", "9\ufe0f\u20e3",
     // Japanese in single signs, and the P of Ainu, which has no sign of its own.
@@ -36,15 +40,20 @@ describe("visibleText", () => {
     expect(visibleText(text)).toBe(text);
   });
 
-  it.each("94d 9cd a4d acd b4d bcd c4d ccd d4d dca".split(" "))("keeps one joiner behind the virama %s, and U+200D in front of it", (hex) => {
-    for (const joiner of ["\u200c", "\u200d"]) expect(visibleText(sign(hex) + joiner + joiner)).toBe(sign(hex) + joiner);
-    expect(visibleText(`a\u200d${sign(hex)}`)).toBe(`a\u200d${sign(hex)}`);
+  it.each([
+    ["915", "94d"], ["995", "9cd"], ["a15", "a4d"], ["a95", "acd"], ["b15", "b4d"], ["b95", "bcd"], ["c15", "c4d"], ["c95", "ccd"], ["d15", "d4d"], ["d9a", "dca"],
+  ])("keeps one joiner between the letter %s and its virama %s, and one behind the virama", (letter, virama) => {
+    for (const joiner of ["\u200c", "\u200d"]) {
+      expect(visibleText(sign(letter) + joiner + sign(virama))).toBe(sign(letter) + joiner + sign(virama));
+      expect(visibleText(sign(virama) + joiner + joiner)).toBe(sign(virama) + joiner);
+    }
   });
 
-  it("keeps a joiner in Khmer only between a sign that changes the letter and a vowel above it", () => {
+  it("keeps a joiner in Khmer only between a sign that changes the letter and a sign above it", () => {
     const khmer = Array.from({ length: 0x17ff - 0x1780 + 1 }, (_, i) => (0x1780 + i).toString(16));
     const kept = khmer.flatMap((before) => khmer.filter((after) => visibleText(sign(before) + "\u200c" + sign(after)).includes("\u200c")).map((after) => `${before} ${after}`));
-    expect(kept).toEqual(["17c9 17b7", "17c9 17b8", "17c9 17b9", "17c9 17ba", "17c9 17be", "17ca 17b7", "17ca 17b8", "17ca 17b9", "17ca 17ba", "17ca 17be"]);
+    const above = "17b6 17b7 17b8 17b9 17ba 17be 17c6 17d0".split(" ");
+    expect(kept).toEqual(["17c9", "17ca"].flatMap((before) => above.map((after) => `${before} ${after}`)));
   });
 
   it("keeps a Japanese voice mark only behind a letter that Unicode also has as one sign with it", () => {
@@ -80,6 +89,8 @@ describe("visibleText", () => {
     // A joiner between two marks does not start the count again.
     ["\u0915" + "\u094d\u200d".repeat(300), "\u0915" + "\u094d\u200d".repeat(29) + "\u094d"],
     ["\u0915" + "\u094d\u200c".repeat(300), "\u0915" + "\u094d\u200c".repeat(29) + "\u094d"],
+    // The marks behind the first 30 go in steps of a thousand signs, and here the first step ends with a joiner.
+    ["\u0301".repeat(30) + "\u094d\u200d".repeat(600), "\u0301".repeat(30)],
     // Japanese voice marks behind a Chinese, a Korean and a kana letter that show nothing of them.
     ["\u5e08" + "\u3099".repeat(30), "\u5e08"],
     ["개" + "\u309a\u3099".repeat(15), "개"],
@@ -87,12 +98,16 @@ describe("visibleText", () => {
     ["\u304b\u3099\u309a\u3099", "\u304b\u3099"],
     ["\u304b\u200b\u3099", "\u304b"],
     ["\u0628\u3099\u200c\u0628", "\u0628\u0628"],
-    // In front of a virama any letter that shows counts, a digit does not, and only one U+200D stays.
-    ["a\u200d\u094d", "a\u200d\u094d"],
+    // In front of a virama one joiner stays, and only behind a letter of a script that has such viramas.
+    ["a\u200d\u094d", "a\u094d"],
+    ["\ud55c\u200d\u094d", "\ud55c\u094d"],
+    ["\u0628\u200c\u094d", "\u0628\u094d"],
     ["1\u200d\u094d", "1\u094d"],
+    ["\u0967\u200d\u094d", "\u0967\u094d"],
     ["\u115f\u200d\u094d", "\u094d"],
     ["\u0930\u200d\u200d\u094d", "\u0930\u094d"],
-    ["\u0930\u200c\u094d", "\u0930\u094d"],
+    ["\u0930\u200c\u094d", "\u0930\u200c\u094d"],
+    ["\u0930\u200c\u200d\u094d", "\u0930\u094d"],
     // Joiners with a wrong neighbour, or with too many marks before them.
     ["\u0628\u200d\u0628", "\u0628\u0628"],
     ["\u094d\u200d\u200c", "\u094d\u200d"],
@@ -100,7 +115,10 @@ describe("visibleText", () => {
     ["\u0628\u200ca", "\u0628a"],
     ["\u0628\u034f\u200c\u0628", "\u0628\u0628"],
     ["\u0628\u0651\u064e\u0650\u200c\u0628", "\u0628\u0651\u064e\u0650\u0628"],
+    ["\u0628\u0651\u034f\u200c\u0628", "\u0628\u0651\u0628"],
     ["\u179f\u200c\u17b8", "\u179f\u17b8"],
+    ["\u179f\u17ca\u200d\u17b8", "\u179f\u17ca\u17b8"],
+    ["\u179f\u17ca\u200c\u200c\u17b8", "\u179f\u17ca\u17b8"],
   ])("%j becomes %j", (text, expected) => {
     expect(visibleText(text)).toBe(expected);
   });
@@ -123,10 +141,26 @@ describe("visibleText", () => {
     expect(differ).toEqual([]);
   }, 30_000);
 
-  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\u3164a", "\u3099", "\u304b\u3099"])("is quick with a million characters of %j", (part) => {
+  it.each([
+    ["\u0301", "\u0301".repeat(30)],
+    ["\u094d\u200d", "\u094d\u200d".repeat(29) + "\u094d"],
+    ["\ue000", " "],
+    ["\u3164", " "],
+  ])("takes twelve million signs of %j in a row", (part, expected) => {
+    const result = visibleText(part.repeat(12_000_000 / part.length));
+    // The length first, so that a wrong result does not print millions of signs.
+    expect(result.length).toBe(expected.length);
+    expect(result).toBe(expected);
+  }, 30_000);
+
+  // The best of three runs, because another program on the machine can slow one down.
+  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099"])("is quick with a million characters of %j", (part) => {
     const text = part.repeat(1_000_000 / part.length);
-    const started = performance.now();
-    visibleText(text);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    const times = [1, 2, 3].map(() => {
+      const started = performance.now();
+      visibleText(text);
+      return performance.now() - started;
+    });
+    expect(Math.min(...times)).toBeLessThan(1_000);
   });
 });
