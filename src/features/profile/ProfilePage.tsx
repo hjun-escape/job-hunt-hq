@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { COUNTRY_CURRENCY, profileSectionText, type ProfileSection } from "../../domain/profile";
+import { COUNTRY_CURRENCY, profileSectionText, SELF_ID_FIELDS, type ProfileSection } from "../../domain/profile";
 import type { Profile } from "../../domain/types";
 import { useApp, useProfile, useSettings } from "../../store/context";
 import { copyText } from "../../ui/copyText";
@@ -95,6 +95,16 @@ export function ProfilePage() {
 
       <h2>Work authorization</h2>
       {countries.map((c) => <WorkAuthSection key={c.id} countryId={c.id} countryLabel={c.label} save={save} />)}
+
+      <div className="section">
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Voluntary self-identification</h2><CopyButton section="selfId" label="Copy self-identification" /></div>
+        <p className="muted">Your answers to the voluntary questions on application forms, worded the way you would pick them. Leave a field blank to answer it yourself each time.</p>
+        <div className="grid-2">
+          {SELF_ID_FIELDS.map((f) => (
+            <TextField key={f.key} label={f.label} value={profile.selfId?.[f.key] ?? ""} onCommit={(v) => save((cur) => ({ selfId: { ...cur.selfId, [f.key]: opt(v) } }))} disabled={ro} />
+          ))}
+        </div>
+      </div>
 
       <div className="section">
         <h2>Sensitive documents</h2>

@@ -39,13 +39,13 @@ It covers the United States and Canada only, and it is not legal advice.
 - **Assets:** resume and cover letter versions, grouped by kind, with file uploads, per-country targeting and a screen rate showing what share of applications using a resume reached the Screening stage.
 - **Answers:** reusable answers, STAR stories and email templates, searchable by kind, theme and language, with a "Tailor with Claude" action to draft a new one.
 - **Prep:** coding, system design and behavioral prep items with pattern, difficulty and confidence tracking.
-- **Profile:** a form-fill sheet (identity, links, education, employment, salary, work authorization) with copy-to-clipboard sections.
+- **Profile:** a form-fill sheet (identity, links, education, employment, salary, work authorization, voluntary self-identification) with copy-to-clipboard sections.
 - **Settings:** home timezone, exchange rates, priority weights, pick-list editing, a JSON backup download and restore (merge or replace), a per-collection CSV export, a storage meter, and a reset-to-defaults action. Restores report how far they got if storage refuses a document.
 - **Search:** one search box that finds companies, applications, contacts and answers at once.
 
 ## AI drafting
 
-Claude drafting (answer drafts and job-description requirement extraction) is only available inside the claude.ai artifact viewer. Every call happens on an explicit click; nothing is sent in the background. The first call in a session asks for your consent, and each call spends the viewer's own Claude usage, not a separate account. Prompts include the question, the job description, any bank answers you've ticked, and an optional background summary built from your employment history and links; they never include your contact details or the sensitive note field. Draft is disabled when the prompt would exceed Claude's input limit, and drafting again asks before replacing text you edited.
+Claude drafting (answer drafts and job-description requirement extraction) is only available inside the claude.ai artifact viewer. Every call happens on an explicit click; nothing is sent in the background. The first call in a session asks for your consent, and each call spends the viewer's own Claude usage, not a separate account. Prompts include the question, the job description, any bank answers you've ticked, and an optional background summary built from your employment history and links; they never include your contact details, your self-identification answers or the sensitive note field. Draft is disabled when the prompt would exceed Claude's input limit, and drafting again asks before replacing text you edited.
 
 ## Your data
 
