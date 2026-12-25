@@ -252,7 +252,7 @@ export const HOSTS      // the four of the Global Constraints
 export function createWeb({ fetch, version, now, wait })
 // (url: string, init?: { signal?: AbortSignal, timeoutMs?: number }) => Promise<Response>
 // signal also covers the wait for its turn. timeoutMs starts when the request leaves, and covers the body too.
-// now(): milliseconds. wait(ms, signal): resolves after ms, rejects when the signal aborts.
+// now(): milliseconds of a clock that only runs forward, `() => performance.now()` and never Date.now. wait(ms, signal): resolves after ms, rejects when the signal aborts.
 export async function readJson(response, maxBytes)         // the parsed body; throws TooBig past maxBytes
 export class NotAllowed extends Error {}
 export class TooBig extends Error {}
@@ -293,7 +293,7 @@ it("does not send a request whose caller gave up while it waited", async () => {
 });
 
 it("counts a request's time from its start and not from its place in the queue", async () => {
-  const real = createWeb({ version: "0.1.0", now: Date.now, wait: realWait,
+  const real = createWeb({ version: "0.1.0", now: () => performance.now(), wait: realWait,
     fetch: async (_url, init) => { init!.signal!.throwIfAborted(); return new Response("{}"); } });
   const both = ["a", "b"].map((name) => real(`https://api.lever.co/v0/postings/${name}`, { timeoutMs: 500 }));
   expect(await Promise.all(both)).toHaveLength(2);            // the second one starts after 1,000
@@ -318,6 +318,18 @@ it("puts letters together that arrive in two pieces", async () => {
 - [ ] **Step 3: Implement.** The gap is between the starts of two requests to one board. They may overlap, because Lever can need many seconds.
 - [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): add the only door to the network`.
+
+### Task 3d: The gap counts from the moment a request has left
+
+The door notes the time and only then calls `fetch`. The first `fetch` of a process takes about 18 ms to load, so the first two requests to a board left 980 ms apart. The promise is one second.
+
+**Files:** Modify `helper/web.mjs`, `tests/helper/web.test.ts`.
+
+- [ ] **Step 1: Failing tests.** `gapOfTwo` takes its times from `performance.now()` inside the fake `fetch`, no longer from the door's own reading. A new test hands in a `fetch` that keeps the thread busy for 20 ms on its first call: the gap is still at least 1,000. In the test with 300 doors, the second request of each door is asked about 0.6 ms after the first has left. Then it also catches `Math.round` in place of `Math.ceil`, which it does not today: try both by hand. The comment there says that doors which start in one moment show the fault only sometimes, not never.
+- [ ] **Step 2:** FAIL, the new one by about 20 ms.
+- [ ] **Step 3: Implement.** Note the time after the call, also when it throws: `try { return start(); } finally { lastStart = now(); }`.
+- [ ] **Step 4:** `tests/helper/web.test.ts` five times, then `tests/helper` and `npm run typecheck`. Expected: PASS each time.
+- [ ] **Step 5: Commit** `fix(helper): count the gap between two requests from when the first has left`.
 
 ### Task 4: Read a post
 
@@ -430,6 +442,8 @@ it("leaves out letters nobody can see, and is not stopped by a number that is no
 - [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): turn a job board's answer into a post`.
 
+Task 4c corrects how a country is found and how some HTML is read. Where the two differ, Task 4c counts.
+
 ### Task 4b: One list of what nobody can see
 
 A review found that the list in Task 4 is too short: a whole sentence fits into variation selectors behind one letter. `helper/visible.mjs` with `visibleText` is built on the branch `feat/visible-text` and merged in before this task.
@@ -454,6 +468,79 @@ it("keeps an emoji built of several signs", () => {
 - [ ] **Step 3: Implement.** Every place that used `visible` uses `visibleText`. A number in the HTML that stands for a hidden sign must go as well, so it runs on the text after the entities are read, and an emoji whose parts come as numbers is looked at whole.
 - [ ] **Step 4:** Run `tests/helper` and `npm run typecheck`. Expected: PASS, the speed tests too.
 - [ ] **Step 5: Commit** `fix(helper): leave nothing in a post that only Claude would see`.
+
+### Task 4c: No country that the place's own words speak against
+
+The page fills in the country without a question, and visas depend on it. So a wrong one is worse than none. The review found three causes for a wrong one: a sign between two places that was read as a sign within one, a board's code that counts although the words say something else, and spellings nobody listed.
+
+**Files:** Modify `helper/read.mjs`, `tests/helper/read.test.ts`. Create `tests/places.json`, taken byte for byte from the branch `feat/new-jobs-list`.
+
+- [ ] **Step 1: Failing tests:**
+
+```ts
+it.each(places)("reads $place like the tracker does", ({ place, country }) => expect(countryIn(place)).toBe(country));      // tests/places.json
+it.each([
+  ["Toronto/New York, USA", undefined], ["Seoul/Tokyo, Japan", undefined], ["London/Singapore", undefined], ["Europe/UK", undefined], ["Paris/France", undefined],
+  ["Remote/Canada", "CA"], ["Canada/Remote", "CA"], ["Lyon, France/Paris, France", "FR"],
+  ["Toronto and New York, USA", undefined], ["Seoul & Tokyo, Japan", undefined], ["Dublin + London, UK", undefined], ["Lyon, France and Paris, France", "FR"],
+  ["Port of Spain, Trinidad and Tobago", "TT"], ["Sarajevo, Bosnia & Herzegovina", "BA"],
+  ["Seoul, 대한민국", "KR"], ["서울, 한국", "KR"], ["Seoul, Korea, Republic of", "KR"], ["Amsterdam, The Netherlands", "NL"], ["Hanoi, Viet Nam", "VN"], ["Yangon, Myanmar", "MM"],
+  ["HK, China", undefined], ["Hongkong, China", undefined], ["London, Britain, Paris, France", undefined],
+  ["Benin City, Nigeria", "NG"], ["Minna, Niger State, Nigeria", "NG"], ["Hohhot, Inner Mongolia, China", "CN"], ["Jamaica Plain, Boston, USA", "US"], ["New Holland, Pennsylvania, USA", "US"], ["New Britain, Connecticut, USA", "US"],
+])("finds in %j the country %s", (place, code) => expect(countryIn(place)).toBe(code));
+
+const lever = (country: unknown, location: string, ...allLocations: string[]) => readPost("lever", { text: "A", country, categories: { location, allLocations } }, "b")?.country;
+const ashby = (addressCountry: unknown, location: string) => readPost("ashby", { title: "A", location, address: { postalAddress: { addressCountry } } }, "b")?.country;
+it("takes the board's code only when the words do not speak against it", () => {
+  for (const place of ["Remote - US or Canada", "London, UK", "Remote (US, Canada)", "Toronto, Canada"]) {
+    expect(lever("US", place)).toBeUndefined();
+    expect(ashby("United States", place)).toBeUndefined();
+  }
+  for (const place of ["New York", "Lebanon, PA", "Peru, Illinois, US", "Jamaica, New York", "Remote", "Atlanta, Georgia"]) {
+    expect(lever("US", place)).toBe("US");
+    expect(ashby("United States", place)).toBe("US");
+  }
+  expect(ashby("United States", "")).toBe("US");
+});
+it("gives Lever's code to the post's own place, wherever it stands in the list", () => {
+  expect(lever("GB", "London", "Paris", "London")).toBeUndefined();
+  expect(lever("GB", "London", "Leeds, UK", "London")).toBe("GB");
+  expect(lever("GB", "Bath", "London", "Leeds, UK")).toBe("GB");           // the place is not in the list: the first one
+});
+it("knows a code in an address, where it cannot be a state", () => {
+  expect(ashby("CA", "Toronto")).toBe("CA");
+  expect(ashby("kr", "Seoul")).toBe("KR");
+  expect(ashby("Korea, Republic of", "Seoul")).toBe("KR");
+  expect(ashby("ZZ", "Seoul")).toBeUndefined();
+});
+
+it("reads HTML as a browser does", () => {
+  expect(htmlToText("a<!-- x --!>b")).toBe("ab");
+  expect(htmlToText('<p>a</p><a href=x?t="1>link</a><p>rest</p>')).toBe("a\n\nlink\n\nrest");
+  expect(htmlToText("<p>$90&#150;110k, don&#146;t &#x80;5 &#129;x</p>")).toBe("$90\u2013110k, don\u2019t \u20ac5 x");
+});
+it("loses no text to a picture without its end", () => {
+  const post = readPost("ashby", { title: "A", descriptionPlain: "a\n[data:image/png;base64,AAA=\n\nRequirements\n- 5 years [must]\nmore" }, "b");
+  expect(post?.text).toBe("a\n\nRequirements\n- 5 years [must]\nmore");
+});
+it.each(["2026-02-30T10:00:00Z", "2026-02-29T10:00:00Z", "2026-11-31T23:59:59-05:00"])("%s is no closing date", (day) =>
+  expect(readPost("greenhouse", { title: "A", application_deadline: day }, "b")).not.toHaveProperty("closesAt"));
+```
+
+  The speed test gets the pieces `<!--`, `--!`, `="`, ` and ` and `/`, and one more that sends a million signs of ` / Paris, France` as the place.
+- [ ] **Step 2:** FAIL. Rows of older tests that change on purpose: "Toronto and Vancouver, Canada" gives none, and every place with a slash or a joining word between a city and its country.
+- [ ] **Step 3: Implement.**
+  - **Signs between places:** `;`, `|`, `•`, `·`, `→`, line breaks, `/` with or without spaces, and the words `or`, `and`, `&` and `+` with a space on both sides. A country's name that holds one of them is one name, however it writes the "and". Each place needs a country and all the same one. A place that holds only a way of working ("Remote") says nothing and does not count.
+  - **Within a place** commas, brackets and ` - ` stay as they are. A list of cities with commas ("Toronto, New York, United States") cannot be told from city, state and country: that is accepted.
+  - **The board's own country** (Lever's code, Ashby's address) counts unless the place's words name another one. A part speaks against it when the whole part is another country's name, except the first of several parts when what follows it names no country: "Lebanon, PA". Georgia never speaks against the United States. An empty place says nothing.
+  - **Lever's code** belongs to the place that equals `categories.location`, else to the first one.
+  - **Ashby's address** also takes a two-letter code, in capitals or not. In a place written as text it stays a state or a country, so no code counts there but US and UK.
+  - **Names:** the spellings of the tests. What only counted against another country (`MORE_NAMES`) becomes an answer where it is the whole name of one country: Viet Nam, Myanmar, Burma, Cabo Verde, Ivory Coast, Macao, East Timor, Russian Federation, Bosnia, Hongkong. "Congo", "Virgin Islands", "Georgia" and "HK" stay without an answer. "The" before a name does not matter. `Intl.DisplayNames` is asked with `fallback: "none"`, because some versions of Node give the code itself back, and "Toronto, CA" would be Canada.
+  - **HTML:** a comment ends at `-->` or `--!>`. A quote opens a value only right after the `=` of an attribute. Numbers 128 to 159 are the signs of Windows-1252, as in every browser, and the five without a sign there are left out. A picture ends at the next `]`, or before the first space or line break if that comes first.
+  - **A closing date** must be a day that exists.
+  - Each text is still walked through once.
+- [ ] **Step 4:** `tests/helper` and `npm run typecheck`. Expected: PASS, the speed tests too.
+- [ ] **Step 5: Commit** `fix(helper): give no country that the place's own words speak against`.
 
 ### Task 5: Read one post, check many
 
@@ -790,6 +877,13 @@ it("answers like the real thing, asks only its four hosts and writes only its co
   for (const file of listFiles(tmp)) expect(file).toMatch(/^job-hunt-hq-[^/]+\//);
   expect(helper.stderr()).toBe("");
 });
+it("gives the door the clock that only runs forward", async () => {
+  // fake-web.mjs sets the time of day back by an hour after the first request to a board, when FAKE_WEB says so.
+  const helper = start({ FAKE_WEB: "clock-set-back" });
+  const started = performance.now();
+  expect(await helper.call("still_open", { links: [LINK.lever, LINK.lever2] })).toMatchObject({ outcome: "checked" });
+  expect(performance.now() - started).toBeLessThan(10_000);
+});
 it("obeys the three switches", async () => {
   const helper = start({ JHH_LEVER: "false" });
   expect(await helper.call("status")).toMatchObject({ boards: { ashby: true, greenhouse: true, lever: false } });
@@ -823,7 +917,7 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
 - [ ] **Step 2: Run** `npx vitest run tests/helper/built.test.ts tests/pipeline/write.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings, passed on as `JHH_GREENHOUSE`, `JHH_ASHBY` and `JHH_LEVER`, each with a title such as "Read posts on Lever" and the description "Turn this off and the helper asks Lever nothing." The app refuses the whole file when a title or a description is missing. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
-  - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
+  - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. The door (`createWeb`) gets `() => performance.now()`, a clock that only runs forward; `createJobs` and `createCompany` get `Date.now`. Never the bare `performance.now`: without its object it throws, the type check does not see it, and every request to a job board would fail. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
   - **Packing:** jszip with sorted names, `date: new Date(Date.UTC(1980, 0, 1))`, `createFolders: false`, `unixPermissions: 0o644`, `platform: "UNIX"`, DEFLATE level 9.
   - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. It says what `not-listed` means: the job is not on the company's public list, and an Ashby job that is shared only by its link can read so while it is still open. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names and descriptions of the tools reach Claude like any other tool's, and that inputs and answers do too when Claude uses one. "Removing it" lists the extension and the copies of the public data, with the command `rm -r /tmp/job-hunt-hq-$(id -u)`. The app names no temporary folder to its extensions, so the copies are not in the person's own one, where the skill keeps its copies.
   - **`CONTRIBUTING.md`,** a section "Changing the helper" after "Changing the plugin": raise `version` in `helper/manifest.json` with every change that is released; the release is tagged `helper-v<version>`; raise `site-static/helper.json` only after the file can be downloaded.
