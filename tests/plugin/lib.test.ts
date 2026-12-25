@@ -140,6 +140,25 @@ describe("summarize", () => {
     expect(newYork.rows.find((r) => r.place === "cbsa:35620")).toMatchObject({ partlyOutside: true });
   });
 
+  it("lists Ottawa-Gatineau for both of its provinces, counting it in neither", () => {
+    const cell = (role: string, place: string, positions: number) => ({ role, place, lmias: positions, positions });
+    const gatineau: typeof cohere = {
+      ...cohere,
+      sponsorship: {
+        lmia: [{
+          year: 2025, partial: false, total: cell("all", "all", 9),
+          cells: [cell("software-engineer", "cma:505", 5), cell("all", "CA-QC", 4)],
+        }],
+        trends: {},
+      },
+    };
+    const at = (place: string) => summarize(gatineau, meta, { place }).programs.lmia!.latestComplete.filtered!;
+    const ottawa = { place: "cma:505", n: 5, partlyOutside: true };
+    expect(at("CA-QC")).toMatchObject({ atLeast: 4, rows: [ottawa, { place: "CA-QC", n: 4 }] });
+    expect(at("CA-ON")).toMatchObject({ rows: [ottawa] });
+    expect(at("CA-ON")).not.toHaveProperty("atLeast");
+  });
+
   it("gives no figure, not zero, when no row matches", () => {
     const lca = summarize(databricks, meta, { role: "nurse" }).programs.lca!.latestComplete;
     expect(lca.filtered).toEqual({ rows: [] });
@@ -224,9 +243,17 @@ describe("metrosIn", () => {
   });
 
   it("places Canadian metro areas by the first digit of their code", () => {
-    expect(metrosIn("CA-QC", meta, sweCa)).toEqual(["cma:462", "cma:421"]);
+    expect(metrosIn("CA-QC", meta, sweCa)).toEqual(["cma:462", "cma:505", "cma:421"]);
     expect(metrosIn("CA-BC", meta, sweCa)[0]).toBe("cma:933");
     expect(metrosIn("CA-YT", meta, sweCa)).toEqual([]);
+  });
+
+  it("offers each of the four border metro areas in both of its provinces", () => {
+    const borders = { "cma:330": ["CA-NB", "CA-QC"], "cma:502": ["CA-ON", "CA-QC"], "cma:505": ["CA-ON", "CA-QC"], "cma:840": ["CA-AB", "CA-SK"] };
+    for (const [id, provinces] of Object.entries(borders)) {
+      const only = { ...sweCa, places: { [id]: [{ id: "amazon.com", name: "Amazon", n: 3 }] } };
+      for (const province of provinces) expect(metrosIn(province, meta, only)).toEqual([id]);
+    }
   });
 
   it("takes every metro area of a country", () => {

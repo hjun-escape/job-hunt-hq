@@ -150,9 +150,14 @@ export function resolveTerm(labels, aliases, text) {
   return ids.filter((id) => ` ${fold(labels[id])}`.includes(` ${wanted}`)).map(term);
 }
 
-// Census agglomerations and metro areas on a provincial border: Hawkesbury, Campbellton, Ottawa-Gatineau
-// and Lloydminster. Their code gives only one of the two provinces.
-const BORDER_CMAS = new Set(["cma:330", "cma:502", "cma:505", "cma:840"]);
+// Census agglomerations and metro areas on a provincial border: their code gives only one of the two provinces.
+/** @type {Record<string, string[]>} */
+const BORDER_CMAS = {
+  "cma:330": ["CA-NB", "CA-QC"], // Campbellton
+  "cma:502": ["CA-ON", "CA-QC"], // Hawkesbury
+  "cma:505": ["CA-ON", "CA-QC"], // Ottawa-Gatineau
+  "cma:840": ["CA-AB", "CA-SK"], // Lloydminster
+};
 const PROVINCE_BY_DIGIT = ["NL", "PE", "NS", "NB", "QC", "ON", "MB", "SK", "AB", "BC"];
 const REGION_ID = /^(US|CA)(-[A-Z]{2})?$/;
 
@@ -162,7 +167,7 @@ const REGION_ID = /^(US|CA)(-[A-Z]{2})?$/;
  * @param {string} label
  */
 function regionsOfMetro(id, label) {
-  if (id.startsWith("cma:")) return [`CA-${PROVINCE_BY_DIGIT[Number(id[4])]}`];
+  if (id.startsWith("cma:")) return BORDER_CMAS[id] ?? [`CA-${PROVINCE_BY_DIGIT[Number(id[4])]}`];
   const states = /, ([A-Z]{2}(?:-[A-Z]{2})*)$/.exec(label)?.[1].split("-") ?? [];
   return states.map((state) => `US-${state}`);
 }
@@ -182,7 +187,7 @@ function within(place, wanted, meta) {
   if (!/^(cbsa|cma):/.test(place)) return null;
   const regions = regionsOfMetro(place, meta.places[place] ?? "");
   if (!regions.includes(wanted)) return null;
-  return regions.length > 1 || BORDER_CMAS.has(place) ? "partly" : "inside";
+  return regions.length > 1 ? "partly" : "inside";
 }
 
 /** The headline figure of a row or total: filings in the US, approved positions in Canada. @param {UsCell | CaCell} c */
