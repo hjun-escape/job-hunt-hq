@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { createContext, useContext, useReducer, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { CommitOutcome } from "./useDraft";
 
 interface Box {
@@ -44,6 +44,8 @@ export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (ne
   const store = (name !== null && shared) || own;
   const key = name ?? "";
   const box = useSyncExternalStore(store.subscribe, () => store.read(key));
+  // React listens to the store only some moments after the box is on screen. Typing in between must show too.
+  const [, draw] = useReducer((n: number) => n + 1, 0);
   const valueOf = (b: Box | undefined): T => (b ? (b.value as T) : blank);
 
   const set = (next: Next<T>) => {
@@ -52,6 +54,7 @@ export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (ne
     const waiting = before?.waiting ?? [];
     if (JSON.stringify(value) !== JSON.stringify(blank)) store.write(key, { value, waiting });
     else store.write(key, waiting.length > 0 ? { value: waiting[0], waiting: waiting.slice(1) } : undefined);
+    draw();
   };
 
   const send = (save: (value: T) => CommitOutcome) => {

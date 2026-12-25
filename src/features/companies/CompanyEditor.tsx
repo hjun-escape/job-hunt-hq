@@ -102,8 +102,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         </ul>
       ) : null}
       <div className="row">
-        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource({ ...newSource, label: e.target.value })} />
-        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource({ ...newSource, url: e.target.value })} />
+        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
+        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
         <button type="button" className="btn" disabled={ro} onClick={() => {
           if (!newSource.url.trim()) return;
           sendSource(({ label, url }) => modify((cur) => ({ sources: [...cur.sources, { label: label.trim(), url: url.trim() }] })));
