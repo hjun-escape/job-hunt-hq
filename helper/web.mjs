@@ -14,7 +14,7 @@ const DATASET = "hjun-escape.github.io";
 const JOB_BOARDS = ["boards-api.greenhouse.io", "api.ashbyhq.com", "api.lever.co"];
 export const HOSTS = Object.freeze([DATASET, ...JOB_BOARDS]);
 
-/** Between the starts of two requests to one job board. */
+/** At one job board, from the end of one call of fetch to the start of the next. */
 const GAP_MS = 1000;
 
 /** The address is not on one of our hosts. */
@@ -77,7 +77,8 @@ function withLimit(signal, timeoutMs) {
 }
 
 /**
- * Starts requests in the order they came, each at least GAP_MS after the one before. They may overlap.
+ * Starts requests in the order they came, each at least GAP_MS after the start of the one before is over.
+ * They may overlap.
  * @param {{ now: () => number, wait: Wait }} options
  */
 function createQueue({ now, wait }) {
@@ -96,8 +97,11 @@ function createQueue({ now, wait }) {
       const passed = now() - lastStart;
       if (passed < GAP_MS) await wait(GAP_MS - passed, signal);
       signal?.throwIfAborted();
-      lastStart = now();
-      return start(); // Not awaited here: the next in line waits for this start and not for its answer.
+      try {
+        return start(); // Not awaited here: the next in line waits for this start and not for its answer.
+      } finally {
+        lastStart = now(); // Not before the call: the first fetch of a process has to load before its request leaves.
+      }
     } finally {
       leave();
     }
