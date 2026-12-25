@@ -19,7 +19,8 @@ describe("the shared examples", () => {
 
   it("come out as addresses that a browser has nothing to repair in", () => {
     const links = rows.map(({ link }) => readLink(link)).filter((read): read is JobLink => !("problem" in read));
-    expect(links).toHaveLength(19);
+    expect(links.length).toBeGreaterThan(0);
+    expect(links).toHaveLength(rows.filter(({ problem }) => !problem).length);
     for (const link of links) {
       for (const address of [link.page, boardUrl(link), jobUrl(link) ?? link.page]) {
         expect(new URL(address).href).toBe(address);

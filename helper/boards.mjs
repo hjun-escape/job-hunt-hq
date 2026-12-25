@@ -29,11 +29,13 @@ const LINKEDIN = /^([a-z0-9-]+\.)*linkedin\.com$/;
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NAME_WITH_SPACES = /^([A-Za-z0-9._-]|%20){1,100}$/;
+/** `embed` is a word of Greenhouse's own address and never a board, however it is written. */
+const GREENHOUSE_NAME = /^(?!embed$)[a-z0-9_-]{1,100}$/i;
 
 /** The path of a job, its board's name and its id on each site. @type {Record<Site, { path: RegExp, board: RegExp, id: RegExp }>} */
 const RULES = {
   ashby: { path: /^\/([^/]+)\/([^/]+)(?:\/application)?\/?$/, board: NAME_WITH_SPACES, id: UUID },
-  greenhouse: { path: /^\/([^/]+)\/jobs\/([^/]+)\/?$/, board: /^[A-Za-z0-9_-]{1,100}$/, id: /^[1-9][0-9]{0,14}$/ },
+  greenhouse: { path: /^\/([^/]+)\/jobs\/([^/]+)\/?$/, board: GREENHOUSE_NAME, id: /^[1-9][0-9]{0,14}$/ },
   lever: { path: /^\/([^/]+)\/([^/]+)(?:\/apply)?\/?$/, board: NAME_WITH_SPACES, id: UUID },
 };
 const GREENHOUSE_EMBED = /^\/embed\/job_app\/?$/;
