@@ -1,5 +1,6 @@
 import { formatForHome, makeDeadline, toLocalInputValue, usableZone } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
+import { Note } from "../../ui/fields";
 import { useDateDraft } from "../../ui/useDateDraft";
 import type { CommitOutcome } from "../../ui/useDraft";
 import { ZoneSelect } from "../../ui/ZoneSelect";
@@ -44,7 +45,8 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
         {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
         <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "", dateOnly: true }, onCommit(undefined))}>Clear</button>
       </div>
-      <span className="field-hint">{hint ?? (shown && `${shown.home}${shown.source ? ` · source ${shown.source}` : ""}`)}</span>
+      <span className="field-hint">{shown && `${shown.home}${shown.source ? ` · source ${shown.source}` : ""}`}</span>
+      <Note text={hint} />
     </div>
   );
 }

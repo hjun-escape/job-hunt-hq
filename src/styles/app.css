@@ -164,6 +164,8 @@ textarea { resize: vertical; }
   .drawer-backdrop { z-index: 45; }
   .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .slot { grid-template-columns: 1fr; }
+  .toasts { bottom: 72px; } /* one that stays must not cover the nav */
+  .zoned-row + .field-hint { min-height: 2.9em; } /* a time in two zones takes two lines */
   .funnel-row { grid-template-columns: 1fr; gap: 2px; }
   .kanban-col { flex-basis: 82vw; }
   .topbar form { flex: 1; }

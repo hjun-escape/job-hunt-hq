@@ -272,6 +272,17 @@ describe("DateField with a stored date the box cannot show", () => {
   });
 
   function mount(start = "12/20/2026") {
+  // On a narrow screen that text takes two lines, and a hint in its place only one.
+  it("leaves the line with the stored date as it is while a hint is there", async () => {
+    const f = mount(stored);
+    const line = () => (screen.getByLabelText(label).closest(".field") as Element).querySelector(".field-hint:not(.field-note)")?.textContent;
+    const before = line();
+    f.half("2027-");
+    await f.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    expect(line()).toBe(before);
+  });
+
     const finish: ((ok: boolean) => void)[] = [];
     const onCommit = vi.fn((_date: string) => new Promise<boolean>((done) => { finish.push(done); }));
     const field = (value: string) => <DateField label="Date" value={value} onCommit={onCommit} />;

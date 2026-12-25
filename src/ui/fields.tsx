@@ -6,15 +6,17 @@ import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 import { isEnter, useUnsentHere } from "./useUnsent";
 
-/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. A `note` is a
- * hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
+/** A hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
+export const Note = ({ text }: { text?: string }) => (text ? <span className="field-hint field-note" title={text}>{text}</span> : null);
+
+/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. */
 export function Field({ label, children, hint, note, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; note?: string; htmlFor?: string; inTable?: boolean }) {
   return (
     <div className="field">
       {inTable ? null : <label className="field-label" htmlFor={htmlFor}>{label}</label>}
       {children}
       {hint ? <span className="field-hint">{hint}</span> : null}
-      {note ? <span className="field-hint field-note" title={note}>{note}</span> : null}
+      <Note text={note} />
     </div>
   );
 }

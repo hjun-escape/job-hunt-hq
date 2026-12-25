@@ -1,5 +1,6 @@
 import { formatForHome, makeZoned, toLocalInputValue, usableZone } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
+import { Note } from "./fields";
 import type { CommitOutcome } from "./useDraft";
 import { useDateDraft } from "./useDateDraft";
 import { ZoneSelect } from "./ZoneSelect";
@@ -32,7 +33,8 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
         {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
         <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "" }, onCommit(undefined))}>Clear</button>
       </div>
-      <span className="field-hint">{hint ?? (shown && `${shown.home}${shown.source ? ` · ${shown.source} there` : ""}`)}</span>
+      <span className="field-hint">{shown && `${shown.home}${shown.source ? ` · ${shown.source} there` : ""}`}</span>
+      <Note text={hint} />
     </div>
   );
 }
