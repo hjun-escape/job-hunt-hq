@@ -1,6 +1,6 @@
 # Local helper and buttons: design
 
-Status: draft, waiting for the maintainer's approval. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Nothing here is built, and the most important part has not been seen working yet (see [The test](#the-test-that-comes-first)).
+Status: draft, waiting for the maintainer's approval. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Nothing here is built. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
 
 ## Intent
 
@@ -22,7 +22,7 @@ With this design, a button sits where the work is. A press starts it, and the re
 - Claude working unseen in the background. In its plain form, a run that meets a permission question is refused on the spot and still ends as a success, so it can look done when it is not. A form that can pass questions on exists. We did not choose it, because such a run may also be signed in to another account than the app, without the mailbox or the tracker. That was the case on our computer.
 - The helper writing to the tracker, or changing itself.
 - Phones, and browsers other than the Claude app. Buttons there offer the text to copy.
-- Windows, until someone has run the test there. Only the Mac app was read.
+- Windows, until someone has run the test there. Only the Mac app was read and tried.
 - The insides of checking email, writing messages, resumes and finding jobs. Each gets its own design. This one settles where they run and the rules they share.
 
 ## Failure even if it technically works
@@ -37,7 +37,7 @@ With this design, a button sits where the work is. A press starts it, and the re
 
 ## Approaches
 
-1. **A link that opens Claude with the request filled in.** Nothing to install. Nothing comes back, and the page cannot reach a job board or the public dataset.
+1. **A link that opens Claude with the request filled in.** Nothing to install. Nothing comes back, and the page cannot reach a job board or the public dataset. In the test such a link opened nothing when it was pressed in the page beside a Code session. The same link worked when the helper opened it.
 2. **A local helper (picked by the maintainer).** A small program the page can call through the Claude app. It can look things up, hand a list to Claude, and report how far it is. It must be installed, works only in the Claude app on that computer and only for the tracker's owner, and depends on a feature that is new and that Anthropic can switch off.
 3. **Jobs in the cloud.** Good for a daily email check with the computer off. They cannot use the person's own Chrome, so they cannot fill forms.
 
@@ -65,7 +65,7 @@ The maintainer asked for form filling, checking email, drafting email, finding j
 2. **Starting is never approving.** A press opens the work. The skill still asks for its own yes, in the person's typed words, and Claude never presses Submit.
 3. **A draft is not a sent message, and a filled form is not an application.** Only the person's own press ("I sent it", "Mark applied", "Record") changes a stage or a date.
 4. **The page says what it knows.** "Handed to Claude at 14:02" and not "Filling 6 forms", until the skill reports more. Every state shows how old it is.
-5. **No dead buttons.** When the helper is missing, too old, or lacks the tool a button needs, the button becomes "Copy for Claude", or is not shown when there is nothing useful to copy.
+5. **No dead buttons.** When the helper is missing, too old, or lacks the tool a button needs, the button becomes "Copy for Claude", or is not shown when there is nothing useful to copy. While the page is still looking for the helper, the button says so. One "not connected" does not count as missing (see [Settings](#settings)).
 6. **Only the owner gets the helper,** because the platform allows it to nobody else. Editors who are not the owner get "Copy for Claude" and no Settings section. People who can only view see no buttons, no states and no run lines.
 7. **One action per row stays.** Buttons that start work sit on a record's own page or on one line for a group.
 8. **A recurring job that reads mail holds nothing it does not need:** no other connectors, and sending, forwarding and deleting are blocked. Its setup shows this. The README promises today that Claude is asked only after a click, so that sentence changes before such a job ships.
@@ -97,7 +97,7 @@ It counts open jobs that have no applied date, are at a stage before Applied, wh
 
 **The address is always shown,** because the company name comes from the tracker and the link may not. Someone who can change the tracker could point a job at a form of their own. Up to forty jobs are ticked, soonest closing date first. The list does not change while it is open. "Not from here" has one line below it: "If the page holds a Greenhouse or Ashby form, paste its link to Claude yourself."
 
-After the press, up to three questions follow: the Claude app asks whether this page may use the helper, may ask whether to trust the folder, and then shows a new session with one line waiting in it. **The person presses Enter there.** Back in the tracker:
+After the press, up to two questions follow: the Claude app asks whether this page may use the helper, unless the person ticked "Don't ask again", and it asks whether to trust the folder, perhaps every time. Then it shows a new session with one line waiting in it. **The person presses Enter there.** Back in the tracker:
 
     Handed to Claude at 14:02. Press Enter in the new session to begin.
     [Open it again]  [Copy the text]
@@ -126,11 +126,11 @@ And after the person told Claude which ones went out:
 
 **When one job is in several batches,** `sent` counts over everything. Otherwise the newest word counts, and `stopped` never hides a batch that did begin.
 
-The page asks again when it is opened, when it comes back to the front, and once a minute while it is in view and something is with Claude.
+The page asks again when it is opened, when it comes back to the front, and once a minute while it is in view and something is with Claude. If the app turns out to ask the person each time, or to refuse a call that nobody pressed for, the page asks only after a press or a visit to Settings, and shows its last note until then.
 
-**"Mark 4 applied"** leaves out every job that is deleted, closed, at Applied or later, or already has an applied date. The tracker's own stage always wins, and such jobs leave the line. The date is the day the skill noted the job as sent. It is shown and can be changed, because people often tell Claude later. Records are written one at a time, a failed one is named, and each has its own Undo. "I sent these" and "Yes, mark applied" open the same list, with today's date, so someone who sends from the Chrome tabs and never goes back to the session is not told to send again.
+**"Mark 4 applied"** leaves out every job that is deleted, closed, at Applied or later, or already has an applied date. The tracker's own stage always wins, and such jobs leave the line. The date is the day the skill noted the job as sent. It is shown and can be changed, because people often tell Claude later. Records are written one at a time, a failed one is named, and each has its own Undo. "I sent these" and "Yes, mark applied" open the same list, with today's date. After "I sent these" it holds only the jobs that are `ready` or `needs-you`, each with an empty box, and the person ticks the ones that went out. Both buttons are there so someone who sends from the Chrome tabs and never goes back to the session is not told to send again.
 
-**Jobs already handed over are not offered again,** also on another computer. Just before the call the page saves a private note for each job: its tracker id, the time and the rebuilt link. It corrects the note with the helper's answer. If the note cannot be saved, nothing starts and the page says so. The list then says "6 were handed to Claude on Dec 25, perhaps on another computer", with a way to add them back. The dashboard line stays while such jobs exist, also when nothing else is on offer.
+**Jobs already handed over are not offered again,** also on another computer. Just before the call the page saves a private note for each job: its tracker id, the time and the rebuilt link. It corrects the note with the helper's answer. **When the call itself fails,** because the helper was not reached or the person said no to the app's question, nothing was started: the page puts the note back as it was and says that nothing started. Only when the call went out and no answer came does the note stay. If the note cannot be saved, nothing starts and the page says so. The list then says "6 were handed to Claude on Dec 25, perhaps on another computer", with a way to add them back. The dashboard line stays while such jobs exist, also when nothing else is on offer.
 
 A job is offered again when its request was replaced or never taken, when the word is `stopped` or `not-filled`, when its link has changed since, when the person answered "No", or when they add it back. "No" is kept in the note, and the skill asks once more before it fills. The note ends when the job is applied, closed or deleted. When the link has changed, "Mark applied" shows both links first.
 
@@ -157,7 +157,13 @@ One section, "Helper on this computer", with what each group of buttons needs. I
 
 The helper can say whether the skill was set up: yes, no, or too old. For an old one the line reads "Update the plugin, then run it once", because the skill notes its new version only when it runs.
 
-If the helper does not answer, the section says "Not reachable from here", never "not installed", because the app gives the page the same answer in each case. It lists the three reasons: not installed, this page not reloaded since, or opened in a view that cannot use it. It also shows the version, whether a newer one exists ("not checked yet" until a lookup has read it), and [what stays after removing it](#removing-it), also when no helper is found.
+**Looking for the helper takes patience.** The first call took 12 seconds in the test, because the app connects its extensions only then. A press 22 seconds after the install still got "not connected", at once, and one 25 seconds later worked. So the page says "Looking for the helper" and asks `status`. It gives a slow answer up to half a minute. When the answer is "not connected", it asks again a few times over the next half minute before it gives up, and it keeps a "Try again" button. **Only `status` and the lookups are ever repeated by the page itself.** `start_fill` is called once for each press, without a time limit, because the app's question may still be open and a second call could open a second session.
+
+If the helper still does not answer, the section says "Not reachable from here", never "not installed", because the app gives the page the same error code in each case. Only the app's own sentence differs, and nobody promises that it stays as it is, so the page shows that sentence in small print and decides nothing by it. The section lists the three usual reasons: not installed, the tracker published without the helper part, or opened in a view that cannot use it.
+
+**The install step comes first and publishing with the helper second.** Both stay open until the helper answers, because it cannot answer before both are done. The plugin and the skill's setup stay open too, because "Copy for Claude" needs them. Only what the helper itself reports, its version and whether the skill was set up, waits for its answer. In the first try of the test the page let the person go on without the helper, and every call to it failed.
+
+The section also shows the version, whether a newer one exists ("not checked yet" until a lookup has read it), and [what stays after removing it](#removing-it), also when no helper is found.
 
 ## The helper
 
@@ -181,7 +187,7 @@ A desktop extension for the Claude app: one `.mcpb` file attached to a GitHub re
 | `still_open` | up to 40 job links | for each: open, not listed any more, or could not check | no |
 | `start_fill` | how many jobs, and 1 to 40 pairs of tracker id and link | the request's number, the ids it accepted, refused and replaced, or why nothing started | yes |
 
-A page that asks `status` without ids learns only the versions. The ids have a random part, so another page cannot guess them.
+A page that asks `status` without ids learns only the versions and whether the skill was set up. The ids have a random part, so another page cannot guess them.
 
 ### Starting a session
 
@@ -193,11 +199,12 @@ It then takes each link apart, writes the accepted ids and rebuilt links to `req
 
 The request files are always in that folder, also when the person keeps their own files elsewhere. The skill's setup makes the folder, readable by its owner only. The helper never does.
 
+- **The session is an ordinary one of the person's own.** It starts with their usual model and permission mode, which may be one that asks little. So the skill's own question, answered in the person's typed words, is what guards the forms, and never a permission prompt.
 - **The newest press wins.** It replaces a request nobody has started, and the skill refuses the old number. So a second press always opens what the person just chose, and a closed session is no dead end. The jobs it replaced are back in the list at once. A double click counts once.
 - **The page marks only the ids the helper says it accepted.**
 - **"Open it again"** sends the same ids. While request 12 is untouched, the helper opens number 12 again and does not count a new start. Once it was taken, the answer is "already started" and nothing opens. "Copy the text" copies the whole line with its number.
 - **The skill marks a request as taken as its very first step,** before it asks anything. The hour below therefore ends with Enter, not with the first answer.
-- **A request ends** when the skill has saved the list in its own batch folder, and only then is it deleted. After that a new one can start. If another session is still at work, the skill itself says so.
+- **A request ends** when the skill has saved the list in its own batch folder, and only then is it deleted. After that a new one can start. **"Start again" always makes a new request,** which counts as a start. The helper makes a new one for the same ids when the old request is more than an hour old and nobody took it, or when it was taken and an hour has passed without news. Before that, the same ids open the untouched request again or get "already started". If another session is still at work, the skill itself says so.
 - **An hour after it was made,** a request nobody took is refused. Its file stays for fourteen days, so the page can say that it never started. After that it is deleted the next time the helper or the skill runs.
 
 The skill's script writes one small state file per batch into `requests/`, with only ids, words and times. The helper reads nothing else of the skill's. It never opens the profile, the answers, the resumes or a batch.
@@ -218,9 +225,11 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
 - It can look up public pages and open a Claude session for jobs you chose. It cannot send an application.
+- It answers only in the Claude app on this Mac, when the tracker is open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
+- We do not promise that a tracker with the helper can be shared by a link that anyone can open.
 - It cannot tell which page is calling. Any page that names it may use the lookups without a question.
-- Claude in your other sessions can see its tools too. Claude Code asks every time before it uses the one that starts a session. (Ordinary chats: whatever [the test](#the-test-that-comes-first) shows.)
-- If you tick "Don't ask again", the app stops asking for that button. A start still only opens a session that waits for you.
+- Claude in your other sessions can see its tools too. The one that starts a session is marked so that Claude Code asks every time before it uses it. An ordinary chat may not ask. Either way a start only opens a session that waits for you.
+- If you tick "Don't ask again", the app stops asking for that button, probably also after the page or the helper changes. We found no place to undo it.
 - People you share the tracker with may be able to change its links. Check the address before you start.
 - Whoever you let **edit** the tracker can change the page itself, and so use the helper as you. Give edit rights only to someone you would trust with that.
 - Each filled form uses your Claude plan. Lookups do not.
@@ -229,7 +238,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 ### Removing it
 
-A short list in Settings and in the README, with the steps for each: the helper, the page's declaration of it and its notes in the tracker, the private folder with any request and state files, the plugin together with `requests/skill.json`, a scheduled job, and the app's "Don't ask again". Nothing is deleted by itself once the helper and the skill are no longer used.
+A short list in Settings and in the README, with the steps for each: the helper, the page's declaration of it and its notes in the tracker, the private folder with any request and state files, the plugin together with `requests/skill.json`, a scheduled job, and the app's "Don't ask again". For the last one we know no steps yet, and the list says so. Nothing is deleted by itself once the helper and the skill are no longer used.
 
 **Its place in Anthropic's terms.** The helper opens the Claude app the person already has. It never sees or uses their sign-in. Anthropic's terms forbid other programs from handling Claude logins. By our reading this does not. That is a reading, not a ruling.
 
@@ -269,31 +278,35 @@ The job itself writes the record: its title, when a run started and finished, on
 
 A job someone already runs that changes applications by itself should move to suggestions once the page can show them, and not before, or its findings would have nowhere to go. The maintainer has one. Until the email design is built it keeps working as today and only adds its run record, and even that only after asking.
 
-## The test that comes first
+## What the test showed
 
-No page has been seen calling a helper on our computer. **The sources disagree on the base of this design:** Anthropic's public page still says that a published page cannot call local servers, while a Claude Code maintainer's reply of 2026-12-25 and the app's own code say it can. Publishing such a page was refused for several users until at least late September. Sources also disagree on public sharing, and the tracker may not be shareable in public even without the helper, because it has a database.
+The sources disagreed on the base of this design, so a throwaway test came before any plan: a helper with two tools, a private page with made-up jobs, and a small scheduled job. The maintainer pressed the buttons on 2026-12-25, on a Mac with version 20.3155.1 of the Claude app.
 
-So a throwaway test comes before any plan, with made-up content, and only after the maintainer says yes. It has three parts, all removed afterwards: a helper with two tools (one says hello, one writes a line to a temporary file and opens a filled-in session), a private test page, and a small scheduled job that writes to that page.
+| Question | What we saw | What follows |
+|---|---|---|
+| Can a page be published with the helper declared, and does a press reach it? | Yes. The answer came back in 0.1 seconds. | The helper can be built. |
+| In which views does it work? | Beside a Code session: yes. In Chrome: no. (From the Artifacts list: still to be tried.) As its own Mac app and on a phone: not tried. | The install text names the views that work. |
+| Can the page ask `status` when it opens, without a question each time? | After a press: yes, a tool marked as reading only was used without a question. (By itself on opening: still to be seen, because the helper was not connected yet when the page opened.) | The page asks when it is opened. If that does not work, only after a press or a visit to Settings. |
+| Does the session open with the whole text and the right folder? | Yes. All three starts went through. The text, the folder and the wait for Enter were noted once, for the session that was then run. | `start_fill` stays. |
+| Does Enter run the skill with its number, and is Chrome ready? | Yes, once, with a small skill that lay in the test folder itself. The Claude in Chrome tools were listed in the session, and nothing was done with them. The session started in the person's own default permission mode. | See [Starting a session](#starting-a-session). That a skill from the plugin starts the same way in the private folder is tried first when helper 2 is built. |
+| What does the app ask? | Whether the page may start it, all three times. It also asked about the folder, and saved its trust after each start. | As described above. |
+| Can the page open the session by itself, without the helper? | Not beside a Code session: nothing opened. In a browser: not tried. | Without the helper we offer only "Copy for Claude". |
+| Does "Copy for Claude" work? | Yes, in the app. Not tried in a browser or on a phone. | The text can also be selected by hand. |
+| Can a scheduled job write its start and end to the page? | Yes, once, from a one-time task on this Mac with nobody present. | The line for recurring jobs can be built. A job in the cloud is tried before the email check relies on it. |
+| Can the page still be shared? | Not settled. In Chrome the menu offers "Only people invited" and "Anyone with the link". Neither was used. In the app the maintainer noted "Uses connectors" as a reason against the public link. | We promise no public link for a tracker with the helper, and the install text says so. |
 
-| Question | If the answer is no |
-|---|---|
-| Can the page be published with the helper declared, and does a press reach it? | The helper waits. Buttons ship as "Copy for Claude", and this design comes back to the maintainer. |
-| In which views does it work: beside a Code session, from the Artifacts list, as its own app? | The install text names the views that work. If only one does, the maintainer decides whether that is enough. |
-| Can the page ask `status` when it opens, without the app asking the person each time? | The page asks nothing until a press or a visit to Settings, and shows its last note until then. |
-| Does the session open with the whole text and the right folder, does Enter run a skill with its number, is Chrome ready, and in which permission mode does it start? | `start_fill` is dropped. The lookups can stay. |
-| What happens with a skill that is not installed? | Nothing changes. The version check stays either way. |
-| Does Claude ask before it uses the start tool itself, in another Code session and in an ordinary chat? | The install text says where it does not ask. |
-| Does the marker that makes Claude Code ask leave the page's own button working? | The maintainer decides between the two. |
-| Does "Don't ask again" end with a new version of the page or the helper, and can it be undone? | The install text says so, and how to stop it. |
-| Can the page be shared as widely with the helper declared as without? | The install text says what is lost. |
-| With the helper off, in a browser and on a phone, does "Copy for Claude" work? | The text is shown in a box to select by hand. |
-| Can a scheduled job write a start and an end record, and does a run stopped halfway show as not finished? | The line for recurring jobs waits. |
+**Not tried,** and written here as the worse case:
 
-One more question changes a detail and not the plan: can the page open the session by itself? If so, people without the helper get a button that opens Claude with the links filled in, where "Copy for Claude" would be. `start_fill` stays for people with the helper, because it carries the ids that bring the result back.
+- whether "Don't ask again" ends with a new version of the page or the helper;
+- whether Claude Code really asks each time before it uses the start tool, and whether an ordinary chat does. The first rests on the documentation of the marker and is tried before helper 2 is released. The marker was on the test's start tool, and the page's own button worked with it;
+- a scheduled job in the cloud, and a run stopped halfway;
+- a skill that is not installed. The version check in `start_fill` covers someone who never set the skill up. It does not cover someone who removed or switched off the plugin and left `requests/skill.json` behind: a session would then open in the folder with the links and without the skill's rules. So the removal steps name the plugin and that file together, and this case is tried before helper 2 is released.
+
+Anthropic's public page still says that a published page cannot call local servers, while a Claude Code maintainer's reply of 2026-12-25 and this test say it can. **The feature is new and can be switched off,** so "Copy for Claude" stays for every button that starts work.
 
 ## Order of building
 
-1. **The test.**
+1. **The test.** Done on 2026-12-25.
 2. **Without the helper:** the line for recurring jobs with the text that makes a job write its record, and "Copy for Claude" once the form filling skill can take a list.
 3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
 4. **Helper 2:** `start_fill` and the way back, after the form filling skill has passed a small real batch. Everyone installs the new file and publishes the tracker again.
@@ -314,7 +327,7 @@ Each is its own piece of work, in this order unless the maintainer says otherwis
 
 - Helper tests feed it hostile input: look-alike hosts, links with odd characters or line breaks, unknown fields, too many jobs, a wrong count, a double press, the same request opened again, a replaced, a taken and an expired request, one job in several batches, a missing and an old skill. Tools, fields, labels and names are pinned by a test. Two copies started together make one request, and a message holding the rare line separator U+2028, which pasted text can contain, still gets its answer.
 - A test proves the helper reads and writes only in `requests/` and its own copies of the public dataset, and calls no host outside its four.
-- The page is tested with the helper connected, missing, installed but in the wrong view, too old, refused by the person and slow; as an owner, an editor and a viewer; and with every word in the state table, an unknown one included.
+- The page is tested with the helper connected, missing, not connected at first and there on a later try, installed but in the wrong view, too old, refused by the person and slow; as an owner, an editor and a viewer; and with every word in the state table, an unknown one included.
 - "Mark applied" is tested on jobs that moved on, were closed, were deleted or got another link meanwhile, and when one of several writes fails. The hand-over note is tested on a second computer, after a lost session, and after three weeks away.
 - The link rules are one set of examples, run against the page, the helper, the skill and the copied text.
 - By hand, once per release: install on a clean Mac account, fill two made-up jobs from press to "Mark applied", then remove everything using only the written steps.
