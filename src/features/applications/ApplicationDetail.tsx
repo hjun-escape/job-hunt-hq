@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { priorityScore, suggestedTier } from "../../domain/scoring";
 import type { Tier } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -6,6 +5,7 @@ import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
+import { useDraftGuard } from "../ai/claudeDraft";
 import { ActivityTab } from "./ActivityTab";
 import { AnswersTab } from "./AnswersTab";
 import { InterviewsTab } from "./InterviewsTab";
@@ -30,7 +30,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
   const settings = useSettings();
   const { status, run } = useSaver();
   const confirm = useConfirm();
-  const [draftDirty, setDraftDirty] = useState(false);
+  const guard = useDraftGuard();
   const app = state.applications[id];
 
   if (!app) {
@@ -51,7 +51,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
 
   return (
     <Drawer open wide onClose={onClose}
-      closeGuard={() => !draftDirty || confirm({ title: "Discard the draft?", message: "The draft written so far will be lost.", confirmLabel: "Discard draft" })}
+      closeGuard={guard.mayLeave}
       title={<span>{company?.name ?? "?"} <span className="muted">·</span> {app.title}</span>}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" onClick={() => void remove()} disabled={repo.readOnly}>Delete application</button></>}>
       <div className="row" style={{ marginBottom: 12 }}>
@@ -88,7 +88,7 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" ? <OverviewTab app={app} patch={patch} />
           : tab === "interviews" ? <InterviewsTab app={app} />
-          : tab === "answers" ? <AnswersTab app={app} patch={patch} onDraftDirty={setDraftDirty} />
+          : tab === "answers" ? <AnswersTab app={app} patch={patch} guard={guard} />
           : tab === "activity" ? <ActivityTab app={app} />
           : <NotesTab app={app} patch={patch} disabled={repo.readOnly} />}
       </div>

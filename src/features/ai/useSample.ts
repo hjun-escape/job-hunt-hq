@@ -32,11 +32,13 @@ export function resetSamplePolicy(): void {
   setPolicy({ hidden: false, disabledUntil: 0 });
 }
 
-/** One in-flight call at a time, one AbortController per call, spec §6 error policy. */
-export function useSample(sample: SampleLike | null | undefined) {
+/** One in-flight call at a time, one AbortController per call, spec §6 error policy. `kept` holds the text
+ * for a caller that needs it to outlive the component. */
+export function useSample(sample: SampleLike | null | undefined, kept?: [text: string, setText: (text: string) => void]) {
   const { hidden, disabledUntil } = useSamplePolicy();
   const [phase, setPhase] = useState<SamplePhase>("idle");
-  const [text, setText] = useState("");
+  const own = useState("");
+  const [text, setText] = kept ?? own;
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [maxPromptBytes, setMaxPromptBytes] = useState<number | null>(null);
@@ -72,7 +74,7 @@ export function useSample(sample: SampleLike | null | undefined) {
       case "retry_later": setPolicy({ disabledUntil: Date.now() + RATE_LIMIT_MS }); setPhase("error"); setError(describeSampleError(err.code)); break;
       default: setPhase("error"); setError(describeSampleError(err.code));
     }
-  }, []);
+  }, [setText]);
 
   const start = useCallback(() => {
     ctl.current?.abort();
@@ -83,7 +85,7 @@ export function useSample(sample: SampleLike | null | undefined) {
     setTruncated(false);
     setText("");
     return c;
-  }, []);
+  }, [setText]);
 
   const run = useCallback(async (input: Claude.sample.SampleInput, options: Options = {}): Promise<boolean> => {
     if (!sample) return false;
@@ -99,7 +101,7 @@ export function useSample(sample: SampleLike | null | undefined) {
       if (ctl.current === c) fail(e);
       return false;
     }
-  }, [sample, start, fail]);
+  }, [sample, setText, start, fail]);
 
   const runJson = useCallback(async <T,>(input: Claude.sample.SampleInput, options: Options = {}): Promise<T | null> => {
     if (!sample) return null;
@@ -116,7 +118,7 @@ export function useSample(sample: SampleLike | null | undefined) {
   }, [sample, start, fail]);
 
   const stop = useCallback(() => { ctl.current?.abort(); }, []);
-  const reset = useCallback(() => { ctl.current?.abort(); ctl.current = null; setPhase("idle"); setText(""); setError(null); setTruncated(false); }, []);
+  const reset = useCallback(() => { ctl.current?.abort(); ctl.current = null; setPhase("idle"); setText(""); setError(null); setTruncated(false); }, [setText]);
 
   return { available: !!sample && !hidden, phase, text, setText, error, truncated, disabledUntil, rateLimited: disabledUntil > Date.now(), maxPromptBytes, run, runJson, stop, reset };
 }
