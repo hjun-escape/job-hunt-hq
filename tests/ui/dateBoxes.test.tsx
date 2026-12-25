@@ -422,6 +422,91 @@ describe("NumberField", () => {
   });
 });
 
+describe("NumberField with something stored that the box cannot show", () => {
+  const saidOf = (text: string) => `Stored as "${text}", which this box cannot show.`;
+  function mount(start: unknown) {
+    const finish: ((ok: boolean) => void)[] = [];
+    const onCommit = vi.fn((_value: number | null) => new Promise<boolean>((done) => { finish.push(done); }));
+    const field = (value: unknown) => <NumberField label="Min" value={value as number} onCommit={onCommit} />;
+    const { rerender } = render(field(start));
+    const box = browserBox(screen.getByLabelText("Min") as HTMLInputElement);
+    const store = (value: unknown) => rerender(field(value));
+    const answer = (n: number, ok: boolean) => act(async () => { if (ok) store(onCommit.mock.calls[n][0]); finish[n](ok); });
+    return { box, store, answer, saved: () => onCommit.mock.calls.map(([value]) => value) };
+  }
+
+  it.each([
+    ["30 days", "30 days"], ["120k", "120k"], ["1,000", "1,000"], ["0x1F", "0x1F"], [" 5", " 5"], ["1e999", "1e999"], [true, "true"], [{ min: 5 }, '{"min":5}'],
+  ])("says what is stored for %o, and keeps it until there is a new number", async (value, text) => {
+    const { box, answer, saved } = mount(value);
+    expect(screen.getByText(saidOf(text))).toBeTruthy();
+    await box.blur();
+    for (const typed of ["-", "5"]) {
+      if (typed === "-") {
+        box.half(typed);
+        await box.blur(); // the next visit finds it half typed
+        expect(screen.getByText("Not saved yet. Finish the number.")).toBeTruthy();
+      } else box.whole(typed);
+      box.empty();
+      await box.blur();
+      expect(saved()).toEqual([]);
+      expect(screen.getByText(saidOf(text))).toBeTruthy();
+    }
+    box.whole("30");
+    await box.blur();
+    await answer(0, true);
+    expect(saved()).toEqual([30]);
+    expect(box.shown()).toBe("30");
+    expect(screen.queryByText(/Stored as|Not saved/)).toBeNull();
+  });
+
+  it("keeps it when the save of a new number failed and that number is erased again", async () => {
+    const { box, answer, saved } = mount("30 days");
+    box.whole("30");
+    await box.blur();
+    await answer(0, false);
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    box.empty();
+    await box.blur();
+    expect(saved()).toEqual([30]);
+    expect(screen.getByText(saidOf("30 days"))).toBeTruthy();
+  });
+
+  it("keeps it too when it is stored elsewhere after the box was erased", async () => {
+    const { box, store, saved } = mount(5);
+    box.empty();
+    store("30 days");
+    await box.blur();
+    expect(saved()).toEqual([]);
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+  });
+
+  it("removes the new number when that is erased, once it is stored", async () => {
+    const { box, answer, saved } = mount("30 days");
+    box.whole("30");
+    await box.blur();
+    box.empty();
+    await box.blur();
+    expect(saved()).toEqual([30]);
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    await answer(0, true);
+    await box.blur();
+    expect(saved()).toEqual([30, null]);
+    await answer(1, true);
+    expect(box.shown()).toBe("");
+    expect(screen.queryByText(/Stored as|Not saved/)).toBeNull();
+  });
+
+  it("says nothing about a number the box shows, or about none", () => {
+    for (const value of [5, 0, -0.5, 1e21, "30", "-1.5e3", ".5", "", null]) {
+      const { box } = mount(value);
+      expect(box.shown()).toBe(value === null ? "" : String(value));
+      expect(screen.queryByText(/Stored as/)).toBeNull();
+      document.body.innerHTML = "";
+    }
+  });
+});
+
 it("\"Date only\" ticked right after a two-digit year keeps the date", () => {
   const onCommit = vi.fn();
   render(<DeadlineField value={undefined} homeTz={HOME} onCommit={onCommit} />);

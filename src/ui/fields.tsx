@@ -21,6 +21,9 @@ export function Field({ label, children, hint, note, htmlFor, inTable }: { label
   );
 }
 
+/** Says what is stored when the box shows something else, which is then nothing. */
+const storedAs = (stored: string, shown: string) => (stored === shown ? undefined : `Stored as "${stored}", which this box cannot show.`);
+
 interface TextProps {
   label: string;
   /** See `useDraft`. */
@@ -107,19 +110,25 @@ interface NumberProps {
 }
 /** NaN for a half-typed number. */
 const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
+/** `text` if a number box can show it, else "". An import can have stored "30 days" there. As for a date, the
+ * field then takes "" for stored, so that an empty box is no change and only a new number is one. */
+const boxNumber = (text: string): string => (/^-?(\d+|\d*\.\d+)(e[-+]?\d+)?$/i.test(text) && Number.isFinite(Number(text)) ? text : "");
 export function NumberField({ label, value, onCommit, min, max, step, disabled, inTable }: NumberProps) {
   const id = useId();
   const box = useRef<HTMLInputElement>(null);
+  const stored = rawDate(value);
+  const shown = boxNumber(stored);
   const { draft, unsaved, edit, finish } = useDraft({
     label,
-    stored: value == null ? "" : String(value),
+    stored: shown,
     onScreen: (last) => lookAgain(box.current, last),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
-    isUnfinished: (text) => Number.isNaN(toNumber(text)),
+    // An empty box is no reason to remove what it cannot show, also when that was stored only just now.
+    isUnfinished: (text) => Number.isNaN(toNumber(text)) || (text === "" && stored !== shown),
     save: (text) => onCommit(toNumber(text)),
   });
   return (
-    <Field label={label} htmlFor={id} note={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
+    <Field label={label} htmlFor={id} note={!unsaved ? storedAs(stored, shown) : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
       <input ref={box} id={id} aria-label={inTable ? label : undefined} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
         onChange={(e) => edit(readBox(e.target))} onBlur={finish}
         onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
@@ -164,7 +173,7 @@ export function DateField({ label, draftName, value, onCommit, disabled }: DateP
   const [stored, shown] = [rawDate(value), boxDate(rawDate(value), false)];
   const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: shown }, save: ({ date }) => onCommit(date) });
   return (
-    <Field label={label} htmlFor={id} note={hint ?? (stored !== shown ? `Stored as "${stored}", which this box cannot show.` : undefined)}>
+    <Field label={label} htmlFor={id} note={hint ?? storedAs(stored, shown)}>
       <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );
