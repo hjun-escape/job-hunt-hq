@@ -150,6 +150,51 @@ export function resolveTerm(labels, aliases, text) {
   return ids.filter((id) => ` ${fold(labels[id])}`.includes(` ${wanted}`)).map(term);
 }
 
+/** How often each pair of neighbouring letters appears. @param {string} text */
+function letterPairs(text) {
+  /** @type {Map<string, number>} */
+  const pairs = new Map();
+  for (let i = 0; i < text.length - 1; i++) {
+    const pair = text.slice(i, i + 2);
+    pairs.set(pair, (pairs.get(pair) ?? 0) + 1);
+  }
+  return pairs;
+}
+
+/** From 0 (no letter pair in common) to 1 (the same pairs). @param {string} a @param {string} b */
+function similarity(a, b) {
+  const other = letterPairs(b);
+  let shared = 0;
+  for (const [pair, count] of letterPairs(a)) shared += Math.min(count, other.get(pair) ?? 0);
+  return (2 * shared) / Math.max(1, a.length + b.length - 2);
+}
+
+// Below this, a label shares too little with the text to be worth offering.
+const CLOSE_ENOUGH = 0.4;
+
+/**
+ * The labels spelt most like a text that may have a typo, best first.
+ * @param {Record<string, string>} labels
+ * @param {string} text
+ * @returns {Term[]}
+ */
+export function closest(labels, text, n = 5) {
+  const wanted = fold(text);
+  if (!wanted) return [];
+  const size = wanted.split(" ").length;
+  const scored = Object.entries(labels).map(([id, label]) => {
+    const words = fold(label).split(" ");
+    // The whole label, and each run of as many words as the text has.
+    const parts = [words.join(" "), ...words.map((_, i) => words.slice(i, i + size).join(" "))];
+    return { id, label, score: Math.max(...parts.map((part) => similarity(wanted, part))) };
+  });
+  return scored
+    .filter((term) => term.score >= CLOSE_ENOUGH)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map(({ id, label }) => ({ id, label }));
+}
+
 // Census agglomerations and metro areas on a provincial border: their code gives only one of the two provinces.
 /** @type {Record<string, string[]>} */
 const BORDER_CMAS = {

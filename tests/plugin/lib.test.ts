@@ -7,6 +7,7 @@ import { CompanyFile, EmployerFile, IndexEntry, Meta, ReverseFile } from "../../
 import {
   PLACE_ALIASES,
   ROLE_ALIASES,
+  closest,
   metrosIn,
   normalize,
   rank,
@@ -91,6 +92,22 @@ describe("resolveTerm", () => {
 
   it("only offers ids the labels hold", () => {
     expect(resolveTerm({}, PLACE_ALIASES, "bay area")).toEqual([]);
+  });
+});
+
+describe("closest", () => {
+  it("offers the right role for a typo", () => {
+    expect(closest(meta.roles, "sofware engineer")[0]).toEqual({ id: "software-engineer", label: "Software engineer" });
+  });
+
+  it("compares with part of a long label", () => {
+    expect(ids(closest(meta.places, "Fransisco"))).toContain("cbsa:41860");
+  });
+
+  it("returns at most n, and nothing for text unlike every label", () => {
+    expect(closest(meta.roles, "engineer", 3)).toHaveLength(3);
+    expect(closest(meta.roles, "zzqxv")).toEqual([]);
+    expect(closest(meta.roles, "  ")).toEqual([]);
   });
 });
 

@@ -1,0 +1,428 @@
+// @vitest-environment node
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { normalizeName } from "../../pipeline/normalize/names";
+
+const SCRIPT = fileURLToPath(new URL("../../plugin/skills/company-lookup/scripts/lookup.mjs", import.meta.url));
+const sample = (name: string): any => JSON.parse(readFileSync(new URL(`./samples/${name}`, import.meta.url), "utf8"));
+const META = sample("meta.json");
+
+/** The samples, laid out as the published site lays them out. */
+function site(): Map<string, unknown> {
+  const files = new Map<string, unknown>([
+    ["meta.json", META],
+    ["companies/databricks.com.json", sample("databricks.json")],
+    ["companies/cohere.com.json", sample("cohere.json")],
+    ["reverse/us/software-engineer.json", sample("swe-us.json")],
+    ["reverse/ca/software-engineer.json", sample("swe-ca.json")],
+  ]);
+  for (const [id, employer] of Object.entries(sample("citadel.json"))) {
+    const path = `employers/${id.slice(0, 2)}/${id.slice(3, 6)}.json`;
+    files.set(path, { ...(files.get(path) as object), [id]: employer });
+  }
+  const shards = ["0", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  for (const shard of shards) files.set(`index/${shard}.json`, []);
+  for (const entry of sample("index.json")) {
+    const first = normalizeName(entry.name).charAt(0);
+    (files.get(`index/${/^[A-Z]$/.test(first) ? first : "0"}.json`) as unknown[]).push(entry);
+  }
+  return files;
+}
+
+let server: Server;
+let base: string;
+let files: Map<string, unknown>;
+let requests: string[];
+let failing: boolean;
+let tmp: string;
+
+beforeAll(async () => {
+  server = createServer((request, response) => {
+    const path = request.url!.replace(/^\/v1\//, "");
+    requests.push(path);
+    const found = !failing && files.has(path);
+    response.writeHead(failing ? 500 : found ? 200 : 404, { "content-type": "application/json" });
+    response.end(found ? JSON.stringify(files.get(path)) : "{}");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/`;
+});
+
+afterAll(() => new Promise<void>((done) => void server.close(() => done())));
+
+beforeEach(async () => {
+  files = site();
+  requests = [];
+  failing = false;
+  tmp = await mkdtemp(join(tmpdir(), "jhh-lookup-test-"));
+});
+
+afterEach(() => rm(tmp, { recursive: true, force: true }));
+
+/** Runs the script as a user would, without blocking the server in this process. */
+function lookup(args: string[], env: Record<string, string> = {}): Promise<{ code: number; out: any; text: string }> {
+  return new Promise((done, fail) => {
+    execFile(
+      process.execPath,
+      [SCRIPT, ...args],
+      { env: { ...process.env, TMPDIR: tmp, JHH_DATA_URL: base, ...env }, maxBuffer: 32 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (stderr) return fail(new Error(stderr));
+        try {
+          done({ code: error ? Number(error.code) : 0, out: JSON.parse(stdout), text: stdout });
+        } catch {
+          fail(new Error(`Not one JSON object: ${stdout}`));
+        }
+      },
+    );
+  });
+}
+
+/** A successful run's output. */
+async function ok(...args: string[]) {
+  const { code, out } = await lookup(args);
+  expect(out.error).toBeUndefined();
+  expect(code).toBe(0);
+  return out;
+}
+
+const ids = (list: { id: string }[]) => list.map((item) => item.id);
+
+describe("every result", () => {
+  it.each([
+    ["find", "databricks"],
+    ["company", "databricks.com"],
+    ["who", "--role", "software engineer", "--place", "nyc"],
+    ["terms"],
+  ])("says what it is, how old the data is and where it came from: %s", async (...args) => {
+    const out = await ok(...args);
+    expect(out).toMatchObject({ command: args[0], builtAt: META.builtAt, years: META.years, stale: false });
+    expect(out.caveats.general).toBe(META.caveats.general);
+    expect(Date.parse(out.savedAt)).toBeGreaterThan(Date.now() - 60_000);
+    expect(out.sources).toContain(`${base}meta.json`);
+    for (const url of out.sources) expect(files.has(url.slice(base.length))).toBe(true);
+  });
+
+  it("is printed as one line of JSON", async () => {
+    const { text } = await lookup(["find", "databricks"]);
+    expect(text).toBe(`${JSON.stringify(JSON.parse(text))}\n`);
+  });
+
+  it("adds a missing trailing slash to JHH_DATA_URL", async () => {
+    const { out } = await lookup(["terms"], { JHH_DATA_URL: base.slice(0, -1) });
+    expect(out.sources).toEqual([`${base}meta.json`]);
+  });
+});
+
+describe("find", () => {
+  it("lists matches and says the headline is only for sorting", async () => {
+    const out = await ok("find", "citadel", "securities");
+    expect(out.matches[0]).toMatchObject({ id: "us-6c9c431df6", headline: 183, match: "prefix", countries: ["US"] });
+    expect(out.headlineNote).toMatch(/sorting only/);
+    expect(out.sources).toContain(`${base}index/C.json`);
+  });
+
+  it("does not turn no match into does not sponsor", async () => {
+    const out = await ok("find", "zzqxv");
+    expect(out.matches).toEqual([]);
+    expect(out.note).toMatch(/does not mean.*does not sponsor/);
+  });
+
+  it("fails when part of the index is missing, rather than report no match", async () => {
+    files.delete("index/Q.json");
+    const { code, out } = await lookup(["find", "databricks"]);
+    expect(code).toBe(1);
+    expect(out.error).toBe("unavailable");
+  });
+});
+
+describe("company", () => {
+  it("summarises one employer with every count named by its unit", async () => {
+    const out = await ok("company", "databricks.com");
+    const [databricks] = out.companies;
+    const { lca, lmia } = databricks.programs;
+    expect(lca.latestComplete).toMatchObject({ year: 2026, filings: 650, pay: { median: 164000, unit: "USD per year" } });
+    expect(lca.latestComplete.pay.filings).toBeGreaterThan(0);
+    expect(lca.latestComplete.positionsOnFilings.newHires).toBe(3934);
+    expect(lca.latestComplete.topRoles[0].atLeastFilings).toBeGreaterThan(0);
+    expect(lca.history.map((h: any) => h.filings)).toEqual([305, 379, 650]);
+    expect(lmia.partial).toEqual({ year: 2026, positions: 3, throughQuarter: expect.any(Number) });
+    expect(databricks.trends.lca.full).toEqual({ from: 2025, to: 2026, period: "full", changePercent: 71.5 });
+    expect(databricks.profile.id).toBe("databricks.com");
+    expect(out.caveats).toEqual(META.caveats);
+    expect(out.sources).toContain(`${base}companies/databricks.com.json`);
+    expect(out.missing).toEqual([]);
+  });
+
+  it("never prints an unnamed count", async () => {
+    const { text } = await lookup(["company", "databricks.com", "cohere.com", "--role", "swe", "--place", "usa"]);
+    for (const key of ["headline", "atLeast", "n", "change"]) expect(text).not.toContain(`"${key}":`);
+  });
+
+  it("keeps several employers apart", async () => {
+    const out = await ok("company", "databricks.com", "cohere.com", "us-6c9c431df6");
+    expect(ids(out.companies)).toEqual(["databricks.com", "cohere.com", "us-6c9c431df6"]);
+    expect(out.companies[0].programs.lca.latestComplete.filings).toBe(650);
+    expect(out.companies[1].programs.lca.latestComplete.filings).toBe(15);
+    expect(out.companies[1].programs.lmia.latestComplete).toMatchObject({ year: 2025, positions: 8 });
+    expect(out.companies[1].programs.lmia.partial).toMatchObject({ positions: 4, throughQuarter: 2 });
+    expect(out.sources).toContain(`${base}employers/us/6c9.json`);
+  });
+
+  it("says when a year has too few filings instead of giving a figure", async () => {
+    const out = await ok("company", "cohere.com");
+    const { perm } = out.companies[0].programs;
+    expect(perm.latestComplete).not.toHaveProperty("filings");
+    expect(perm.latestComplete).toMatchObject({ noBlock: true, note: expect.stringMatching(/does not mean/) });
+    expect(perm.history).toEqual([{ year: 2025, tooFew: true }]);
+  });
+
+  it("counts a US part year in fiscal months, in its figures and its trend", async () => {
+    const file = sample("cohere.json");
+    const total = { role: "all", place: "all", filings: 7 };
+    file.sponsorship.lca.push({ year: 2027, partial: true, through: 3, total, cells: [] });
+    file.sponsorship.trends.lca = { full: null, ytd: { from: 2026, to: 2027, period: "ytd", through: 3, change: -0.5 } };
+    files.set("companies/cohere.com.json", file);
+    files.set("meta.json", { ...META, years: { ...META.years, lca: { ...META.years.lca, partial: { year: 2027, through: 1 } } } });
+
+    const [cohere] = (await ok("company", "cohere.com")).companies;
+    expect(cohere.programs.lca.partial).toEqual({ year: 2027, filings: 7, throughFiscalMonth: 3 });
+    expect(cohere.trends.lca.ytd).toEqual({ from: 2026, to: 2027, period: "ytd", changePercent: -50, throughFiscalMonth: 3 });
+  });
+
+  it("names ids it has no file for", async () => {
+    const out = await ok("company", "databricks.com", "toss.im", "us-0000000000");
+    expect(ids(out.companies)).toEqual(["databricks.com"]);
+    expect(out.missing).toEqual(["toss.im", "us-0000000000"]);
+    expect(out.missingNote).toMatch(/does not mean.*does not sponsor/);
+  });
+
+  it("reports not-found when it has no file for any id", async () => {
+    const { code, out } = await lookup(["company", "toss.im"]);
+    expect(code).toBe(1);
+    expect(out).toMatchObject({ error: "not-found", missing: ["toss.im"] });
+    expect(out.message).toMatch(/does not mean/);
+  });
+
+  it("filters by role and labels what it filtered by", async () => {
+    const out = await ok("company", "databricks.com", "--role", "software engineer");
+    const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
+    expect(filtered).toMatchObject({
+      role: { id: "software-engineer", label: "Software engineer" },
+      atLeastFilings: 337,
+      moreRows: 0,
+    });
+    expect(filtered.rows[0].filings).toBeGreaterThanOrEqual(filtered.rows.at(-1).filings);
+  });
+
+  it("gives each of several places its own result", async () => {
+    const out = await ok("company", "databricks.com", "--role", "swe", "--place", "bay area");
+    const { filtered } = out.companies[0].programs.lca.latestComplete;
+    expect(filtered.map((f: any) => f.place.id)).toEqual(["cbsa:41860", "cbsa:41940"]);
+    for (const one of filtered) {
+      expect(one.rows.every((row: any) => row.place === one.place.id)).toBe(true);
+      expect(one.atLeastFilings).toBe(one.rows.reduce((sum: number, row: any) => sum + row.filings, 0) || undefined);
+    }
+  });
+
+  it("caps the rows, counting all of them first", async () => {
+    const all = sample("databricks.json").sponsorship.lca.find((b: any) => b.year === 2026).cells;
+    const out = await ok("company", "databricks.com", "--place", "usa");
+    const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
+    expect(filtered.rows).toHaveLength(20);
+    expect(filtered.moreRows).toBe(all.length - 20);
+    expect(filtered.atLeastFilings).toBe(all.reduce((sum: number, c: any) => sum + c.filings, 0));
+  });
+
+  it("says an empty filter result is not zero", async () => {
+    const out = await ok("company", "databricks.com", "--role", "nurse");
+    const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
+    expect(filtered.rows).toEqual([]);
+    expect(filtered).not.toHaveProperty("atLeastFilings");
+    expect(filtered.note).toMatch(/not.*zero/);
+  });
+
+  it("explains rows of a metro area that crosses the border of the place", async () => {
+    const out = await ok("company", "databricks.com", "--place", "new york");
+    const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
+    expect(filtered.rows.some((row: any) => row.partlyOutside)).toBe(true);
+    expect(filtered.note).toMatch(/partlyOutside/);
+  });
+});
+
+describe("who", () => {
+  it("ranks employers for a role in a place", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "nyc");
+    expect(out.role).toEqual({ id: "software-engineer", label: "Software engineer" });
+    expect(out.lists).toHaveLength(1);
+    expect(out.lists[0]).toMatchObject({
+      country: "US",
+      year: 2026,
+      capped: true,
+      place: { id: "cbsa:35620" },
+    });
+    expect(out.lists[0].employers[0]).toEqual({ id: "amazon.com", name: "Amazon", filings: 617 });
+    expect(out.caveats).toEqual({ general: META.caveats.general, lca: META.caveats.lca });
+    expect(out.sources).toContain(`${base}reverse/us/software-engineer.json`);
+  });
+
+  it("gives each of several places its own list", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "bay area");
+    expect(out.lists.map((l: any) => l.place.id)).toEqual(["cbsa:41860", "cbsa:41940"]);
+    expect(out.lists[0].employers[0]).toEqual({ id: "meta.com", name: "Meta", filings: 1525 });
+    expect(out.lists[1].employers[0]).toEqual({ id: "google.com", name: "Google", filings: 3738 });
+  });
+
+  it("adds a separate list for each main metro area of a state", async () => {
+    const out = await ok("who", "--role", "software engineer", "--place", "California");
+    const [state, ...metros] = out.lists;
+    expect(state.place).toEqual({ id: "US-CA", label: "California" });
+    expect(state.note).toMatch(/not a total/);
+    expect(metros).toHaveLength(5);
+    for (const metro of metros) expect(metro.within).toEqual(state.place);
+    expect(metros.map((l: any) => l.place.id)).toEqual(expect.arrayContaining(["cbsa:41860", "cbsa:41940"]));
+  });
+
+  it("loads each country's file, and counts positions in Canada", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "Ontario");
+    expect(out.lists[0]).toMatchObject({ country: "CA", year: 2025, place: { id: "CA-ON" }, employers: [] });
+    expect(out.lists[0].note).toMatch(/not a total.*does not mean/);
+    expect(out.lists[1].employers[0]).toHaveProperty("positions");
+    expect(out.lists[1].employers[0]).not.toHaveProperty("filings");
+    expect(out.caveats).toEqual({ general: META.caveats.general, lmia: META.caveats.lmia });
+    expect(requests).not.toContain("reverse/us/software-engineer.json");
+  });
+
+  it("treats a role with no ranked list in a country as an empty list", async () => {
+    const out = await ok("who", "--role", "product manager", "--place", "Toronto");
+    expect(out.lists).toEqual([
+      expect.objectContaining({ country: "CA", place: { id: "cma:535", label: "Toronto" }, employers: [] }),
+    ]);
+    expect(out.lists[0].note).toMatch(/no ranked list.*Product manager.*Canada/);
+    expect(out.sources).toEqual([`${base}meta.json`]);
+  });
+});
+
+describe("terms", () => {
+  it("lists every role and region, and counts the metro areas", async () => {
+    const out = await ok("terms");
+    const places = Object.keys(META.places);
+    const metros = places.filter((id) => /^(cbsa|cma):/.test(id));
+    expect(out.roles).toHaveLength(Object.keys(META.roles).length);
+    expect(out.regions).toHaveLength(places.length - metros.length);
+    expect(out.metroAreaCount).toBe(metros.length);
+  });
+
+  it("matches text against roles and places", async () => {
+    const out = await ok("terms", "bay", "area");
+    expect(ids(out.places)).toEqual(["cbsa:41860", "cbsa:41940"]);
+    expect(out.roles).toEqual([]);
+    expect(out).not.toHaveProperty("closest");
+  });
+
+  it("offers the closest ones when nothing matches", async () => {
+    const out = await ok("terms", "sofware engineer");
+    expect(out.roles).toEqual([]);
+    expect(out.closest.roles[0].id).toBe("software-engineer");
+  });
+});
+
+describe("mistakes in the command", () => {
+  it.each([
+    [],
+    ["hire", "databricks"],
+    ["find"],
+    ["company"],
+    ["company", "a.com", "b.com", "c.com", "d.com", "e.com", "f.com"],
+    ["company", "databricks.com", "--role"],
+    ["company", "databricks.com", "--role", "--place", "nyc"],
+    ["company", "databricks.com", "--pay", "1"],
+    ["company", "databricks.com", "--role", "swe", "--role", "pm"],
+    ["company", "../meta"],
+    ["company", "https://databricks.com"],
+    ["who", "--role", "swe"],
+    ["who", "--place", "nyc"],
+    ["who", "swe", "--role", "swe", "--place", "nyc"],
+    ["find", "databricks", "--place", "nyc"],
+  ])("exit 2 with the usage, before any request: %j", async (...args) => {
+    const { code, out } = await lookup(args);
+    expect(code).toBe(2);
+    expect(out.error).toBe("usage");
+    expect(out.usage).toContain("company <id>");
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    ["sofware engineer", "software-engineer"],
+    ["engineer", "software-engineer"],
+  ])("offers the closest roles for %s", async (role, expected) => {
+    const { code, out } = await lookup(["company", "databricks.com", "--role", role]);
+    expect(code).toBe(2);
+    expect(out.error).toBe("unknown-role");
+    expect(out.closest.length).toBeLessThanOrEqual(5);
+    if (role === "sofware engineer") expect(out.closest[0].id).toBe(expected);
+    else expect(out.closest.every((t: any) => /engineer/i.test(t.label))).toBe(true);
+  });
+
+  it.each([["Califronia"], ["new"]])("offers the closest places for %s", async (place) => {
+    const { code, out } = await lookup(["who", "--role", "swe", "--place", place]);
+    expect(code).toBe(2);
+    expect(out.error).toBe("unknown-place");
+    expect(out.closest.length).toBeGreaterThan(0);
+    expect(out.closest.length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("when the data cannot be read", () => {
+  it("asks for a plugin update when the format has changed", async () => {
+    files.set("meta.json", { ...META, schemaVersion: 2 });
+    const { code, out } = await lookup(["find", "databricks"]);
+    expect(code).toBe(1);
+    expect(out.error).toBe("update-plugin");
+    expect(out.message).toMatch(/update the job-hunt-hq plugin/i);
+  });
+
+  it.each(["500", "404"])("reports unavailable when meta.json answers %s and there is no copy", async (status) => {
+    if (status === "500") failing = true;
+    else files.delete("meta.json");
+    const { code, out } = await lookup(["company", "databricks.com"]);
+    expect(code).toBe(1);
+    expect(out.error).toBe("unavailable");
+  });
+
+  it("reports unavailable when the server is down and there is no copy", async () => {
+    const { code, out } = await lookup(["company", "databricks.com"], { JHH_DATA_URL: "http://127.0.0.1:1/v1/" });
+    expect(code).toBe(1);
+    expect(out.error).toBe("unavailable");
+  });
+
+  it("uses an old copy when the server fails, and says how old it is", async () => {
+    await ok("company", "databricks.com");
+    const old = Date.now() - 48 * 60 * 60 * 1000;
+    for (const entry of await readdir(tmp, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      const copy = JSON.parse(await readFile(path, "utf8"));
+      await writeFile(path, JSON.stringify({ ...copy, savedAt: old }));
+    }
+    failing = true;
+    const out = await ok("company", "databricks.com");
+    expect(out).toMatchObject({ stale: true, savedAt: new Date(old).toISOString() });
+  });
+
+  it("tells an old Node what it needs", async () => {
+    const pretend = 'Object.defineProperty(process,"versions",{value:{node:"16.20.0"}})';
+    const { code, out } = await lookup(["terms"], { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(pretend)}` });
+    expect(code).toBe(1);
+    expect(out.error).toBe("node-version");
+    expect(out.message).toMatch(/18/);
+    expect(requests).toEqual([]);
+  });
+});
