@@ -53,4 +53,29 @@ describe("Profile", () => {
     fireEvent.blur(min);
     await waitFor(async () => expect((await stored()).salaryExpectations.KR).toMatchObject({ min: 70000000, currency: "KRW" }));
   });
+
+  it("saves voluntary self-identification answers one field at a time and copies the filled ones", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { stored } = await open();
+    const type = (label: string, value: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    type("Gender", " Woman ");
+    type("Veteran status", "Not a protected veteran");
+    await waitFor(async () => expect((await stored()).selfId).toEqual({ gender: "Woman", veteran: "Not a protected veteran" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy self-identification" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Gender: Woman\nVeteran status: Not a protected veteran"));
+    type("Gender", "");
+    await waitFor(async () => expect((await stored()).selfId).toEqual({ veteran: "Not a protected veteran" }));
+  });
+
+  it("offers a field for each self-identification question forms ask", async () => {
+    await open();
+    for (const label of ["Gender", "Pronouns", "Sexual orientation", "Race or ethnicity", "Veteran status", "Disability"]) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe("");
+    }
+  });
 });

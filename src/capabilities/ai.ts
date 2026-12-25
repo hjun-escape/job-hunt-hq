@@ -43,7 +43,7 @@ export function buildRequirementsPrompt(jobDescription: string): string {
   ].join("\n\n");
 }
 
-/** Employment summaries and links only — never email, phones, addresses or the sensitive note. */
+/** Employment summaries and links only — never email, phones, addresses, self-identification answers or the sensitive note. */
 export function profileSummary(profile: Profile): string {
   const jobs = profile.employment.map((e) => `${e.title} at ${e.company} (${e.start}–${e.end || "present"})${e.summary ? `: ${e.summary}` : ""}`);
   const links = profile.links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => `${l.label}: ${l.url}`);
