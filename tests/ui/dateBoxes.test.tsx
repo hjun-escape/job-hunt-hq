@@ -116,6 +116,11 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     f.half("2027-");
     f.store(stored);
     expect(f.shown()).toBe("2027-");
+    document.body.innerHTML = "";
+  });
+
+  it("does not wipe a half-typed date when a save lands", async () => {
+    const f = mount("");
     f.whole(at("2027-02-03"));
     f.half("2027-0");
     await f.land(0);
@@ -176,6 +181,40 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     }
   });
 
+  it.each(["blur", "leave"] as const)("does not save a date over one that was stored elsewhere meanwhile, and says so on %s", async (how) => {
+    const other = at("2026-12-24");
+    const said = /^"(Date|Deadline|Scheduled)" changed elsewhere while you were typing\. Not saved: "2027-/;
+    const ways: ((f: ReturnType<typeof mount>) => Promise<void> | void)[] = [
+      (f) => { f.whole(at("0027-10-01")); f.store(other); },
+      // Typed to the end over the change, and not changed under the person's hands.
+      (f) => { f.half("2027-"); f.store(other); f.whole(at("2027-02-03")); expect(f.shown()).toBe(at("2027-02-03")); },
+    ];
+    if (how === "blur") ways.push(async (f) => { f.half("2027-0"); await f.leaveWindow(at("2027-01-01")); f.store(other); });
+    for (const way of ways) {
+      const f = mount(stored);
+      await way(f);
+      expect(f.message()).toBe("");
+      await f[how]();
+      expect(f.texts()).toEqual([]);
+      expect(f.message()).toMatch(said);
+      if (how === "blur") expect(f.shown()).toBe(other);
+      expect(screen.queryByText(/Not saved yet/)).toBeNull();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("goes on asking for a half-typed date to be finished when one was stored elsewhere meanwhile", async () => {
+    const f = mount(stored);
+    f.half("2027-");
+    f.store("");
+    await f.blur();
+    expect(f.shown()).toBe("2027-");
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    await f.leave();
+    expect(f.texts()).toEqual([]);
+    expect(f.message()).toMatch(/^What you typed in .* was not saved\.$/);
+  });
+
   // Chrome then gives an empty value without `badInput`, as for an empty box.
   it("does not take a box with only a 0 in it for a cleared one", async () => {
     const f = mount(stored);
@@ -221,6 +260,17 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     expect(room()).toEqual(before);
     await f.land(0);
     expect(room()).toEqual(before);
+  });
+
+  // On a narrow screen that text takes two lines, and a hint in its place only one.
+  it("leaves the line with the stored date as it is while a hint is there", async () => {
+    const f = mount(stored);
+    const line = () => (screen.getByLabelText(label).closest(".field") as Element).querySelector(".field-hint:not(.field-note)")?.textContent;
+    const before = line();
+    f.half("2027-");
+    await f.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    expect(line()).toBe(before);
   });
 
   it.each(["0001", "0009", "0100", "0202", "0999"])("does not guess what the year %s was meant to be", async (year) => {
@@ -272,17 +322,6 @@ describe("DateField with a stored date the box cannot show", () => {
   });
 
   function mount(start = "12/20/2026") {
-  // On a narrow screen that text takes two lines, and a hint in its place only one.
-  it("leaves the line with the stored date as it is while a hint is there", async () => {
-    const f = mount(stored);
-    const line = () => (screen.getByLabelText(label).closest(".field") as Element).querySelector(".field-hint:not(.field-note)")?.textContent;
-    const before = line();
-    f.half("2027-");
-    await f.blur();
-    expect(screen.getByText(FINISH)).toBeTruthy();
-    expect(line()).toBe(before);
-  });
-
     const finish: ((ok: boolean) => void)[] = [];
     const onCommit = vi.fn((_date: string) => new Promise<boolean>((done) => { finish.push(done); }));
     const field = (value: string) => <DateField label="Date" value={value} onCommit={onCommit} />;

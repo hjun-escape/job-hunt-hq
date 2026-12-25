@@ -3,7 +3,7 @@ import { rawDate } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
 import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
 import { boxDate, useDateDraft } from "./useDateDraft";
-import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
 import { isEnter, useUnsentHere } from "./useUnsent";
 
 /** A hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
@@ -115,10 +115,8 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled, 
     stored: value == null ? "" : String(value),
     onScreen: (last) => lookAgain(box.current, last),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
-    save: (text) => {
-      const next = toNumber(text);
-      return Number.isNaN(next) ? UNFINISHED : onCommit(next);
-    },
+    isUnfinished: (text) => Number.isNaN(toNumber(text)),
+    save: (text) => onCommit(toNumber(text)),
   });
   return (
     <Field label={label} htmlFor={id} note={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>

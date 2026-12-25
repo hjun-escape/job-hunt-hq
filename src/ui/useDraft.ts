@@ -7,16 +7,10 @@ import { DraftPlace, UnsentContext } from "./useUnsent";
  * field when the save has finished, so return it whenever there is one. */
 export type CommitOutcome = void | boolean | Promise<boolean | void>;
 
-/** What `save` returns for a draft that cannot be saved yet, such as a half-typed date. */
-export const UNFINISHED = Symbol("unfinished");
-
 /** What a field says under it when `unsaved` is true and it knows nothing more exact. */
 export const NOT_SAVED = "Not saved yet.";
 
-interface Sent<T> {
-  draft: T;
-  /** See `FieldState`. */
-  at: number;
+interface Sent<T> extends Pick<FieldState<T>, "draft" | "at" | "known"> {
   /** A button asked for this save, so there is no typing a failure could lose. */
   byButton: boolean;
   /** Resolves once the save has finished, to whether it was saved. */
@@ -45,7 +39,9 @@ interface DraftOptions<T> {
   draftName?: string;
   /** The stored value, in the form the field edits it. */
   stored: T;
-  save: (draft: T) => CommitOutcome | typeof UNFINISHED;
+  save: (draft: T) => CommitOutcome;
+  /** Whether a draft cannot be saved yet, such as a half-typed date. */
+  isUnfinished?: (draft: T) => boolean;
   /** Whether two drafts store the same thing, so that there is nothing to save or to show. */
   same?: (a: T, b: T) => boolean;
   /** For a box that does not report all that is typed in it: the draft as it is on screen by now, or
@@ -53,6 +49,8 @@ interface DraftOptions<T> {
   onScreen?: (last: T) => T;
   /** Finishes off a typed draft the person is done with, before it is saved. */
   complete?: (draft: T) => T;
+  /** The draft as text, to give back to the person when it is not saved. */
+  asText?: (draft: T) => string;
 }
 
 interface FieldState<T> {
@@ -60,6 +58,11 @@ interface FieldState<T> {
   /** The draft as last shown from storage or last saved. `null` when that is not known: storage can show
    * a save before it lands, so what a field finds there on arriving may yet fail to be saved. */
   settled: { draft: T } | null;
+  /** What the person has seen or sent since the field last showed what is stored. Their typing may go over
+   * these when it is saved, and over nothing else. */
+  known: T[];
+  /** A save has landed, and what is stored by now is what that made of the draft. */
+  landed: boolean;
   /** Drafts being saved, oldest first. */
   saving: Sent<T>[];
   /** The person's draft is neither stored nor on its way there: it changed after it was last shown or
@@ -79,12 +82,12 @@ function isPromiseLike(v: unknown): v is Promise<boolean | void> {
 /** The text (or date, zone and so on) a person is editing, kept apart from the stored value.
  * The stored value is shown only while there is no unsaved typing and no save of this field in
  * flight: a save that lands may carry older or tidied text, and must not replace newer typing. */
-export function useDraft<T>({ label, draftName = label, stored, save, same = Object.is, onScreen = (last) => last, complete = (last) => last }: DraftOptions<T>) {
+export function useDraft<T>({ label, draftName = label, stored, save, isUnfinished = () => false, same = Object.is, onScreen = (last) => last, complete = (last) => last, asText = String }: DraftOptions<T>) {
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
   const unsent = useContext(UnsentContext);
   const key = place === null ? null : `${place} ${draftName}`;
-  const state = useRef<FieldState<T>>({ draft: stored, settled: { draft: stored }, saving: [], typed: false, lastStored: stored, unseen: false, at: unsent.now() });
+  const state = useRef<FieldState<T>>({ draft: stored, settled: { draft: stored }, known: [stored], landed: false, saving: [], typed: false, lastStored: stored, unseen: false, at: unsent.now() });
   const [draft, setDraft] = useState(stored);
   /** The person was done with the draft, and it could not be saved. */
   const [unsaved, setUnsaved] = useState(false);
@@ -94,7 +97,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     const s = state.current;
     const newest = s.saving[s.saving.length - 1] === sent;
     s.saving = s.saving.filter((other) => other !== sent);
-    if (ok) s.settled = { draft: sent.draft };
+    if (ok) Object.assign(s, { settled: { draft: sent.draft }, landed: true });
     else if (newest && !s.typed && !sent.byButton && same(s.draft, sent.draft)) {
       s.typed = true;
       setUnsaved(true);
@@ -113,13 +116,20 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     takeDraft(next);
   };
 
+  /** Lets go of the draft, and shows what is stored. */
+  const drop = () => {
+    Object.assign(state.current, { typed: false, unseen: true });
+    setUnsaved(false);
+    lookAgain();
+  };
+
   // What was typed before the person deleted or replaced the record, on purpose, goes with it.
   const isForgotten = () => key !== null && unsent.isForgotten(key, state.current.at);
   useSyncExternalStore(unsent.subscribe, isForgotten);
   const forget = () => {
     if (!isForgotten()) return;
-    Object.assign(state.current, { at: unsent.now(), typed: false, unseen: true });
-    setUnsaved(false);
+    state.current.at = unsent.now();
+    drop();
   };
 
   /** Whether the draft is typing that is neither stored nor on its way, after a look at the box. */
@@ -140,9 +150,11 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
       s.unseen = true;
     }
     forget();
-    if (!s.unseen || s.saving.length > 0 || hasTyping()) return;
-    s.unseen = false;
-    s.settled = { draft: stored };
+    if (!s.unseen) return;
+    if (s.landed) s.known.push(stored);
+    s.landed = false;
+    if (s.saving.length > 0 || hasTyping()) return;
+    Object.assign(s, { unseen: false, settled: { draft: stored }, known: [stored] });
     if (same(s.draft, stored)) return;
     s.draft = stored;
     setDraft(stored);
@@ -154,7 +166,9 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     s.typed = false;
     setUnsaved(false);
     if (isPromiseLike(outcome)) {
-      const sent = { draft: s.draft, at: s.at, byButton, done: outcome.then((ok) => ok !== false, () => false) };
+      const { draft, at, known } = s;
+      known.push(draft);
+      const sent = { draft, at, known, byButton, done: outcome.then((ok) => ok !== false, () => false) };
       s.saving = [...s.saving, sent];
       if (key !== null) remember(key, sent);
       watch(sent);
@@ -165,10 +179,16 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
       return false;
     } else {
       // No promise: the stored value follows on its own, and nothing says when.
-      s.settled = { draft: s.draft };
-      s.unseen = false;
+      Object.assign(s, { settled: { draft: s.draft }, landed: true, unseen: false });
     }
     return true;
+  };
+
+  /** Whether the draft would go over something that someone else has stored and the person has not seen yet.
+   * While a save of theirs is on its way, a change may as well be that save. */
+  const isOvertaken = (): boolean => {
+    const { draft, known, saving } = state.current;
+    return saving.length === 0 && !isUnfinished(draft) && ![draft, ...known].some((one) => same(one, stored));
   };
 
   /** Saves the draft, unless it is what was last sent or shown. False when it cannot be saved. */
@@ -182,16 +202,20 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
       lookAgain();
       return true;
     }
-    const outcome = save(s.draft);
-    return outcome !== UNFINISHED && follow(outcome, false);
+    return !isUnfinished(s.draft) && !isOvertaken() && follow(save(s.draft), false);
   };
 
-  /** Saves the draft now that the person is done with it, and remembers to say so if that cannot be. */
+  /** Saves the draft now that the person is done with it, and remembers to say so if that cannot be. It is
+   * not saved over text they have not seen: that is shown instead, and theirs is there to be copied. */
   const finish = (): boolean => {
     if (!hasTyping()) return true;
     takeDraft(complete(state.current.draft));
     const done = commit();
-    if (!done) setUnsaved(true);
+    if (!done && isOvertaken()) {
+      const text = asText(state.current.draft);
+      toast?.show(`"${label}" changed elsewhere while you were typing. ${text ? `Not saved: "${text}".` : "Your change was not saved."}`, "error", text);
+      drop();
+    } else if (!done) setUnsaved(true);
     return done;
   };
 
@@ -202,7 +226,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
   };
 
   const leave = () => {
-    if (!finish()) toast?.show(`What you typed in "${label}" was not saved.`, "error");
+    if (!finish() && state.current.typed) toast?.show(`What you typed in "${label}" was not saved.`, "error");
   };
   const latest = useRef(leave);
   useLayoutEffect(() => { latest.current = leave; });
@@ -219,8 +243,8 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     missed.forEach(watch);
     if (missed.some((one) => same(one.draft, stored))) s.settled = null;
     if (missed.length > 0 && !s.typed) {
-      const { draft, at } = missed[missed.length - 1];
-      Object.assign(s, { draft, at });
+      const { draft, at, known } = missed[missed.length - 1];
+      Object.assign(s, { draft, at, known });
       setDraft(draft);
     }
     return () => latest.current();

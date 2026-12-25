@@ -16,9 +16,10 @@ interface FieldProps {
 function mount(Field: ComponentType<FieldProps>, start = "old") {
   const sent: { text: string; finish: (ok: boolean) => void }[] = [];
   const onCommit = vi.fn((text: string) => new Promise<boolean>((resolve) => { sent.push({ text, finish: resolve }); }));
-  const view = render(<Field label="Team" value={start} onCommit={onCommit} />);
+  const page = (value: string) => <ToastProvider><Field label="Team" value={value} onCommit={onCommit} /></ToastProvider>;
+  const view = render(page(start));
   const input = screen.getByLabelText("Team") as HTMLInputElement;
-  const store = (value: string) => view.rerender(<Field label="Team" value={value} onCommit={onCommit} />);
+  const store = (value: string) => view.rerender(page(value));
   return {
     input,
     store,
@@ -26,10 +27,13 @@ function mount(Field: ComponentType<FieldProps>, start = "old") {
     enter: () => fireEvent.keyDown(input, { key: "Enter" }),
     blur: () => fireEvent.blur(input),
     land: (n: number, stored: string) => act(async () => { store(stored); sent[n].finish(true); }),
+    finish: (n: number, ok: boolean) => sent[n].finish(ok),
     fail: (n: number) => act(async () => { sent[n].finish(false); }),
     texts: () => sent.map((s) => s.text),
   };
 }
+const messages = () => [...document.querySelectorAll(".toast p")].map((p) => p.textContent);
+const over = (text: string) => `"Team" changed elsewhere while you were typing. Not saved: "${text}".`;
 
 describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, ComponentType<FieldProps>][])("%s keeps what a person types", (_name, Field) => {
   it("keeps typing done after a save was sent when that save lands", async () => {
@@ -105,8 +109,6 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
     await f.fail(0);
     expect(f.input.value).toBe("new");
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
-    f.store("from Claude");
-    expect(f.input.value).toBe("new");
     f.blur();
     expect(f.texts()).toEqual(["new", "new"]);
     expect(screen.queryByText("Not saved yet.")).toBeNull();
@@ -165,15 +167,79 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
     expect(f.texts()).toEqual(["new", "new"]);
   });
 
-  it("shows a change from elsewhere only when there is no unsaved typing", () => {
+  it("does not save over a change from elsewhere that was not shown, but shows it, and keeps the text at hand", () => {
     const f = mount(Field);
     f.store("from another tab");
     expect(f.input.value).toBe("from another tab");
     f.type("mine");
     f.store("from Claude");
     expect(f.input.value).toBe("mine");
+    expect(messages()).toEqual([]);
+    f.blur();
+    expect(f.texts()).toEqual([]);
+    expect(f.input.value).toBe("from Claude");
+    expect(messages()).toEqual([over("mine")]);
+    f.type("from Claude and me");
+    f.blur();
+    expect(f.texts()).toEqual(["from Claude and me"]);
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("says that a box was emptied in vain when the text in it changed elsewhere", () => {
+    const f = mount(Field);
+    f.type("");
+    f.store("from Claude");
+    f.blur();
+    expect([f.texts(), f.input.value]).toEqual([[], "from Claude"]);
+    expect(messages()).toEqual(['"Team" changed elsewhere while you were typing. Your change was not saved.']);
+  });
+
+  it.each(["while its save is on its way", "after its save has failed"])("does not try a failed save again over a change that came %s", async (when) => {
+    const f = mount(Field);
+    f.type("mine");
+    f.blur();
+    if (when.startsWith("while")) f.store("from Claude");
+    await f.fail(0);
+    f.store("from Claude");
+    expect(f.input.value).toBe("mine");
     f.blur();
     expect(f.texts()).toEqual(["mine"]);
+    expect(f.input.value).toBe("from Claude");
+    expect(messages()).toEqual([over("mine")]);
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
+  });
+
+  it("does not take what its own saves stored for a change from elsewhere", async () => {
+    const f = mount(Field);
+    f.type("one");
+    f.blur();
+    f.type("one two");
+    f.blur();
+    f.type("one two three");
+    f.store("one two"); // storage may show the next save before it lands
+    await act(async () => f.finish(0, true));
+    f.store("one");
+    await f.fail(1);
+    f.blur();
+    await f.land(2, "one two three");
+    f.type("four");
+    f.blur();
+    expect(f.texts()).toEqual(["one", "one two", "one two three", "four"]);
+    expect(messages()).toEqual([]);
+  });
+
+  it("does not take a change from elsewhere for what its own save stored", async () => {
+    const f = mount(Field);
+    f.type("one");
+    f.blur();
+    f.type("two");
+    f.blur();
+    await f.land(0, "one");
+    f.store("from Claude");
+    await f.fail(1);
+    f.blur();
+    expect(f.texts()).toEqual(["one", "two"]);
+    expect(messages()).toEqual([over("two")]);
   });
 
   it("shows a change it held back once the typing is undone, without saving over it", () => {
@@ -226,7 +292,7 @@ describe("a field that leaves the screen and comes back while its save is on its
   function mountAt(place: string) {
     const finish: ((ok: boolean) => void)[] = [];
     const onCommit = vi.fn((_text: string) => new Promise<boolean>((resolve) => { finish.push(resolve); }));
-    const page = (on: string, shown: boolean, value: string) => <DraftPlace value={on}>{shown ? <TextField label="Team" value={value} onCommit={onCommit} /> : null}</DraftPlace>;
+    const page = (on: string, shown: boolean, value: string) => <ToastProvider><DraftPlace value={on}>{shown ? <TextField label="Team" value={value} onCommit={onCommit} /> : null}</DraftPlace></ToastProvider>;
     const { rerender } = render(page(place, true, "old"));
     const input = () => screen.getByLabelText("Team") as HTMLInputElement;
     const type = (value: string) => fireEvent.change(input(), { target: { value } });
@@ -264,6 +330,25 @@ describe("a field that leaves the screen and comes back while its save is on its
     f.type("one two");
     await f.fail(1);
     expect(f.input().value).toBe("one two");
+  });
+
+  it("does not try that save again over a change from elsewhere, but does so after an earlier one of its own", async () => {
+    const f = mountAt("/c");
+    f.send("one");
+    f.send("two");
+    f.leaveAndOpen("/b", "other");
+    await f.land(0, "/b", "other");
+    f.leaveAndOpen("/c", "one");
+    await f.fail(1);
+    fireEvent.blur(f.input());
+    expect(f.onCommit.mock.calls).toEqual([["one"], ["two"], ["two"]]);
+    f.leaveAndOpen("/b", "other");
+    f.leaveAndOpen("/c", "from Claude");
+    await f.fail(2);
+    fireEvent.blur(f.input());
+    expect(f.onCommit).toHaveBeenCalledTimes(3);
+    expect(f.input().value).toBe("from Claude");
+    expect(messages()).toEqual([over("two")]);
   });
 
   // A label can change with the row it is in, such as "Links 2 URL" for what was "Links 3 URL".
@@ -394,6 +479,17 @@ describe("a field that leaves the screen while someone is typing in it", () => {
     expect(typedIn.mock.calls).toEqual([["typed since"]]);
   });
 
+  it("does not save over a change from elsewhere either, and says once what was not saved", () => {
+    const a = vi.fn(async () => true);
+    const at = (value: string | null) => <ToastProvider><DraftPlace value="/c">{value === null ? null : <TextField label="Team" value={value} onCommit={a} />}</DraftPlace></ToastProvider>;
+    const { rerender } = render(at("old"));
+    type("typed");
+    rerender(at("from Claude"));
+    rerender(at(null));
+    expect(a).not.toHaveBeenCalled();
+    expect(messages()).toEqual([over("typed")]);
+  });
+
   it("does not save when strict mode takes the field off the screen and puts it back to check it", () => {
     const a = vi.fn(async () => true);
     const strict = (record: string | null) => <StrictMode>{page(record, { a })}</StrictMode>;
@@ -495,6 +591,19 @@ describe("NumberField", () => {
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
     fireEvent.keyDown(f.input, { key: "Enter" });
     expect(f.onCommit.mock.calls).toEqual([[10], [10]]);
+  });
+
+  it("does not save over a number that was stored elsewhere meanwhile", () => {
+    const onCommit = vi.fn();
+    const field = (value: number) => <ToastProvider><NumberField label="Team" value={value} onCommit={onCommit} /></ToastProvider>;
+    const { rerender } = render(field(5));
+    const input = screen.getByLabelText("Team") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "10" } });
+    rerender(field(7));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input.value).toBe("7");
+    expect(messages()).toEqual([over("10")]);
   });
 
   it("does not save the same number written another way", () => {

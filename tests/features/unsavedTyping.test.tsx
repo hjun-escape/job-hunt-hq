@@ -309,6 +309,28 @@ describe("leaving with the browser's Back button", () => {
   });
 });
 
+describe("text that was stored elsewhere while a person was typing", () => {
+  it.each<[string, () => Promise<void>]>([
+    ["leaving the box", async () => { fireEvent.blur(input("Notes")); }],
+    ["leaving the page", async () => { window.location.hash = "#/prep"; await new Promise((r) => setTimeout(r, 0)); }],
+  ])("is not saved over on %s, and theirs stays there to be copied", async (_name, leave) => {
+    const db = await seeded();
+    await show(db, "#/contacts/ct_1");
+    fireEvent.change(input("Notes"), { target: { value: "ten minutes of typing" } });
+    await act(async () => put(db, "contacts/ct_1", { ...(await read(db, "contacts/ct_1")), notes: "from the other tab" }));
+    expect(input("Notes").value).toBe("ten minutes of typing");
+    await act(leave);
+    const toast = await waitFor(() => document.querySelector<HTMLElement>(".toast") as HTMLElement);
+    expect(toast.querySelector("p")?.textContent).toBe('"Notes" changed elsewhere while you were typing. Not saved: "ten minutes of typing".');
+    expect(within(toast).getByText("Copy")).toBeTruthy();
+    expect((await read(db, "contacts/ct_1")).notes).toBe("from the other tab");
+    const box = drawer() && input("Notes").value;
+    expect(box ?? "from the other tab").toBe("from the other tab");
+    fireEvent.click(within(toast).getByText("Dismiss"));
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+});
+
 describe("closing a drawer with Escape", () => {
   it("saves the text still being typed", async () => {
     const db = await seeded();

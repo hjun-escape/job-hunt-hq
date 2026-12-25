@@ -77,7 +77,7 @@ async function play(seed: number) {
   await sync.ready;
   const repo = new Repository(slow.db, store, () => NOW);
   const messages: string[] = [];
-  const toast = { show: (message: string) => { messages.push(message); } };
+  const toast = { show: (message: string) => { messages.push(message); }, copy: async () => {} };
   const place = `rows play ${++plays}`;
   const unsent = createUnsent();
   const page = () => {

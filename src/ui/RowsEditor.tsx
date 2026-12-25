@@ -2,7 +2,6 @@ import { useContext, useRef } from "react";
 import { isRow } from "../domain/profile";
 import type { PickEntry } from "../domain/types";
 import { adoptRows, newKey, rowKeys, withKeys } from "../store/rowKeys";
-import { copyText } from "./copyText";
 import { DateField, SelectField, TextField } from "./fields";
 import { ToastContext } from "./Toast";
 import type { CommitOutcome } from "./useDraft";
@@ -58,10 +57,6 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
     return withKeys(cur.filter((_, i) => now[i] !== key), now.filter((other) => other !== key));
   });
   const add = () => onChange((cur) => withKeys([...cur, blank()], [...keysOf(cur), newKey()]));
-  const copy = async (text: string) => {
-    if (await copyText(text)) toast?.show("Copied.", "success");
-    else toast?.show("Could not copy.", "error");
-  };
   return (
     <div className="rows">
       {rows.length === 0 ? <p className="muted">None yet.</p> : null}
@@ -89,7 +84,7 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
       {Object.entries(lost).map(([id, { text, cell }]) => (
         <div key={id} className="banner banner-warn row" role="alert">
           <span>{`This list changed elsewhere while you were typing. Not saved: "${text}" (${cell}).`}</span>
-          <button type="button" className="btn" aria-label={`Copy ${cell}`} onClick={() => void copy(text)}>Copy</button>
+          <button type="button" className="btn" aria-label={`Copy ${cell}`} onClick={() => void toast?.copy(text)}>Copy</button>
           <button type="button" className="btn" aria-label={`Dismiss ${cell}`} onClick={() => setLost(({ [id]: _dismissed, ...rest }) => rest)}>Dismiss</button>
         </div>
       ))}

@@ -2,7 +2,7 @@ import { useRef, type ChangeEvent, type KeyboardEvent } from "react";
 import { DateTime } from "luxon";
 import { completeYear, isDateUnfinished, LAST_DAY } from "../domain/dates";
 import { lookAgain, readBox } from "./halfTyped";
-import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
 
 const DAY = /^(\d{4,})-(\d\d)-(\d\d)$/;
 const TIME = /^(\d{4,})-(\d\d)-(\d\d)T\d\d:\d\d(:\d\d(\.\d+)?)?$/;
@@ -42,7 +42,9 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
       return date === last.date ? last : { ...last, date };
     },
     complete: (typed) => ({ ...typed, date: completeYear(typed.date) }),
-    save: (next) => (isDateUnfinished(next.date) ? UNFINISHED : save(next)),
+    asText: ({ date }) => date.replace("T", " "),
+    isUnfinished: ({ date }) => isDateUnfinished(date),
+    save,
   });
   const change = (part: Partial<D>) => { edit({ ...current(), ...part }); commit(); };
   /** For a button that empties the field: a browser leaves a half-typed date in place unless told. */

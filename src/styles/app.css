@@ -24,6 +24,8 @@ a { color: var(--accent); }
 .card-value { font-size: 24px; font-weight: 600; }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
 .toast { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius); padding: 10px 14px; max-width: 360px; }
+.toast p { margin: 0; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; } /* it may give back a long text */
+.toast .row { margin-top: 8px; }
 .toast-error { border-color: var(--danger); }
 .toast-success { border-color: var(--ok); }
 /* controls */
@@ -162,10 +164,10 @@ textarea { resize: vertical; }
   .main { padding: 14px; padding-bottom: 72px; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .drawer-backdrop { z-index: 45; }
-  .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-  .slot { grid-template-columns: 1fr; }
   .toasts { bottom: 72px; } /* one that stays must not cover the nav */
   .zoned-row + .field-hint { min-height: 2.9em; } /* a time in two zones takes two lines */
+  .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .slot { grid-template-columns: 1fr; }
   .funnel-row { grid-template-columns: 1fr; gap: 2px; }
   .kanban-col { flex-basis: 82vw; }
   .topbar form { flex: 1; }

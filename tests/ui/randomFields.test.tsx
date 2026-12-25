@@ -73,7 +73,8 @@ let plays = 0;
 
 /** One person, two records and a slow storage that answers in turn, sometimes with a failure, while
  * others change the records too. After every step, what the person typed is on its way to the record it
- * was typed in, or still on screen, or a message has said that it was not saved. */
+ * was typed in, or still on screen, or a message has said that it was not saved. It is not saved over
+ * what others have stored and the person has not seen. */
 async function play(kind: Kind, seed: number) {
   const dice = random(seed);
   const pick = <T,>(list: T[]): T => list[Math.floor(dice() * list.length)];
@@ -86,7 +87,7 @@ async function play(kind: Kind, seed: number) {
   let clearing = false;
   const save = (record: string): Save => (value) => new Promise((finish) => { queue.push({ record, value, byButton: clearing, finish }); });
   const messages: string[] = [];
-  const toast = { show: (message: string) => { messages.push(message); } };
+  const toast = { show: (message: string) => { messages.push(message); }, copy: async () => {} };
 
   const place = `play ${++plays}`; // so that saves left over from a failed play reach no other
   let at: string | null = "a";
@@ -110,32 +111,49 @@ async function play(kind: Kind, seed: number) {
   let unsent = false; // that is typed and not on its way, or its save has failed
   let known = store.a; // what the field last showed as stored or saved; typing that again is no change
   let erased = false; // that is what was there before they typed, so nothing of it can be lost
+  /** What the person has seen of each record, sent to it, or found there after a save since they last saw what is stored. */
+  const seen: Record<string, unknown[]> = { a: [kind.start], b: [kind.start] };
   const last = () => { const newest = waiting(at).pop(); return newest ? newest.value : known; };
   const unfinished = (made: Made) => made.half || (!!kind.atOnce && /^0/.test(completeYear(made.text)));
+  const means = (made: Made, value: unknown) => !unfinished(made) && same(kind.means(made), value);
+  /** `made` would go over something they have not seen. While a save of theirs is on its way, nobody can tell. */
+  const goesOver = (made: Made) => waiting(at).length === 0 && !means(made, store[at as string]) && !seen[at as string].some((value) => same(value, store[at as string]));
 
   const check = () => {
     if (!at) return;
     const now = look();
     if (erased && !same(now, mine)) unsent = false;
     if (unsent || waiting(at).length > 0) { if (!same(now, mine)) fail(`shows ${JSON.stringify(now)} and not ${JSON.stringify(mine)}`); }
-    else if (same(kind.means(now), store[at])) [mine, known] = [now, store[at]];
+    else if (same(kind.means(now), store[at])) [mine, known, seen[at]] = [now, store[at], [store[at]]];
     else fail(`shows ${JSON.stringify(now)} and not what is stored, ${JSON.stringify(store[at])}`);
     if (says() && !unsent) fail("says it is not saved, which it is or is about to be");
   };
   /** The person does something that makes `made` of the field. `done`: they leave the box with it. */
   const person = async (what: string, made: Made, done: boolean, run: () => void) => {
-    const [record, before, stands, sentBefore, saidBefore] = [at, mine, last(), queue.length, messages.length];
+    const [record, before, stands, sentBefore, saidBefore] = [at as string, mine, last(), queue.length, messages.length];
+    const typed = unsent || !same(made, before);
+    // "Date only" first saves what is typed, and then goes over just that.
+    const over = what !== "Clear" && typed && !unfinished(made) && goesOver(made) && !means(made, stands) && !(what === "Date only" && unsent && means(before, store[record]));
     erased = false;
     log.push(`${record}: ${what}`);
     await act(async () => { run(); await settle(); });
     const sent = queue.slice(sentBefore);
-    const typed = unsent || !same(made, before);
+    for (const one of sent) seen[record].push(one.value);
     if (sent.some((one) => one.record !== record)) fail("saved into another record");
     if (unfinished(made) && sent.length > 0) fail(`saved ${JSON.stringify(sent[0].value)} for an unfinished one`);
     // "Date only" first tries again what had failed.
     if (sent.slice(0, -1).some((one) => !same(one.value, kind.means(before)))) fail("saved something else first");
     if (sent.length > 0 && !same(sent[sent.length - 1].value, kind.means(made))) fail(`saved ${JSON.stringify(sent[sent.length - 1].value)} for ${JSON.stringify(made)}`);
     if (sent.length > 0 && what !== "Clear" && same(sent[0].value, stands)) fail("saved what was there already");
+    if (over) {
+      // It waits until they are done, and then gives way to what is stored.
+      if (sent.length > 0) fail(`saved over ${JSON.stringify(store[record])}, which they have not seen`);
+      const said = messages.slice(saidBefore);
+      if (said.length !== Number(done) || !said.every((message) => message.includes("changed elsewhere while you were typing"))) fail(`said ${JSON.stringify(said)}`);
+      unsent = !done;
+      mine = done && at === record ? look() : made;
+      return;
+    }
     if (sent.length > 0) unsent = false;
     // A two-digit year may still be on its way to four, so it waits until they leave the box.
     else if (typed && !unfinished(made) && (done || (kind.atOnce && !made.text.startsWith("00")))) {
@@ -161,7 +179,11 @@ async function play(kind: Kind, seed: number) {
     const one = queue[0];
     const newest = waiting(at).pop() === one;
     log.push(`${one.record}: ${JSON.stringify(one.value)} ${ok ? "lands" : "fails"}`);
-    if (ok) store[one.record] = kind.tidy ? kind.tidy(one.value) : one.value;
+    if (ok) {
+      store[one.record] = kind.tidy ? kind.tidy(one.value) : one.value;
+      // A field that is not on screen does not see how the text was tidied.
+      if (one.record === at) seen[one.record].push(store[one.record]);
+    }
     // The stored value reaches the page first, sometimes well before the answer does.
     await act(async () => { show(); if (dice() < 0.5) await settle(); });
     queue.shift();
@@ -209,8 +231,9 @@ async function play(kind: Kind, seed: number) {
         await person(`zone ${zone}`, { ...mine, zone }, false, () => { fireEvent.change(select, { target: { value: zone } }); });
       } else if (which && which === only) {
         const text = completeYear(mine.text);
-        const made = unfinished(mine) ? mine : { ...mine, dateOnly: !mine.dateOnly, text: mine.dateOnly ? text && `${text}T23:59` : text.slice(0, 10) };
-        await person("Date only", made, unfinished(mine), () => { fireEvent.click(only); });
+        const stays = unfinished(mine) || (unsent && goesOver(mine) && !means(mine, last())); // that is finished first
+        const made = stays ? mine : { ...mine, dateOnly: !mine.dateOnly, text: mine.dateOnly ? text && `${text}T23:59` : text.slice(0, 10) };
+        await person("Date only", made, stays, () => { fireEvent.click(only); });
       } else if (which) {
         clearing = true;
         await person("Clear", { ...mine, text: "", half: false, zone: HOME, dateOnly: mine.dateOnly === undefined ? undefined : true }, false, () => { fireEvent.click(which); });
