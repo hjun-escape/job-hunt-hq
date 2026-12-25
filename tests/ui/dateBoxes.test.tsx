@@ -169,14 +169,37 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
   });
 
   it.each(["blur", "leave"] as const)("saves what waited for another window once the person is done with it, on %s", async (how) => {
-    for (const [typed, saved] of [["0027-10-01", "2027-10-01"], ["2027-10-01", "2027-10-01"]]) {
-      const f = mount(stored);
-      if (typed === saved) f.half("2027-1");
-      else f.whole(at(typed));
-      await f.leaveWindow(typed === saved ? at(typed) : undefined);
-      expect(f.texts()).toEqual([]);
-      await f[how]();
-      expect(f.texts()).toEqual([at(saved)]);
+    const f = mount(stored);
+    f.whole(at("0027-10-01"));
+    await f.leaveWindow();
+    expect(f.texts()).toEqual([]);
+    await f[how]();
+    expect(f.texts()).toEqual([at("2027-10-01")]);
+  });
+
+  it("saves a date that the browser completed for another window only once the person leaves the box with it", async () => {
+    for (const [how, start] of [["blur", stored], ["enter", stored], ["leave", stored], ["leave", ""]] as const) {
+      const f = mount(start);
+      fireEvent.keyDown(f.input, { key: "0" });
+      f.half("2027-0");
+      await f.leaveWindow(at("2027-01-01"));
+      await f.leaveWindow();
+      if (how === "enter") fireEvent.keyDown(f.input, { key: "Enter" });
+      else await f[how]();
+      expect([how, f.texts()]).toEqual([how, how === "leave" ? [] : [at("2027-01-01")]]);
+      expect(f.message()).toMatch(how === "leave" ? /^What you typed in .* was not saved\.$/ : /^$/);
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("saves a whole date that a tool puts in the box while another window is in front, as it does any other", () => {
+    for (const start of [stored, ""]) {
+      const f = mount(start);
+      f.input.focus();
+      const away = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      f.whole(at("2027-02-03"));
+      away.mockRestore();
+      expect(f.texts()).toEqual([at("2027-02-03")]);
       document.body.innerHTML = "";
     }
   });

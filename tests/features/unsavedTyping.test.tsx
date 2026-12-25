@@ -331,8 +331,8 @@ describe("text that was stored elsewhere while a person was typing", () => {
   });
 });
 
-describe("closing a drawer with Escape", () => {
-  it("saves the text still being typed", async () => {
+describe("closing a drawer", () => {
+  it("saves the text still being typed, on Escape", async () => {
     const db = await seeded();
     await show(db, "#/companies/co_1");
     const hq = input("HQ");
@@ -343,7 +343,16 @@ describe("closing a drawer with Escape", () => {
     await waitFor(async () => expect((await read(db, "companies/co_1")).hq).toBe("Toronto"));
   });
 
-  it("does not save a date that the browser completes as the box is left, such as month 01 for a lone 0", async () => {
+  // Pressing the mouse button moves the cursor out of the box, before the click, unless the page prevents it.
+  const press = (on: Element) => {
+    if (fireEvent.mouseDown(on)) fireEvent.blur(document.activeElement as Element);
+    fireEvent.click(on);
+  };
+  it.each<[string, () => void]>([
+    ["Escape", () => { fireEvent.keyDown(document.activeElement as Element, { key: "Escape" }); }],
+    ["the Close button", () => press(screen.getByLabelText("Close"))],
+    ["a click beside it", () => press(document.querySelector(".drawer-backdrop") as Element)],
+  ])("does not save a date that the browser completes as the box is left, such as month 01 for a lone 0, on %s", async (_name, close) => {
     const db = await seeded();
     await put(db, "contacts/ct_1", { ...(await read(db, "contacts/ct_1")), lastContactedAt: "2026-11-20" });
     await show(db, "#/contacts/ct_1");
@@ -351,7 +360,7 @@ describe("closing a drawer with Escape", () => {
     box.input.focus();
     box.half("2026-0");
     box.input.addEventListener("blur", () => box.whole("2026-01-20"));
-    fireEvent.keyDown(box.input, { key: "Escape" });
+    close();
     await waitFor(() => expect(drawer()).toBeNull());
     await waitFor(() => expect(document.querySelector(".toast")?.textContent).toBe('What you typed in "Last contacted" was not saved.'));
     expect((await read(db, "contacts/ct_1")).lastContactedAt).toBe("2026-11-20");

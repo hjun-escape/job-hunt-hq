@@ -32,6 +32,9 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
   const box = useRef<HTMLInputElement>(null);
   /** See `lookAgain`. Chrome does not even give `badInput` for a box with only a 0 in it. */
   const begun = useRef(false);
+  /** The browser made this date of a half-typed one as another window came to the front. It is the person's
+   * only once they leave the box with it. */
+  const completed = useRef(false);
   const { draft, unsaved, current, edit, commit, finish, replace } = useDraft<D>({
     label,
     draftName,
@@ -43,7 +46,7 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
     },
     complete: (typed) => ({ ...typed, date: completeYear(typed.date) }),
     asText: ({ date }) => date.replace("T", " "),
-    isUnfinished: ({ date }) => isDateUnfinished(date),
+    isUnfinished: ({ date }) => completed.current || isDateUnfinished(date),
     save,
   });
   const change = (part: Partial<D>) => { edit({ ...current(), ...part }); commit(); };
@@ -55,22 +58,24 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
     replace(empty, outcome);
   };
   /** Whether the box loses the cursor only because another window or tab comes to the front. It gets it back
-   * with its own window, so the person is not done typing, and what the browser makes of a half-typed date
-   * at that moment is not theirs. */
+   * with its own window, so the person is not done typing. */
   const windowLeft = () => !document.hasFocus() && document.activeElement === box.current;
+  const done = () => { completed.current = false; finish(); };
   const dateBox = (withTime: boolean) => ({
     ref: box,
     type: withTime ? "datetime-local" : "date",
     max: withTime ? `${LAST_DAY}T23:59` : LAST_DAY,
     value: boxDate(draft.date, withTime),
     onChange: (e: ChangeEvent<HTMLInputElement>) => {
+      const last = current();
+      completed.current = windowLeft() && (begun.current || isDateUnfinished(last.date));
       begun.current = false;
-      edit({ ...current(), date: readBox(e.target) });
-      if (!windowLeft()) commit();
+      edit({ ...last, date: readBox(e.target) });
+      commit();
     },
-    onBlur: () => { if (!windowLeft()) finish(); },
+    onBlur: () => { if (!windowLeft()) done(); },
     onKeyDown: (e: KeyboardEvent) => {
-      if (e.key === "Enter") finish();
+      if (e.key === "Enter") done();
       else if (/^(\d|Backspace|Delete)$/.test(e.key)) begun.current = e.key.length === 1 && !box.current?.value;
     },
   });
