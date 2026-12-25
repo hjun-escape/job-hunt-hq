@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { buildDraftPrompt, profileSummary } from "../../capabilities/ai";
+import { buildDraftPrompt, profileSummary, shown } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Answer, Application } from "../../domain/types";
 import { useApp, useAppState, useProfile } from "../../store/context";
@@ -42,15 +42,17 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const toast = useToast();
   const { run } = useSaver();
   const company = app ? (state.companies[app.companyId]?.name ?? "the company") : "the company";
+  const jobDescription = shown(app?.jobDescription);
   const blank: Form = {
     question: answer?.question ?? answer?.title ?? "", language: answer?.language === "ko" ? "ko" : "en", length: "medium",
-    includeJd: !!app?.jobDescription?.trim(), includeProfile: true, ticked: answer ? [answer.id] : (app?.answerIds ?? []), text: null, edited: false,
+    includeJd: !!jobDescription, includeProfile: true, ticked: answer ? [answer.id] : (app?.answerIds ?? []), text: null, edited: false,
   };
   const [form, setForm] = useUnsentHere(DRAFT, blank);
   // Kept like the draft, which can come back before its save has landed.
   const [saving, setSaving] = useUnsentHere(`${DRAFT} saving`, false);
   const change = (part: Partial<Form>) => setForm((now) => ({ ...now, ...part }));
   const { question, language, length, includeJd, includeProfile, ticked } = form;
+  const asked = shown(question);
   const text = form.text ?? "";
   const sample = useSample(sampleCapability, [text, (next) => change({ text: next })]);
   const bank = Object.values(state.answers).sort((a, b) => a.title.localeCompare(b.title));
@@ -59,7 +61,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
 
   const draftInput = {
     question, company, role: app?.title ?? "the role",
-    jobDescription: includeJd ? app?.jobDescription : undefined,
+    jobDescription: includeJd ? jobDescription : undefined,
     sources: ticked.map((id) => state.answers[id]).filter((a): a is Answer => !!a).map((a) => ({ title: a.title, body: a.body })),
     profileSummary: includeProfile ? profileSummary(profile) : undefined,
     language, length,
@@ -85,8 +87,8 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
     void run(() => store(attach)).then(() => setSaving(false));
   };
   const store = async (attach: boolean) => {
-    const title = question.trim() || `Draft for ${company}`;
-    const created = await repo.createAnswer({ kindId: "answer", title, ...(question.trim() ? { question: question.trim() } : {}), body: text, language });
+    const title = asked || `Draft for ${company}`;
+    const created = await repo.createAnswer({ kindId: "answer", title, ...(asked ? { question: asked } : {}), body: text, language });
     if (attach && app) await repo.modify("applications", app.id, (cur) => ({ answerIds: cur.answerIds.includes(created.id) ? cur.answerIds : [...cur.answerIds, created.id] }));
     toast.show(attach ? "Saved to the bank and attached." : "Saved to the bank.", "success");
     // What was typed meanwhile is not in that answer, so it stays.
@@ -108,7 +110,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
           <select id="ai-length" value={length} onChange={(e) => change({ length: e.target.value as Form["length"] })} disabled={busy}><option value="short">Short (~120 words)</option><option value="medium">Medium (~250 words)</option><option value="long">Long (~450 words)</option></select>
         </Field>
         <div className="field">
-          {app?.jobDescription?.trim() ? <label className="row"><input type="checkbox" checked={includeJd} onChange={(e) => change({ includeJd: e.target.checked })} disabled={busy} /> Include job description</label> : null}
+          {jobDescription ? <label className="row"><input type="checkbox" checked={includeJd} onChange={(e) => change({ includeJd: e.target.checked })} disabled={busy} /> Include job description</label> : null}
           <label className="row"><input type="checkbox" checked={includeProfile} onChange={(e) => change({ includeProfile: e.target.checked })} disabled={busy} /> Include background summary</label>
         </div>
       </div>
@@ -123,7 +125,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
         ))}
       </fieldset>
       <div className="row">
-        <button type="button" className="btn primary" onClick={() => void draft()} disabled={!sample.available || !question.trim() || busy || sample.rateLimited || overBy > 0}>Draft</button>
+        <button type="button" className="btn primary" onClick={() => void draft()} disabled={!sample.available || !asked || busy || sample.rateLimited || overBy > 0}>Draft</button>
         {busy ? <button type="button" className="btn" onClick={sample.stop}>Stop</button> : null}
         <span className="muted" aria-live="polite">{sample.phase === "thinking" ? "Thinking…" : sample.phase === "streaming" ? "Writing…" : sample.truncated ? "Cut short — ask for a shorter answer." : ""}</span>
       </div>

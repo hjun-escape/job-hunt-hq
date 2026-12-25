@@ -1,3 +1,4 @@
+import { visibleText } from "../../helper/visible.mjs";
 import { isRow } from "../domain/profile";
 import type { Profile } from "../domain/types";
 import { errorCode } from "./errors";
@@ -21,27 +22,37 @@ export interface SampleFailure { code: string; message: string; text?: string }
 export type SampleOutcome = "hidden" | "retry_later" | "quiet" | "message";
 
 const WORDS: Record<DraftInput["length"], number> = { short: 120, medium: 250, long: 450 };
-const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n[truncated]` : s);
+/** The text as the person sees it, with no blank room around it. Empty when it shows nothing. */
+export const shown = (s: string | undefined) => visibleText(s ?? "").trim();
+/** What nobody can see goes before the cut, or it would push out what the person does see. */
+const clip = (s: string | undefined, max: number) => {
+  const text = shown(s);
+  return text.length > max ? `${text.slice(0, max)}\n[truncated]` : text;
+};
+/** The parts as one prompt, exactly as it is sent, so that its size can be checked. A cut can leave half an emoji, which goes too. */
+const promptOf = (parts: string[]) => visibleText(parts.join("\n\n"));
 
 /** Spec §6: question, JD, company/role, ticked sources, optional profile summary, language, length. Never contact details. */
 export function buildDraftPrompt(i: DraftInput): string {
+  const jobDescription = clip(i.jobDescription, MAX_JD_CHARS);
+  const summary = shown(i.profileSummary);
   const lines: string[] = [
     "You are helping a job seeker write their own answer to an application or interview question. Write in the first person, in their voice, using ONLY the facts in the sources and profile below; never invent employers, dates or numbers. Reply with the answer text only, no preamble.",
     `Language: ${i.language === "ko" ? "Korean (존댓말, natural business tone)" : "English"}. Length: about ${WORDS[i.length]} words.`,
     `Target: ${i.role} at ${i.company}.`,
-    `Question: ${i.question.trim()}`,
+    `Question: ${shown(i.question)}`,
   ];
-  if (i.jobDescription?.trim()) lines.push(`Job description:\n${clip(i.jobDescription.trim(), MAX_JD_CHARS)}`);
-  if (i.sources.length) lines.push("Sources from the job seeker's answer bank:", ...i.sources.map((s, n) => `--- Source ${n + 1}: ${s.title}\n${clip(s.body.trim(), MAX_SOURCE_CHARS)}`));
-  if (i.profileSummary?.trim()) lines.push(`Background summary:\n${i.profileSummary.trim()}`);
-  return lines.join("\n\n");
+  if (jobDescription) lines.push(`Job description:\n${jobDescription}`);
+  if (i.sources.length) lines.push("Sources from the job seeker's answer bank:", ...i.sources.map((s, n) => `--- Source ${n + 1}: ${s.title}\n${clip(s.body, MAX_SOURCE_CHARS)}`));
+  if (summary) lines.push(`Background summary:\n${summary}`);
+  return promptOf(lines);
 }
 
 export function buildRequirementsPrompt(jobDescription: string): string {
-  return [
+  return promptOf([
     'Extract the hiring requirements from the job description below. Reply with only a JSON object of the shape {"must": string[], "nice": string[]} — "must" holds hard requirements, "nice" holds preferred ones; each entry is one short phrase. Example: {"must": ["5+ years backend", "Go"], "nice": ["gRPC"]}.',
-    `Job description:\n${clip(jobDescription.trim(), MAX_JD_CHARS)}`,
-  ].join("\n\n");
+    `Job description:\n${clip(jobDescription, MAX_JD_CHARS)}`,
+  ]);
 }
 
 /** Employment summaries and links only — never email, phones, addresses, self-identification answers or the sensitive note. */

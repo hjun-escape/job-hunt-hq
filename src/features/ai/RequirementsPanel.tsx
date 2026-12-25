@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildRequirementsPrompt, parseRequirements, type Requirements } from "../../capabilities/ai";
+import { buildRequirementsPrompt, parseRequirements, shown, type Requirements } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Application } from "../../domain/types";
 import { copyText } from "../../ui/copyText";
@@ -14,7 +14,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability }: { ap
   const [reqs, setReqs] = useState<Requirements | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [shapeError, setShapeError] = useState<string | null>(null);
-  const jd = app.jobDescription?.trim() ?? "";
+  const jd = shown(app.jobDescription);
   if (!sample.available || !jd) return null;
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
   const extract = async () => {

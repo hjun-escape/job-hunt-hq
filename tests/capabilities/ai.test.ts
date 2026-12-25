@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { visibleText } from "../../helper/visible.mjs";
 import { buildDraftPrompt, buildRequirementsPrompt, classifySampleError, describeSampleError, parseRequirements, profileSummary, sampleErrorOf, MAX_JD_CHARS } from "../../src/capabilities/ai";
 import { defaultProfile } from "../../src/domain/defaults";
 
@@ -22,6 +23,37 @@ describe("ai prompts", () => {
     const p = buildDraftPrompt({ question: "q", company: "c", role: "r", jobDescription: "x".repeat(MAX_JD_CHARS + 500), sources: [], language: "en", length: "medium" });
     expect(p).toContain("[truncated]");
     expect(p.length).toBeLessThan(MAX_JD_CHARS + 2000);
+  });
+
+  it("gives signs that nobody can see no share of the room that a text has", () => {
+    const unseen = "\u200b".repeat(MAX_JD_CHARS + 1), post = `We need Go${unseen} and Kubernetes. Seoul only.`;
+    const draft = buildDraftPrompt({ question: "q", company: "c", role: "r", jobDescription: post, sources: [{ title: "Outage", body: `The checkout${unseen} went down.` }], language: "en", length: "medium" });
+    for (const p of [draft, buildRequirementsPrompt(post)]) {
+      expect(p).toContain("We need Go and Kubernetes. Seoul only.");
+      expect(p).not.toContain("[truncated]");
+    }
+    expect(draft).toContain("The checkout went down.");
+  });
+
+  it("leaves out a job description and a summary that show nothing", () => {
+    const p = buildDraftPrompt({ question: "q", company: "c", role: "r", jobDescription: "\u200b \u200b", sources: [], profileSummary: "\u200b", language: "en", length: "medium" });
+    expect(p).toMatch(/Question: q$/);
+  });
+
+  it("holds nothing that nobody can see, wherever it came from", () => {
+    const p = buildDraftPrompt({ question: "Why\u200b?", company: "Sable\u200b Media", role: "Backend\u200b Engineer", jobDescription: "Go\u200b.", sources: [{ title: "Out\u200bage", body: "Down\u200b." }], profileSummary: "Paid\u200b.", language: "en", length: "medium" });
+    expect(visibleText(p)).toBe(p);
+  });
+
+  it("leaves nothing to take out later when the cut falls inside an emoji", () => {
+    const emoji = "👩🏽\u200d💻";
+    for (let kept = 0; kept <= emoji.length; kept++) {
+      const post = `${"x".repeat(MAX_JD_CHARS - kept)}${emoji} and more`;
+      for (const p of [buildDraftPrompt({ question: "q", company: "c", role: "r", jobDescription: post, sources: [], language: "en", length: "medium" }), buildRequirementsPrompt(post)]) {
+        expect(p).toContain("\n[truncated]");
+        expect(visibleText(p), `${kept} of ${emoji.length} kept`).toBe(p);
+      }
+    }
   });
 
   it("asks for strict JSON in the requirements prompt and parses tolerant shapes", () => {

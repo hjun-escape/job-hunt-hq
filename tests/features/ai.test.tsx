@@ -113,6 +113,89 @@ describe("AI draft assist", () => {
     }
   });
 
+  describe("a job description with more hidden signs than there is room for", () => {
+    const POST = "We need Go and Kubernetes. Five years. Seoul only.";
+    const hiddenIn = `We need Go${hide("x".repeat(6_001))} and Kubernetes. Five years. Seoul only.`;
+    const bytes = (text: unknown) => new TextEncoder().encode(String(text)).length;
+    /** The size of what Claude should get: the draft prompt of `open()`, with the post as the person sees it. */
+    const size = bytes(buildDraftPrompt({
+      question: "Why this team?", company: "Shopify", role: "Backend Engineer", jobDescription: POST,
+      sources: [{ title: "STAR: outage", body: "Situation: the checkout went down." }],
+      profileSummary: "Backend Engineer at Kakao (2021–2024): Payments.", language: "en", length: "medium",
+    }));
+    async function openPanel(question: string) {
+      await openTab("Answers");
+      fireEvent.click(await screen.findByRole("button", { name: "Draft with Claude" }));
+      const panel = screen.getByRole("region", { name: "Draft with Claude" });
+      fireEvent.change(within(panel).getByRole("textbox", { name: "Question to answer" }), { target: { value: question } });
+      // The size limit has arrived.
+      await act(async () => {});
+      return { panel, draft: within(panel).getByRole<HTMLButtonElement>("button", { name: "Draft" }) };
+    }
+
+    it("reaches Claude whole, from both buttons", async () => {
+      const sample = createFakeSample({ reply: () => "A draft.", json: () => ({ must: ["Go"], nice: [] }) });
+      await open("#/applications/app_1", { sample: Promise.resolve(sample) }, hiddenIn);
+      fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+      await screen.findByRole("checkbox", { name: "Go" });
+      const { panel, draft } = await openPanel("Why this team?");
+      fireEvent.click(draft);
+      await waitFor(() => expect((within(panel).getByRole("textbox", { name: "Draft" }) as HTMLTextAreaElement).value).toBe("A draft."));
+      expect(sample.calls).toHaveLength(2);
+      for (const { input } of sample.calls) {
+        expect(input).toContain(POST);
+        expect(input).not.toContain("[truncated]");
+      }
+    });
+
+    it("counts for the size limit as it is sent, to the byte", async () => {
+      const sample = createFakeSample({ reply: () => "A draft.", maxPromptBytes: size });
+      await open("#/applications/app_1", { sample: Promise.resolve(sample) }, hiddenIn);
+      const { panel, draft } = await openPanel("Why this team?");
+      expect(within(panel).queryByRole("status")).toBeNull();
+      expect(draft.disabled).toBe(false);
+      fireEvent.click(draft);
+      await waitFor(() => expect((within(panel).getByRole("textbox", { name: "Draft" }) as HTMLTextAreaElement).value).toBe("A draft."));
+      expect(bytes(sample.calls[0].input)).toBe(size);
+      // One visible letter more is one byte too many.
+      fireEvent.change(within(panel).getByRole("textbox", { name: "Question to answer" }), { target: { value: "Why this team??" } });
+      expect(within(panel).getByRole("status").textContent).toMatch(/over the limit/);
+      expect(draft.disabled).toBe(true);
+    });
+
+    it("is no job description when it shows nothing at all", async () => {
+      await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample()) }, "\u200b\u200b");
+      const { panel } = await openPanel("Why this team?");
+      expect(within(panel).queryByRole("checkbox", { name: "Include job description" })).toBeNull();
+      await openTab("Overview");
+      expect(screen.getByRole("textbox", { name: "Job description" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Extract requirements" })).toBeNull();
+    });
+  });
+
+  it("takes a question that shows nothing for no question", async () => {
+    const sample = createFakeSample({ reply: () => "A draft." });
+    const db = await open("#/applications/app_1", { sample: Promise.resolve(sample) });
+    await openTab("Answers");
+    fireEvent.click(await screen.findByRole("button", { name: "Draft with Claude" }));
+    const panel = screen.getByRole("region", { name: "Draft with Claude" });
+    const ask = (value: string) => fireEvent.change(within(panel).getByRole("textbox", { name: "Question to answer" }), { target: { value } });
+    const draft = within(panel).getByRole<HTMLButtonElement>("button", { name: "Draft" });
+    ask("\u200b");
+    expect(draft.disabled).toBe(true);
+    ask("Why this team?");
+    expect(draft.disabled).toBe(false);
+    fireEvent.click(draft);
+    await waitFor(() => expect((within(panel).getByRole("textbox", { name: "Draft" }) as HTMLTextAreaElement).value).toBe("A draft."));
+    // An answer saved without a question gets a title that can be read.
+    ask("\u200b");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save as new answer" }));
+    await waitFor(async () => expect((await db.collection("answers").get()).size).toBe(3));
+    const saved = (await db.collection("answers").get()).docs.map((d) => d.data()).find((a) => a?.body === "A draft.");
+    expect(saved?.title).toBe("Draft for Shopify");
+    expect(saved).not.toHaveProperty("question");
+  });
+
   it("asks before closing the drawer while a draft is in progress", async () => {
     const sample = createFakeSample({ reply: () => "stuck mid-stream", pace: () => new Promise<void>(() => {}) });
     await open("#/applications/app_1", { sample: Promise.resolve(sample) });
