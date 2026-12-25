@@ -235,6 +235,15 @@ export interface WorkAuth {
   formSentence: string;
   notes?: string;
 }
+/** Answers to the voluntary questions on application forms, in the person's own words. Absent = answer it by hand each time. */
+export interface SelfId {
+  gender?: string;
+  pronouns?: string;
+  orientation?: string;
+  ethnicity?: string;
+  veteran?: string;
+  disability?: string;
+}
 export interface Profile {
   name: string;
   email: string;
@@ -247,6 +256,7 @@ export interface Profile {
   noticePeriod?: string;
   earliestStart?: string;
   workAuth: Record<string, WorkAuth>;
+  selfId?: SelfId;
   sensitiveNote: string;
   updatedAt: ISODateTime;
 }

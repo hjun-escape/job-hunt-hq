@@ -1,0 +1,150 @@
+// Downloads dataset files and keeps a day-old copy of each in the system's temporary folder.
+// A copy only saves time: failing to read or write one never fails a lookup.
+
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+/** @typedef {import("../../../../pipeline/schema/published").IndexEntry} IndexEntry */
+
+/** @typedef {{ savedAt: number, data: any }} Copy What is saved: the file and when it was downloaded. */
+/** @typedef {(url: string, init: { signal: AbortSignal }) => Promise<Response>} Fetch */
+
+const FRESH_MS = 24 * 60 * 60 * 1000;
+const TIMEOUT_MS = 20_000;
+const INDEX_SHARDS = ["0", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const EMPLOYER_ID = /^(us|ca)-[0-9a-f]{10}$/;
+const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+
+/** The text is not an employer id or a domain. */
+export class BadId extends Error {
+  name = "BadId";
+}
+
+/** The site has no such file. */
+export class NotFound extends Error {
+  name = "NotFound";
+}
+
+/** The file could not be downloaded and there is no saved copy. */
+export class Unavailable extends Error {
+  name = "Unavailable";
+}
+
+/**
+ * The dataset file that describes an id. Anything unexpected is refused, so it cannot reach a URL or a file name.
+ * @param {string} id
+ */
+export function pathFor(id) {
+  if (EMPLOYER_ID.test(id)) return `employers/${id.slice(0, 2)}/${id.slice(3, 6)}.json`;
+  if (DOMAIN.test(id)) return `companies/${id}.json`;
+  throw new BadId(`Not an employer id or a domain: ${id}`);
+}
+
+/** Where copies are kept. The temporary folder can be shared, so each user gets their own. */
+export function defaultDir() {
+  const dir = join(tmpdir(), `job-hunt-hq-${process.getuid?.() ?? "user"}`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch {
+    // The store works without saved copies.
+  }
+  return dir;
+}
+
+/**
+ * @param {{ baseUrl: string, dir: string, fetch: Fetch, now: () => number }} options
+ *   `baseUrl` ends with a slash. `now` and `savedAt` are in milliseconds since 1970.
+ */
+export function createStore({ baseUrl, dir, fetch, now }) {
+  const root = resolve(dir);
+  // Copies are kept apart by source, so a test server can never feed the real ones.
+  const copies = join(root, createHash("sha256").update(baseUrl).digest("hex").slice(0, 12));
+
+  /** A real folder of this user's: not a link that someone else in a shared temporary folder could have made. */
+  async function isOurs() {
+    try {
+      const info = await lstat(root);
+      const uid = process.getuid?.();
+      return info.isDirectory() && (uid === undefined || info.uid === uid);
+    } catch {
+      return false;
+    }
+  }
+
+  /** @returns {Promise<Copy | null>} */
+  async function readCopy(/** @type {string} */ file) {
+    if (!(await isOurs())) return null;
+    try {
+      const copy = JSON.parse(await readFile(file, "utf8"));
+      return Number.isFinite(copy?.savedAt) && copy.data !== undefined ? copy : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Writes beside the file and renames, so that no reader sees half of it. */
+  async function saveCopy(/** @type {string} */ file, /** @type {Copy} */ copy) {
+    const part = `${file}.${randomUUID()}.tmp`;
+    try {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      if (!(await isOurs())) return;
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await writeFile(part, JSON.stringify(copy), { mode: 0o600 });
+      await rename(part, file);
+    } catch {
+      await rm(part, { force: true }).catch(() => {});
+    }
+  }
+
+  /**
+   * The saved copy if it is under a day old, else a download, else the old copy marked stale.
+   * @param {string} path
+   * @param {(data: unknown) => boolean} accept whether the content is what this path should hold
+   */
+  async function load(path, accept) {
+    const url = baseUrl + path;
+    const file = join(copies, path);
+    const saved = await readCopy(file);
+    const old = saved && accept(saved.data) ? saved : null;
+    const age = old ? now() - old.savedAt : NaN;
+    if (old && age >= 0 && age < FRESH_MS) return { data: old.data, url, savedAt: old.savedAt, stale: false };
+
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (response.status === 404) throw new NotFound(`No such file: ${url}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!accept(data)) throw new Error("Unexpected content");
+      const savedAt = now();
+      await saveCopy(file, { savedAt, data });
+      return { data, url, savedAt, stale: false };
+    } catch (error) {
+      if (error instanceof NotFound) throw error;
+      if (old) return { data: old.data, url, savedAt: old.savedAt, stale: true };
+      throw new Unavailable(`Could not download ${url}`, { cause: error });
+    }
+  }
+
+  return {
+    /** @param {string} path a path under the base URL, such as `meta.json` or the result of `pathFor` */
+    get: (path) => load(path, () => true),
+
+    /** The whole name index. It throws rather than leave a file out, which would read as "no filings". */
+    async index() {
+      // Every request is left to finish, so none is still writing when the caller gets the error.
+      const results = await Promise.allSettled(INDEX_SHARDS.map((shard) => load(`index/${shard}.json`, Array.isArray)));
+      const files = results.map((result) => {
+        if (result.status === "rejected") throw result.reason;
+        return result.value;
+      });
+      return {
+        entries: /** @type {IndexEntry[]} */ (files.flatMap((f) => f.data)),
+        savedAt: Math.min(...files.map((f) => f.savedAt)),
+        stale: files.some((f) => f.stale),
+      };
+    },
+  };
+}

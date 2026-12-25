@@ -109,14 +109,14 @@ const NORTH_CA = "Northern Lights Software Inc."; // in its own profile by (name
 const TORONTO = "111 Richmond Street West, Toronto, ON M5H 2G4";
 const VANCOUVER = "1 Testing Lane, Vancouver, BC V6B 1A1";
 
-const G = { name: "GOOGLE LLC", fein: "12-3456789" }; // in the profile by FEIN
-const GPS = { name: "Google Public Sector LLC", fein: "98-7654321" }; // in the profile by legal name
+const G = { name: "GOOGLE LLC", fein: "00-1234567" }; // in the profile by FEIN
+const GPS = { name: "Google Public Sector LLC", fein: "00-7654321" }; // in the profile by legal name
 const SMALL = { name: "SMALL FIRM LLC", fein: "55-1234567" };
-const WEAK = { name: "John A. Smith", fein: "33-3333333" };
-const STRONG = { name: "JANE DOE MD PC", fein: "44-4444444" };
-const POSTAL = { name: "A1B2C3 HOLDINGS INC", fein: "66-6666666" };
-const ACME = { name: "ACME ROBOTICS INC", fein: "77-7777777" };
-const ORTHO = { name: "LEE ORTHODONTICS DDS PC", fein: "22-2222222" }; // strong person-like, but profiled
+const WEAK = { name: "John A. Smith", fein: "00-3333333" };
+const STRONG = { name: "JANE DOE MD PC", fein: "00-4444444" };
+const POSTAL = { name: "A1B2C3 HOLDINGS INC", fein: "00-6666666" };
+const ACME = { name: "ACME ROBOTICS INC", fein: "00-7777777" };
+const ORTHO = { name: "LEE ORTHODONTICS DDS PC", fein: "00-2222222" }; // strong person-like, but profiled
 /** FEINs no profile lists: they must never be published (a profiled FEIN is public in its profile). */
 const UNLISTED_FEINS = [GPS, ORTHO, SMALL, WEAK, STRONG, POSTAL, ACME].flatMap((e) => [e.fein, e.fein.replace("-", "")]);
 
@@ -198,7 +198,7 @@ const GOOGLE_YAML = `id: google.com
 name: Google
 countries: [US]
 entities:
-  usFeins: ["123456789"]
+  usFeins: ["001234567"]
   usNames: ["Google Public Sector LLC"]
 `;
 const NORTH_YAML = `id: northernlights.test
@@ -525,7 +525,7 @@ describe("runBuild end to end", () => {
   it("blanks an email or a FEIN typed as a trade name and publishes the owner without it (R34, R35)", async () => {
     const cache2 = fresh("cache");
     cpSync(cacheDir, cache2, { recursive: true });
-    const trades = ["hire@acme-robots.invalid", "77-7777777", "777777777", "hire@acme-robots.invalid"];
+    const trades = ["hire@acme-robots.invalid", "00-7777777", "007777777", "hire@acme-robots.invalid"];
     const rows = trades.map((trade, i) => lca(ACME, day(2025, 8, i + 1), { state: "WA", zip: "98101", trade }));
     await xlsx(path.join(cache2, "lca/lca_fy2025_q4.xlsx"), [LCA_HEADER, ...LCA_FILES["2025-4"].slice(0, 5), ...rows]);
     const data2 = makeDataDir(fresh("data"));
@@ -534,20 +534,38 @@ describe("runBuild end to end", () => {
     expect(r9.problems).toEqual([]);
     expect(r9.ok).toBe(true);
     expect(idByName(out2, ACME.name)).toBeDefined();
-    expect(`${allText(out2)}\n${allText(path.join(data2, "summary"))}`).not.toMatch(/hire@|777777777|77-7777777/);
+    expect(`${allText(out2)}\n${allText(path.join(data2, "summary"))}`).not.toMatch(/hire@|007777777|00-7777777/);
     expect(r9.stats.files.reduce((n, f) => n + f.tradeNamesBlanked, 0)).toBe(4);
+  }, 60_000);
+
+  it("keeps employers that typed the same placeholder FEIN apart, matches one by name, and counts every filing", async () => {
+    const cache2 = fresh("cache");
+    cpSync(cacheDir, cache2, { recursive: true });
+    const typed = (name: string, days: number[]) => days.map((d) => lca({ name, fein: "12-3456789" }, day(2025, 8, d)));
+    const rows = [...typed("BETA SYSTEMS LLC", [1, 2, 3]), ...typed("GAMMA FOODS INC", [4, 5, 6, 7]), ...typed(GPS.name, [8])];
+    await xlsx(path.join(cache2, "lca/lca_fy2025_q4.xlsx"), [LCA_HEADER, ...LCA_FILES["2025-4"], ...rows]);
+    const out2 = fresh("out");
+    const placeholder = await runBuild({ cacheDir: cache2, outDir: out2, dataDir: makeDataDir(fresh("data")), today: TODAY });
+    expect(placeholder.problems).toEqual([]);
+    expect(idByName(out2, "BETA SYSTEMS LLC")).toBe(usEmployerId(null, "BETA SYSTEMS", "CA"));
+    expect(idByName(out2, "GAMMA FOODS INC")).toBe(usEmployerId(null, "GAMMA FOODS", "CA"));
+    expect(blockFor(out2, "BETA SYSTEMS LLC", 2025)).toMatchObject({ total: { filings: 3 } });
+    expect(blockFor(out2, "GAMMA FOODS INC", 2025)).toMatchObject({ total: { filings: 4 } });
+    const google = readJson(out2, "data/v1/companies/google.com.json");
+    expect(google.sponsorship.lca.find((b: { year: number }) => b.year === 2025).total.filings).toBe(16 + 1);
+    expect(placeholder.stats.totals!.lca["2025"]).toBe(28 + rows.length);
   }, 60_000);
 
   it("fails on a personal column name in an unprofiled owner's filed names, naming only its id, and still counts owners", async () => {
     const cache2 = fresh("cache");
     cpSync(cacheDir, cache2, { recursive: true });
-    const leaky = { name: "EMPLOYER_POC CONSULTING LLC", fein: "88-8888888" };
+    const leaky = { name: "EMPLOYER_POC CONSULTING LLC", fein: "00-8888888" };
     const rows = [1, 2, 3].map((d) => lca(leaky, day(2025, 8, d)));
     await xlsx(path.join(cache2, "lca/lca_fy2025_q4.xlsx"), [LCA_HEADER, ...LCA_FILES["2025-4"], ...rows]);
     const data2 = makeDataDir(fresh("data"));
     const out2 = fresh("out");
     const r9 = await runBuild({ cacheDir: cache2, outDir: out2, dataDir: data2, today: TODAY });
-    const id = usEmployerId("888888888", normalizeName(leaky.name), "CA");
+    const id = usEmployerId("008888888", normalizeName(leaky.name), "CA");
     expect(r9.ok).toBe(false);
     expect(r9.problems).toEqual([expect.stringContaining(`owner ${id}`)]);
     expect(r9.problems.join()).not.toMatch(/EMPLOYER_POC|CONSULTING/);

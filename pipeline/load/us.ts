@@ -3,12 +3,12 @@
 // first: an email in a name skips the row or blanks the trade name (R34), and FEIN-shaped numbers are removed
 // from names (R35, except a Canadian numbered-company name, R37), so neither can reach a published name.
 // A trade name that is filler ("N/A") or holds an address is blanked too, and an address appended to an employer
-// name is removed (R46). LCA case numbers are read only to drop
-// withdrawal relistings (R43) and never stored.
+// name is removed (R46). A placeholder typed into the FEIN field, such as 123456789, is read as no FEIN (see
+// cleanFein). LCA case numbers are read only to drop withdrawal relistings (R43) and never stored.
 import { EMAIL } from "../check/text-scan";
 import { emptyLoadStats, type CaApproval, type LoadStats, type UsFiling } from "../types";
 import { EXPECTED_COLUMNS } from "../sources";
-import { addressIn, isPlaceholderName, personNameSignal, stripFeinTokens, stripTrailingAddress } from "../normalize/names";
+import { addressIn, cleanFein, isPlaceholderName, personNameSignal, stripFeinTokens, stripTrailingAddress } from "../normalize/names";
 import type { PlaceIndex } from "../normalize/places";
 import type { RoleSet } from "../normalize/roles";
 import {
@@ -51,12 +51,6 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function blankToNull(s: string | undefined): string | null {
   const t = (s ?? "").trim();
   return t === "" ? null : t;
-}
-
-/** Digits only, and exactly 9 of them, else null. */
-function cleanFein(s: string | undefined): string | null {
-  const d = (s ?? "").replace(/\D/g, "");
-  return d.length === 9 ? d : null;
 }
 
 /** Digits before any hyphen, left-padded to 5 when a spreadsheet dropped leading zeros. Anything else is null. */

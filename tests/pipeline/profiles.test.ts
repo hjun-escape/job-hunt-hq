@@ -45,6 +45,18 @@ describe("validateProfiles", () => {
     expect(problems).toEqual([expect.objectContaining({ message: expect.stringContaining("a.com.yaml") })]);
     expect(problems[0].file).toBe("b.com.yaml");
   });
+  it("rejects a placeholder FEIN, which no filing can match", () => {
+    const check = (usFeins: string[]) =>
+      validateProfiles([{ file: "a.com.yaml", profile: { id: "a.com", name: "A", countries: ["US"], entities: { usFeins } } }], TODAY);
+    for (const fein of ["123456789", "987654321", "000000000", "555555555"]) {
+      const r = check(["001234567", fein]);
+      expect(r.problems, fein).toEqual([
+        { file: "a.com.yaml", path: "entities.usFeins[1]", message: expect.stringContaining("placeholder") },
+      ]);
+      expect(r.profiles, fein).toEqual([]);
+    }
+    expect(check(["001234567", "007777777"]).problems).toEqual([]);
+  });
   it("rejects a normalised US name or a (CA name, province) pair claimed twice", () => {
     const mk = (id: string, entities: unknown) => ({
       file: `${id}.yaml`,

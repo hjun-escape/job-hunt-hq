@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readRows } from "../load/rows";
-import { normalizeName } from "../normalize/names";
+import { cleanFein, normalizeName } from "../normalize/names";
 import { caProvinceCode, parseCaAddress } from "../normalize/places";
 import { lcaStatus, permStatus } from "../normalize/us";
 import { EXPECTED_COLUMNS, type SourceFile } from "../sources";
@@ -35,8 +35,7 @@ export function aggregateUs(rows: Iterable<Raw>, program: "lca" | "perm", normTe
   for (const r of rows) {
     const name = (r[c.name] ?? "").trim();
     if (!name || !normalizeName(name).includes(normText)) continue;
-    const digits = (r[c.fein] ?? "").replace(/\D/g, "");
-    const fein = digits.length === 9 ? digits : "";
+    const fein = cleanFein(r[c.fein]) ?? ""; // the loader's own reading, so a placeholder shows as blank
     const state = (r[c.state] ?? "").trim();
     const key = `${name}\u0000${fein}\u0000${state}`;
     const row = out.get(key) ?? { name, fein, state, certified: 0 };

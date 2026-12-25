@@ -1,0 +1,11 @@
+{
+  "name": "job-hunt-hq",
+  "version": "0.1.0",
+  "description": "Ask which US and Canadian employers have sponsored foreign workers, for which roles and places, and at what US pay. Answers come from public government filings.",
+  "author": {
+    "name": "hjun-escape"
+  },
+  "homepage": "https://github.com/hjun-escape/job-hunt-hq#use-it-from-claude-code",
+  "repository": "https://github.com/hjun-escape/job-hunt-hq",
+  "license": "MIT"
+}

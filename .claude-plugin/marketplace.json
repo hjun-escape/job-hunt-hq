@@ -1,0 +1,14 @@
+{
+  "name": "job-hunt-hq",
+  "description": "Tools for searching for a job abroad, built on a public dataset of US and Canadian visa sponsorship filings.",
+  "owner": {
+    "name": "hjun-escape"
+  },
+  "plugins": [
+    {
+      "name": "job-hunt-hq",
+      "source": "./plugin",
+      "description": "Ask which US and Canadian employers have sponsored foreign workers, for which roles and places, and at what US pay."
+    }
+  ]
+}

@@ -33,6 +33,7 @@ describe("ai prompts", () => {
 
   it("summarizes the profile from employment and links only", () => {
     const profile = { ...defaultProfile("2026-09-14T00:00:00.000Z"), email: "secret@example.com", sensitiveNote: "passport in the drawer",
+      selfId: { ethnicity: "ethnicity-answer", disability: "disability-answer" },
       employment: [{ company: "Kakao", title: "Backend Engineer", start: "2021-03", end: "2024-06", summary: "Payments platform." }],
       links: [{ label: "GitHub", url: "https://github.com/x" }] };
     const s = profileSummary(profile);
@@ -40,6 +41,8 @@ describe("ai prompts", () => {
     expect(s).toContain("GitHub: https://github.com/x");
     expect(s).not.toContain("secret@example.com");
     expect(s).not.toContain("passport");
+    expect(s).not.toContain("ethnicity-answer");
+    expect(s).not.toContain("disability-answer");
   });
 
   it("classifies error codes per spec §6 and normalizes unknown shapes", () => {
