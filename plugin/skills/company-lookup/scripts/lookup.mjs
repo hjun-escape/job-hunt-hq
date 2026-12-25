@@ -29,6 +29,12 @@ const NOT_SPONSOR =
   "This does not mean the company does not sponsor: it may file under another legal name, have too few filings, " +
   "or use a route the data does not cover. Many Canadian work permits need no LMIA.";
 
+// An id comes from find, so a missing file says something about the saved copies and nothing about the company.
+const NOT_CHECKED =
+  "The data has no file for these ids, so they could not be checked. This does not mean the company does not " +
+  "sponsor. If find gave an id, the saved copies are out of step, because they come from two weekly builds. " +
+  "Try again after a day, when they are renewed. Otherwise get the id from find.";
+
 const PAY_NOTE =
   "Pay is the rate offered on US filings, made yearly. When a filing offered a range, it is the lower end.";
 
@@ -375,15 +381,14 @@ async function company(context, { ids, role, place }) {
     programs.push(...Object.keys(summary.programs));
     companies.push(summary);
   }
-  const missingNote = `The data has no file for these ids. ${NOT_SPONSOR}`;
-  if (!companies.length) throw new Failure(1, "not-found", missingNote, { missing });
+  if (!companies.length) throw new Failure(1, "not-found", NOT_CHECKED, { missing });
   const hasPay = companies.some((c) => Object.values(c.programs).some((program) => program.latestComplete.pay));
   return {
     caveats: caveatsFor(meta, programs),
     ...(hasPay ? { payNote: PAY_NOTE } : {}),
     companies,
     missing,
-    ...(missing.length ? { missingNote } : {}),
+    ...(missing.length ? { missingNote: NOT_CHECKED } : {}),
   };
 }
 

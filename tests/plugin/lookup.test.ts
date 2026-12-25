@@ -261,6 +261,20 @@ describe("company", () => {
     expect(out.missingNote).toMatch(/does not mean.*does not sponsor/);
   });
 
+  it("says the saved copies are out of step when find gave an id that a newer build no longer has", async () => {
+    const OUT_OF_STEP = /could not be checked.*If find gave an id, the saved copies are out of step.*[Tt]ry again/;
+    const [{ id }] = (await ok("find", "citadel securities")).matches;
+    files.set(`employers/us/${id.slice(3, 6)}.json`, {});
+    expect((await ok("find", "citadel securities")).matches[0].id).toBe(id);
+
+    const { code, out } = await lookup(["company", id]);
+    expect(code).toBe(1);
+    expect(out).toMatchObject({ error: "not-found", missing: [id] });
+    expect(out.message).toMatch(OUT_OF_STEP);
+    expect(out.message).not.toMatch(/file under another legal name|too few filings/);
+    expect((await ok("company", "databricks.com", id)).missingNote).toMatch(OUT_OF_STEP);
+  });
+
   it("reports not-found when it has no file for any id", async () => {
     const { code, out } = await lookup(["company", "toss.im"]);
     expect(code).toBe(1);

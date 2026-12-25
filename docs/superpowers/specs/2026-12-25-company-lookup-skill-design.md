@@ -85,6 +85,7 @@ Plain JavaScript for Node 18 or later, with no packages and no build step. Every
 - **No Node, or older than 18:** say so and link to the raw data. Do not install anything.
 - **Site unreachable:** use a saved copy if there is one and state its age. Otherwise say the lookup failed. Never answer sponsorship numbers from memory.
 - **Unknown role or place:** return the closest valid choices. A two-letter code means that state or province. "CA" (Canada or California) and "LA" (Los Angeles or Louisiana) have two meanings, so the script returns both as choices.
+- **An id from `find` has no file:** the saved copies can come from two weekly builds. Say it could not be checked and to try again after a day, never that nothing was found.
 - **Data format changed to v2:** say the plugin needs updating.
 
 ## Privacy
