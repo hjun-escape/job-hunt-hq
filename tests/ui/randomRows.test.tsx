@@ -7,10 +7,11 @@ import type { Profile } from "../../src/domain/types";
 import { Repository } from "../../src/store/repository";
 import { createStore, useStoreState, type Store } from "../../src/store/store";
 import { startSync } from "../../src/store/sync";
-import { ROW_GONE, RowsEditor } from "../../src/ui/RowsEditor";
+import { RowsEditor } from "../../src/ui/RowsEditor";
 import { ToastContext } from "../../src/ui/Toast";
 import { DraftPlace } from "../../src/ui/useDraft";
 import { useSaver } from "../../src/ui/useSaver";
+import { createUnsent, UnsentContext } from "../../src/ui/useUnsent";
 import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
@@ -18,9 +19,12 @@ const REFUSED = "That change was rejected as invalid.";
 const COLUMNS = ["company", "title", "summary"] as const;
 type Column = (typeof COLUMNS)[number];
 type Cells = Record<Column, string>;
-/** A row as the person knows it: the same one for as long as its `id` is the same, whatever is in it. */
+/** A row as the page knows it: the same one for as long as its `id` is the same, whatever is in it. */
 interface Row { id: number; cells: Cells }
-type Change = { edit: number; column: Column; text: string } | { remove: number } | { add: Row };
+/** The rows a list on screen shows, or showed last. It is another list each time the page is opened. */
+interface List { rows: Row[] }
+type Edit = { edit: number; column: Column; text: string; name: string; list: List };
+type Change = Edit | { remove: number } | { add: Row };
 
 const asJob = (row: Row) => ({ ...row.cells, start: "" });
 const blank = () => ({ company: "", title: "", start: "", summary: "" });
@@ -42,8 +46,9 @@ function random(seed: number) {
 let plays = 0;
 
 /** One person at a list of rows, a slow storage that answers their saves in turn, sometimes with a
- * failure, and others who change the list too. `rows`, `saves` and `typing` say what should be stored,
- * on its way and only typed; after every step the storage, the screen and the messages have to agree. */
+ * failure, and others who change the list too. `rows`, `saves`, `typing` and `lost` say what should be stored,
+ * on its way, only typed, and not saved since its row has gone; after every step the storage, the screen and
+ * the messages have to agree. */
 async function play(seed: number) {
   const dice = random(seed);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(dice() * list.length)];
@@ -58,8 +63,10 @@ async function play(seed: number) {
   const saves: Change[] = [];
   let running: { before: Row[]; after: Row[] } | null = null;
   const typing = new Map<string, string>();
+  const lost = new Map<string, string>();
   const said: string[] = [];
   let open = true;
+  let list: List = { rows };
 
   const db = createFakeDb();
   const write = (path: string, doc: object) => db.doc(path).set(doc as Record<string, unknown>);
@@ -73,8 +80,9 @@ async function play(seed: number) {
   const messages: string[] = [];
   const toast = { show: (message: string) => { messages.push(message); } };
   const place = `rows play ${++plays}`;
+  const unsent = createUnsent();
   const page = () => {
-    const tree = <ToastContext.Provider value={toast}><DraftPlace value={place}>{open && <Page store={store} repo={repo} />}</DraftPlace></ToastContext.Provider>;
+    const tree = <UnsentContext value={unsent}><ToastContext.Provider value={toast}><DraftPlace value={place}>{open && <Page store={store} repo={repo} />}</DraftPlace></ToastContext.Provider></UnsentContext>;
     return seed % 2 ? <StrictMode>{tree}</StrictMode> : tree;
   };
   const { container, rerender } = render(page());
@@ -87,12 +95,14 @@ async function play(seed: number) {
   const leave = (id: number, column: Column) => {
     const text = typing.get(cell(id, column));
     typing.delete(cell(id, column));
-    if (text !== undefined) saves.push({ edit: id, column, text });
+    if (text !== undefined) saves.push({ edit: id, column, text, name: `Job ${rows.findIndex((one) => one.id === id) + 1} ${column}`, list });
   };
+  const lose = (change: Edit) => { lost.set(cell(change.edit, change.column), `This list changed elsewhere while you were typing. Not saved: "${change.text}" (${change.name}).`); };
   const setRows = (next: Row[]) => {
     const gone = open ? rows.filter((one) => !next.some((other) => other.id === one.id)) : [];
-    rows = next;
     for (const one of gone) for (const column of COLUMNS) leave(one.id, column);
+    rows = next;
+    if (open) list.rows = rows;
   };
   const begin = () => {
     while (!running && saves.length > 0) {
@@ -101,7 +111,7 @@ async function play(seed: number) {
       if ("add" in change) after = [...rows, change.add];
       else if ("remove" in change) after = rows.filter((one) => one.id !== change.remove);
       else if (rows.some((one) => one.id === change.edit)) after = rows.map((one) => (one.id === change.edit ? { ...one, cells: { ...one.cells, [change.column]: change.text } } : one));
-      else { said.push(ROW_GONE); saves.shift(); continue; }
+      else { lose(change); saves.shift(); continue; }
       running = { before: rows, after };
       if (atOnce) setRows(after);
     }
@@ -113,10 +123,15 @@ async function play(seed: number) {
     if (ok) return setRows(after);
     said.push(REFUSED);
     if (atOnce && rows === after) setRows(before);
-    begin();
-    // What was refused is still in its box, unless something newer is, or the next save takes the row away.
-    if (!("edit" in change) || !open || !rows.some((one) => one.id === change.edit) || typing.has(cell(change.edit, change.column))) return;
-    if (!saves.some((other) => "edit" in other && other.edit === change.edit && other.column === change.column)) typing.set(cell(change.edit, change.column), change.text);
+    if (!("edit" in change)) return;
+    const { edit, column, text } = change;
+    const [next] = saves;
+    const goes = atOnce && next && "remove" in next && next.remove === edit;
+    // What was refused is lost when its row has left the screen, or does so now with the next save. It is in
+    // its box again if there is one by now, unless something newer is.
+    if (change.list.rows.every((one) => one.id !== edit) || (goes && open && change.list === list)) lose(change);
+    if (open && !goes && rows.some((one) => one.id === edit) && !typing.has(cell(edit, column))
+      && !saves.some((other) => "edit" in other && other.edit === edit && other.column === column)) typing.set(cell(edit, column), text);
   };
 
   const step = async (what: string, model: () => void, run: () => unknown) => {
@@ -135,11 +150,13 @@ async function play(seed: number) {
     const shows = [...container.querySelectorAll(".rows-row")].map((_, i) => COLUMNS.map((column) => box(i, column).value));
     const wants = rows.map((one) => COLUMNS.map((column) => newest(one, column)));
     if (JSON.stringify(shows) !== JSON.stringify(wants)) fail("on screen", shows, wants);
+    const notices = [...container.querySelectorAll("[role=alert] span")].map((notice) => notice.textContent);
+    if (JSON.stringify(notices) !== JSON.stringify([...lost.values()])) fail("not saved", notices, [...lost.values()]);
   };
   const land = (ok: boolean) => step(`${JSON.stringify(saves[0])} ${ok ? "lands" : "fails"}`, () => end(ok), () => slow.release(ok));
-  const show = (to: boolean) => step(to ? "open the page" : "leave the page", () => { if (!to) for (const one of rows) for (const column of COLUMNS) leave(one.id, column); open = to; }, () => { open = to; rerender(page()); open = !to; });
+  const show = (to: boolean) => step(to ? "open the page" : "leave the page", () => { if (!to) for (const one of rows) for (const column of COLUMNS) leave(one.id, column); open = to; if (to) list = { rows }; }, () => { open = to; rerender(page()); open = !to; });
 
-  /** Another tab or Claude changes the list, in ways that leave no doubt which row is which. */
+  /** Another tab or Claude changes the list. A row with a changed cell is a new one. */
   const elsewhere = () => {
     if (new Set(rows.map(content)).size < rows.length) return null;
     const how = pick(["add", "remove", "move", "tidy", "tidy", "replace"] as const);
@@ -152,12 +169,9 @@ async function play(seed: number) {
     const other = Math.floor(dice() * (others.length + 1));
     if (how === "move") return put(others, other, one);
     if (how === "replace") return other === at ? null : put(others, other, row({ ...one.cells, summary: word() }));
-    const filled = COLUMNS.filter((column) => one.cells[column]);
-    const keep = pick(filled);
-    const change = filled.length === 1 ? filled : COLUMNS.filter((column) => column !== keep);
-    const tidied = { ...one, cells: { ...one.cells, ...Object.fromEntries(change.map((column) => [column, word()])) } };
-    const list = put(others, at, tidied);
-    return filled.length > 1 && dice() < 0.5 ? put(list, other, row({ company: word(), title: word() })) : list;
+    const tidied = row({ ...one.cells, [pick(COLUMNS)]: word() });
+    const next = put(others, at, tidied);
+    return dice() < 0.5 ? put(next, other, row({ company: word(), title: word() })) : next;
   };
 
   for (let i = 0; i < 40; i++) {
@@ -171,6 +185,11 @@ async function play(seed: number) {
       continue;
     }
     if (!open) continue;
+    if (roll < 0.43 && lost.size > 0) {
+      const at = Math.floor(dice() * lost.size);
+      await step(`dismiss ${at + 1}`, () => lost.delete([...lost.keys()][at]), () => fireEvent.click(container.querySelectorAll("[role=alert]")[at].querySelectorAll("button")[1]));
+      continue;
+    }
     const at = Math.floor(dice() * rows.length);
     const [one, column] = [rows[at], pick(COLUMNS)];
     if (roll < 0.47 || !one) await step("add", () => saves.push({ add: row() }), () => fireEvent.click(container.querySelector(".rows > .btn") as Element));

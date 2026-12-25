@@ -3,6 +3,9 @@ import { useToast } from "./Toast";
 
 export type SaveStatus = "idle" | "saving" | "saved" | "failed";
 
+/** Thrown by a save that finds nothing left to write to, when the page itself says what was not saved. */
+export class NothingSaved extends Error {}
+
 /** Runs a write, tracks its status for an indicator, and toasts failures with the repository's message. */
 export function useSaver() {
   const [status, setStatus] = useState<SaveStatus>("idle");
@@ -21,8 +24,11 @@ export function useSaver() {
         timer.current = setTimeout(() => setStatus("idle"), 1500);
         return true;
       } catch (e) {
-        setStatus("failed");
-        toast.show(e instanceof Error ? e.message : "Could not save.", "error");
+        if (e instanceof NothingSaved) setStatus("idle");
+        else {
+          setStatus("failed");
+          toast.show(e instanceof Error ? e.message : "Could not save.", "error");
+        }
         return false;
       }
     },

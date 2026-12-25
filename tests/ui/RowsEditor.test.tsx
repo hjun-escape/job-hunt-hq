@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ROW_GONE, RowsEditor } from "../../src/ui/RowsEditor";
+import { RowsEditor } from "../../src/ui/RowsEditor";
+import { NothingSaved } from "../../src/ui/useSaver";
 
 type Row = { label: string; value: string };
 
@@ -28,8 +29,7 @@ describe("RowsEditor", () => {
     fireEvent.blur(number);
     // Take the updater and apply it to a different current state
     const updater = onChange.mock.lastCall![0];
-    const differentCurrent = [{ label: "KR", value: "" }];
-    expect(updater(differentCurrent)).toEqual([{ label: "KR", value: "+1 416" }]);
+    expect(updater([{ label: "KR", value: "2" }, { label: "CA", value: "" }])).toEqual([{ label: "KR", value: "2" }, { label: "CA", value: "+1 416" }]);
   });
 
   it("keeps focus on the next field when a committed edit re-renders the rows", async () => {
@@ -42,7 +42,8 @@ describe("RowsEditor", () => {
     fireEvent.blur(label);
     number.focus();
     // Simulate the parent re-rendering with the updated rows after the save
-    const updatedRows = [{ label: "CA", value: "" }];
+    const updatedRows = onChange.mock.lastCall![0](rows);
+    expect(updatedRows).toEqual([{ label: "CA", value: "" }]);
     rerender(<RowsEditor<Row> label="Phone numbers" rows={updatedRows} columns={[{ key: "label", label: "Label" }, { key: "value", label: "Number" }]} blank={() => ({ label: "", value: "" })} onChange={onChange} addLabel="Add phone" />);
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByLabelText("Phone numbers 1 Number"));
@@ -56,13 +57,14 @@ describe("RowsEditor", () => {
 
   it("lets a cell know when its save is still on its way, and when it failed", async () => {
     const finish: ((ok: boolean) => void)[] = [];
-    const onChange = vi.fn(() => new Promise<boolean>((resolve) => { finish.push(resolve); }));
-    const { rerender } = render(editor([{ label: "CA", value: "" }], onChange));
+    let rows: Row[] = [{ label: "CA", value: "" }];
+    const onChange = vi.fn((update: (current: Row[]) => Row[]) => { rows = update(rows); return new Promise<boolean>((resolve) => { finish.push(resolve); }); });
+    const { rerender } = render(editor(rows, onChange));
     fireEvent.change(number(1), { target: { value: "1 " } });
     fireEvent.keyDown(number(1), { key: "Enter" });
     fireEvent.change(number(1), { target: { value: "1 2" } });
     fireEvent.change(number(1), { target: { value: "1 " } });
-    await act(async () => { rerender(editor([{ label: "CA", value: "1" }], onChange)); finish[0](true); });
+    await act(async () => { rerender(editor(rows, onChange)); finish[0](true); });
     expect(number(1).value).toBe("1 ");
     fireEvent.change(number(1), { target: { value: "1 2" } });
     fireEvent.blur(number(1));
@@ -94,7 +96,7 @@ describe("RowsEditor", () => {
     expect(number(1).value).toBe("2");
     fireEvent.blur(number(1));
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(() => onChange.mock.lastCall![0]([kr])).toThrow(ROW_GONE);
+    expect(() => onChange.mock.lastCall![0]([kr])).toThrow(NothingSaved);
   });
 
   it("removes the row whose button was pressed, or none when it is gone already", () => {
@@ -122,7 +124,7 @@ describe("RowsEditor", () => {
   it("keeps unsaved typing when a row is added", () => {
     const { rerender } = render(editor([{ label: "CA", value: "1" }], () => {}));
     fireEvent.change(number(1), { target: { value: "11" } });
-    rerender(editor([{ label: "CA (home)", value: "1" }, { label: "", value: "" }], () => {}));
+    rerender(editor([{ label: "CA", value: "1" }, { label: "", value: "" }], () => {}));
     expect([number(1).value, number(2).value]).toEqual(["11", ""]);
   });
 
@@ -131,8 +133,7 @@ describe("RowsEditor", () => {
   it.each<[string, Row[], Row[], number]>([
     ["a row is added above it", [ca, kr], [us, ca, kr], 3],
     ["the rows change places", [ca, kr], [kr, ca], 1],
-    ["a row is added above it and its own label changes", [ca, kr], [us, ca, { label: "KR (home)", value: "2" }], 3],
-    ["another row is removed and its own label changes", [ca, kr, us], [ca, { label: "KR (home)", value: "2" }], 2],
+    ["a row is added above it and the other label changes", [ca, kr], [us, { label: "CA (home)", value: "1" }, kr], 3],
   ])("keeps unsaved typing with its own row when %s", (_name, before, after, place) => {
     const onChange = vi.fn();
     const { rerender } = render(editor(before, onChange));
@@ -147,7 +148,8 @@ describe("RowsEditor", () => {
 
   it.each<[string, Row[], Row[]]>([
     ["a different row has taken the place of its own", [ca, kr], [ca, us]],
-    // It used to keep the typing here. A row that has both moved and changed can as well be another row.
+    // These used to keep the typing. A row that is not the same can as well be another one.
+    ["its label changes", [ca, kr], [ca, { label: "KR (home)", value: "2" }]],
     ["its label changes and it moves to the top", [ca, us, kr], [{ label: "KR (home)", value: "2" }, ca, us]],
   ])("does not hand unsaved typing to a row that may be another one: %s", (_name, before, after) => {
     const onChange = vi.fn();
@@ -156,18 +158,23 @@ describe("RowsEditor", () => {
     rerender(editor(after.map((row) => ({ ...row })), onChange));
     expect(after.map((_, i) => number(i + 1).value)).toEqual(after.map((row) => row.value));
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(() => onChange.mock.lastCall![0](after.map((row) => ({ ...row })))).toThrow(ROW_GONE);
+    expect(() => onChange.mock.lastCall![0](after.map((row) => ({ ...row })))).toThrow(NothingSaved);
   });
 
   it("keeps the focus and the typing in one of two empty rows while its first cell is saved and changed", () => {
-    // Two objects: a key belongs to a row object, and storage never returns the same one twice.
-    const empty: Row = { label: "", value: "" };
-    const { rerender } = render(editor([{ ...empty }, empty], () => {}));
+    const onChange = vi.fn();
+    let rows: Row[] = [{ label: "", value: "" }, { label: "", value: "" }];
+    const { rerender } = render(editor(rows, onChange));
     const first = number(1);
     first.focus();
     fireEvent.change(first, { target: { value: "2" } });
-    rerender(editor([{ label: "KR", value: "" }, empty], () => {}));
-    rerender(editor([{ label: "KR (home)", value: "" }, empty], () => {}));
+    for (const label of ["KR", "KR (home)"]) {
+      fireEvent.change(screen.getByLabelText("Phone numbers 1 Label"), { target: { value: label } });
+      fireEvent.blur(screen.getByLabelText("Phone numbers 1 Label"));
+      rows = onChange.mock.lastCall![0](rows) as Row[];
+      rerender(editor(rows, onChange));
+    }
+    expect(rows).toEqual([{ label: "KR (home)", value: "" }, { label: "", value: "" }]);
     expect(document.activeElement).toBe(number(1));
     expect([number(1).value, number(2).value]).toEqual(["2", ""]);
   });

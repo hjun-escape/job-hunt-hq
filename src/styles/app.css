@@ -16,7 +16,7 @@ a { color: var(--accent); }
 .main { padding: 20px 24px; min-width: 0; }
 .boot { padding: 40px; color: var(--text-muted); }
 .empty { padding: 40px; color: var(--text-muted); text-align: center; }
-.banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; }
+.banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; overflow-wrap: anywhere; }
 .banner-warn { background: var(--chip-amber); color: var(--chip-amber-text); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
@@ -110,6 +110,7 @@ textarea { resize: vertical; }
 .checklist .done { text-decoration: line-through; color: var(--text-muted); }
 .rows-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .rows-row .btn { margin-top: 20px; }
+.rows > .banner { margin: 8px 0; }
 .zoned-row > input { flex: 2 1 180px; }
 .zoned-row > select { flex: 2 1 170px; }
 /* dashboard */
