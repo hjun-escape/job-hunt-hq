@@ -16,7 +16,7 @@ describe("TextField", () => {
     expect(onCommit).toHaveBeenCalledWith("new");
   });
 
-  it("reverts to the prop value after a failed commit, then can commit the same text again", async () => {
+  it("keeps the text after a failed commit, and commits it again on the next blur", async () => {
     let resolveCommit: (ok: boolean) => void = () => {};
     const onCommit = vi.fn(() => new Promise<boolean>((resolve) => { resolveCommit = resolve; }));
     render(<TextField label="Title" value="old" onCommit={onCommit} />);
@@ -29,8 +29,7 @@ describe("TextField", () => {
       resolveCommit(false);
       await Promise.resolve();
     });
-    expect(input.value).toBe("old");
-    fireEvent.change(input, { target: { value: "new" } });
+    expect(input.value).toBe("new");
     fireEvent.blur(input);
     expect(onCommit).toHaveBeenCalledTimes(2);
     expect(onCommit).toHaveBeenLastCalledWith("new");

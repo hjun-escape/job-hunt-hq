@@ -1,3 +1,4 @@
+import { isRow } from "./profile";
 import type { PickEntry, PickListName, Profile, RecordSets } from "./types";
 
 export const PICK_LIST_LABELS: Record<PickListName, string> = {
@@ -69,7 +70,7 @@ export function referencedPickIds(records: Records, name: PickListName): Set<str
       assets.forEach((x) => add(x.targetCountryIds));
       Object.values(records.companies).forEach((c) => add(Object.keys(c.sponsorship)));
       if (records.profile) {
-        records.profile.addresses.forEach((a) => add(a.countryId));
+        records.profile.addresses.filter(isRow).forEach((a) => add(a.countryId));
         add(Object.keys(records.profile.salaryExpectations));
         add(Object.keys(records.profile.workAuth));
       }

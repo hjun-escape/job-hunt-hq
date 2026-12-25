@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { downloadFileName, saveStoredFile, uploadDocument, validateDocument } from "../../capabilities/files";
 import { assetUsage, formatBytes, isAssetReferenced } from "../../domain/assets";
+import { formatDay } from "../../domain/dates";
 import { openStages, screenRate } from "../../domain/funnel";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -20,7 +21,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
   const settings = useSettings();
   const assets = useCapability(caps.assets);
   const downloads = useCapability(caps.downloads);
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const toast = useToast();
   const [problem, setProblem] = useState<string | null>(null);
@@ -85,7 +86,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
     const ok = await confirm({ title: `Delete ${asset.name}?`, message: asset.file ? "Its file is deleted from storage too. This cannot be undone." : "This cannot be undone.", confirmLabel: "Delete" });
     if (!ok) return;
     const file = asset.file;
-    if (!(await run(() => repo.remove("assets", id)))) return;
+    if (!(await erase(() => repo.remove("assets", id)))) return;
     if (file) {
       try { await assets?.delete(file.assetId); } catch { toast.show("The record was deleted but storage could not delete its file yet.", "error"); }
     }
@@ -107,7 +108,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
         <h3>File</h3>
         {asset.file ? (
           <div className="row">
-            <span>{asset.file.fileName} <span className="muted">· {formatBytes(asset.file.sizeBytes)} · uploaded {asset.file.uploadedAt.slice(0, 10)}</span></span>
+            <span>{asset.file.fileName} <span className="muted">· {formatBytes(asset.file.sizeBytes)} · uploaded {formatDay(asset.file.uploadedAt)}</span></span>
             {downloads ? (
               <button type="button" className="btn" disabled={saving} onClick={() => void download()}>Download file</button>
             ) : downloads === null ? (

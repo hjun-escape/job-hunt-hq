@@ -1,50 +1,40 @@
-import { useEffect, useState } from "react";
-import { formatForHome, makeZoned, toLocalInputValue } from "../domain/dates";
+import { formatForHome, makeZoned, toLocalInputValue, usableZone } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
-import { allTimeZones } from "./timeZones";
+import { Note } from "./fields";
+import type { CommitOutcome } from "./useDraft";
+import { useDateDraft } from "./useDateDraft";
+import { ZoneSelect } from "./ZoneSelect";
 
 interface Props {
   label: string;
   value: ZonedInstant | undefined;
   homeTz: string;
-  onCommit: (value: ZonedInstant | undefined) => void;
+  onCommit: (value: ZonedInstant | undefined) => CommitOutcome;
   disabled?: boolean;
 }
 
 /** A timed instant with its source zone; stores UTC + zone, shows the home-zone time beside it (spec §4). */
 export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Props) {
-  const at = value?.at;
-  const valueTz = value?.tz;
-  const [tz, setTz] = useState(valueTz ?? homeTz);
-  const [draft, setDraft] = useState(at && valueTz ? toLocalInputValue(at, valueTz, false) : "");
-  useEffect(() => {
-    setTz(valueTz ?? homeTz);
-    setDraft(at && valueTz ? toLocalInputValue(at, valueTz, false) : "");
-  }, [at, valueTz, homeTz]);
-  const commit = (d: string, z: string) => {
-    if (!d) {
-      if (value) onCommit(undefined);
-      return;
-    }
-    try {
-      onCommit(makeZoned(d, z));
-    } catch {
-      /* partial input while typing */
-    }
-  };
+  const zone = value ? usableZone(value.tz, homeTz) : "";
+  const { draft, change, clear, dateBox, hint } = useDateDraft({
+    label,
+    // No zone until there is a time or the person picks one: the field then follows the home zone.
+    stored: { date: value ? toLocalInputValue(value.at, zone, false) : "", tz: zone },
+    sameRest: (a, b) => a.tz === b.tz,
+    save: ({ date, tz }) => onCommit(date ? makeZoned(date, usableZone(tz, homeTz)) : undefined),
+  });
   const shown = value ? formatForHome(value, homeTz) : null;
   return (
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="row zoned-row">
-        <input aria-label={`${label} date and time`} type="datetime-local" value={draft} disabled={disabled}
-          onChange={(e) => { setDraft(e.target.value); commit(e.target.value, tz); }} />
-        <select aria-label={`${label} timezone`} value={tz} disabled={disabled} onChange={(e) => { setTz(e.target.value); commit(draft, e.target.value); }}>
-          {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
-        </select>
-        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => onCommit(undefined)}>Clear</button> : null}
+        <input aria-label={`${label} date and time`} disabled={disabled} {...dateBox(true)} />
+        <ZoneSelect aria-label={`${label} timezone`} value={usableZone(draft.tz, homeTz)} disabled={disabled} onChange={(e) => change({ tz: e.target.value })} />
+        {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
+        <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "" }, onCommit(undefined))}>Clear</button>
       </div>
-      {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · ${shown.source} there` : ""}</span> : null}
+      <span className="field-hint">{shown && `${shown.home}${shown.source ? ` · ${shown.source} there` : ""}`}</span>
+      <Note text={hint} />
     </div>
   );
 }

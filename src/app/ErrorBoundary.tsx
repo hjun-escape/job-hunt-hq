@@ -29,7 +29,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="shell">
           <main className="main">
             <div className="banner banner-warn" role="alert">
-              Storage is unavailable in this view. You can browse, but changes will not be saved.
+              Something went wrong and this page could not be shown. Everything you already saved is still there.
             </div>
             <p>
               <button type="button" className="btn" onClick={() => window.location.reload()}>

@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { followUpDue, type FollowUp } from "./contacts";
-import { todayIso } from "./dates";
+import { compareDates, readDate, todayIso } from "./dates";
 import { bucketFor } from "./interviews";
 import type { Application, Contact, Interview, RecordSets, Settings } from "./types";
 
@@ -33,32 +33,30 @@ function companyName(records: AgendaRecords, app: Application | undefined): stri
 function roundLabel(settings: Settings, id: string): string {
   return settings.pickLists.roundTypes.find((r) => r.id === id)?.label ?? id;
 }
-const byTime = (a: AgendaItem, b: AgendaItem) => a.at.localeCompare(b.at);
+const byTime = (a: AgendaItem, b: AgendaItem) => compareDates(a.at, b.at);
 
 /** Spec §4: items dated inside [startOfToday, startOfToday + 7 days) in the home zone, one sorted list. */
 export function dueThisWeek(records: AgendaRecords, settings: Settings, now: DateTime = DateTime.utc()): AgendaItem[] {
   const tz = settings.homeTz;
   const start = now.setZone(tz).startOf("day");
   const end = start.plus({ days: 7 });
-  const inWindow = (t: DateTime) => t.isValid && t >= start && t < end;
+  const inWindow = (t: DateTime | null | undefined): t is DateTime => !!t && t >= start && t < end;
   const open = openStatusIds(settings);
   const items: AgendaItem[] = [];
   for (const a of Object.values(records.applications)) {
     if (!open.has(a.statusId)) continue;
     const company = companyName(records, a);
-    if (a.deadline && inWindow(DateTime.fromISO(a.deadline.at, { zone: "utc" }).setZone(tz))) {
+    if (a.deadline && inWindow(readDate(a.deadline.at))) {
       items.push({ kind: "deadline", at: a.deadline.at, dateOnly: a.deadline.dateOnly, tz: a.deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline" });
     }
-    if (a.nextActionDue) {
-      const t = DateTime.fromISO(a.nextActionDue, { zone: tz }).startOf("day");
-      if (inWindow(t)) items.push({ kind: "nextAction", at: t.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
-    }
+    const due = readDate(a.nextActionDue, tz)?.startOf("day");
+    if (inWindow(due)) items.push({ kind: "nextAction", at: due.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
   }
   for (const i of Object.values(records.interviews)) {
     if (!i.scheduledAt || i.outcome !== "pending") continue;
     const a = records.applications[i.applicationId];
     if (!a) continue;
-    if (!inWindow(DateTime.fromISO(i.scheduledAt.at, { zone: "utc" }).setZone(tz))) continue;
+    if (!inWindow(readDate(i.scheduledAt.at))) continue;
     items.push({ kind: "interview", at: i.scheduledAt.at, dateOnly: false, tz: i.scheduledAt.tz, applicationId: i.applicationId, interviewId: i.id, company: companyName(records, a), title: a.title, detail: roundLabel(settings, i.roundTypeId) });
   }
   return items.sort(byTime);
@@ -67,17 +65,18 @@ export function dueThisWeek(records: AgendaRecords, settings: Settings, now: Dat
 /** Spec §4: open applications with a next action due before today, or a passed deadline with no appliedAt. */
 export function overdue(records: AgendaRecords, settings: Settings, now: DateTime = DateTime.utc()): AgendaItem[] {
   const tz = settings.homeTz;
-  const today = todayIso(tz, now);
+  const today = now.setZone(tz).startOf("day");
   const open = openStatusIds(settings);
   const items: AgendaItem[] = [];
   for (const a of Object.values(records.applications)) {
     if (!open.has(a.statusId)) continue;
     const company = companyName(records, a);
-    if (a.nextActionDue && a.nextActionDue < today) {
-      const t = DateTime.fromISO(a.nextActionDue, { zone: tz }).startOf("day");
-      items.push({ kind: "nextAction", at: t.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
+    const due = readDate(a.nextActionDue, tz)?.startOf("day");
+    if (due && due < today) {
+      items.push({ kind: "nextAction", at: due.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
     }
-    if (a.deadline && !a.appliedAt && DateTime.fromISO(a.deadline.at, { zone: "utc" }) < now) {
+    const deadline = readDate(a.deadline?.at);
+    if (a.deadline && deadline && !a.appliedAt && deadline < now) {
       items.push({ kind: "deadline", at: a.deadline.at, dateOnly: a.deadline.dateOnly, tz: a.deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline passed, not applied" });
     }
   }
@@ -97,8 +96,9 @@ export function followUpFlags(records: AgendaRecords, settings: Settings, now: D
 
 /** Pending, scheduled, not yet past — soonest first. Skips interviews whose application is gone when `applications` is given. */
 export function upcomingInterviews(interviews: Interview[], homeTz: string, now: DateTime = DateTime.utc(), limit = 5, applications?: Record<string, Application>): Interview[] {
+  const ahead = (i: Interview) => !["past", "unscheduled"].includes(bucketFor(i.scheduledAt, homeTz, now));
   return interviews
-    .filter((i): i is Interview & { scheduledAt: NonNullable<Interview["scheduledAt"]> } => !!i.scheduledAt && i.outcome === "pending" && bucketFor(i.scheduledAt, homeTz, now) !== "past" && (!applications || i.applicationId in applications))
-    .sort((a, b) => a.scheduledAt.at.localeCompare(b.scheduledAt.at))
+    .filter((i) => i.outcome === "pending" && ahead(i) && (!applications || i.applicationId in applications))
+    .sort((a, b) => compareDates(a.scheduledAt?.at, b.scheduledAt?.at))
     .slice(0, limit);
 }

@@ -1,16 +1,15 @@
 import { useMemo, useState } from "react";
-import { DateTime } from "luxon";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { allTags, emptyFilter, filterApplications, type AppFilter, type SponsorshipFilter } from "../../domain/applicationFilters";
-import { daysUntil, formatForHome, isPastDate, urgency, type Urgency } from "../../domain/dates";
+import { daysUntil, formatDay, formatForHome, isPastDate, rawAt, rawDate, urgency, type Urgency } from "../../domain/dates";
 import { priorityScore } from "../../domain/scoring";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column, SortDir } from "../../ui/sortRows";
-import { ApplicationDetail } from "./ApplicationDetail";
+import { ApplicationDetail, type Tab } from "./ApplicationDetail";
 import { ColumnChooser } from "./ColumnChooser";
 import { loadColumnPrefs, saveColumnPrefs } from "./columnPrefs";
 import { KanbanBoard } from "./KanbanBoard";
@@ -29,7 +28,10 @@ export function ApplicationsPage({ parts, query }: PageProps) {
   const [sortKey, setSortKey] = useState(() => (loadColumnPrefs().includes("deadline") ? "deadline" : "company"));
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
   const [visible, setVisible] = useState<string[]>(loadColumnPrefs);
+  // The chosen tab stays when the drawer moves to another application, and is forgotten when it closes.
+  if (!parts[0] && tab !== "overview") setTab("overview");
   const pl = settings.pickLists;
   const tz = settings.homeTz;
   const view = query.get("view") === "board" ? "board" : "table";
@@ -64,22 +66,22 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     {
       key: "deadline", header: "Deadline",
       render: (a) => {
-        if (!a.deadline) return <span className="muted">—</span>;
-        const f = formatForHome(a.deadline, tz);
+        const f = a.deadline ? formatForHome(a.deadline, tz) : null;
+        if (!a.deadline || !f?.home) return <span className="muted">—</span>;
         const u = urgency(daysUntil(a.deadline.at, tz));
         return <Chip color={URGENCY_COLOR[u]} title={f.source ?? undefined}>{f.home}</Chip>;
       },
-      sortValue: (a) => a.deadline?.at ?? null,
+      sortValue: (a) => rawAt(a.deadline),
     },
     {
       key: "next", header: "Next action",
       render: (a) => a.nextAction ? (
-        <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {a.nextActionDue}</span> : null}</>
+        <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {rawDate(a.nextActionDue)}</span> : null}</>
       ) : <span className="muted">—</span>,
       sortValue: (a) => a.nextActionDue ?? null,
     },
     { key: "channel", header: "Channel", render: (a) => <PickChip list={pl.channels} id={a.channelId} />, sortValue: (a) => a.channelId },
-    { key: "updated", header: "Updated", render: (a) => DateTime.fromISO(a.updatedAt).setZone(tz).toFormat("yyyy-MM-dd"), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt, tz), sortValue: (a) => a.updatedAt },
   ];
   const shownColumns = columns.filter((c) => visible.includes(c.key));
 
@@ -151,7 +153,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
           emptyText='No applications match. Add one with "New application".' />
       )}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
-      {parts[0] ? <ApplicationDetail id={parts[0]} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
+      {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
     </section>
   );
 }

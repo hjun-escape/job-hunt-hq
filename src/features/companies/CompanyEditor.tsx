@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { Company, SponsorshipPolicy } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
@@ -6,6 +5,7 @@ import { Drawer } from "../../ui/Drawer";
 import { Field, TagInput, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
+import { useUnsentHere } from "../../ui/useUnsent";
 
 const isSafeUrl = (u: string) => /^https?:\/\//i.test(u);
 
@@ -13,9 +13,9 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
-  const [newSource, setNewSource] = useState({ label: "", url: "" });
+  const [newSource, setNewSource, sendSource] = useUnsentHere("new source", { label: "", url: "" });
   const company = state.companies[id];
   const ro = repo.readOnly;
 
@@ -41,7 +41,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   const remove = async () => {
     if (linked.length || contacts.length) return;
     const ok = await confirm({ title: `Delete ${company.name}?`, message: "Notes and sponsorship info on this company are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("companies", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("companies", id)))) onClose();
   };
   const deleteBlockedBy = [linked.length ? "applications" : null, contacts.length ? "contacts" : null].filter(Boolean).join(" and ");
 
@@ -67,8 +67,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <TextField label="Size" value={company.size ?? ""} disabled={ro} onCommit={(v) => patch({ size: v || undefined })} />
         <TextField label="HQ" value={company.hq ?? ""} disabled={ro} onCommit={(v) => patch({ hq: v || undefined })} />
       </div>
-      <TagInput label="Office cities" value={company.cities} disabled={ro} onChange={(fn) => void modify((cur) => ({ cities: fn(cur.cities) }))} />
-      <TagInput label="Tech stack" value={company.techStack} disabled={ro} onChange={(fn) => void modify((cur) => ({ techStack: fn(cur.techStack) }))} />
+      <TagInput label="Office cities" value={company.cities} disabled={ro} onChange={(fn) => modify((cur) => ({ cities: fn(cur.cities) }))} />
+      <TagInput label="Tech stack" value={company.techStack} disabled={ro} onChange={(fn) => modify((cur) => ({ techStack: fn(cur.techStack) }))} />
 
       <h3>Sponsorship by country</h3>
       {settings.pickLists.countries.map((co) => {
@@ -102,13 +102,11 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         </ul>
       ) : null}
       <div className="row">
-        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource({ ...newSource, label: e.target.value })} />
-        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource({ ...newSource, url: e.target.value })} />
+        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
+        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
         <button type="button" className="btn" disabled={ro} onClick={() => {
           if (!newSource.url.trim()) return;
-          const toAdd = { label: newSource.label.trim(), url: newSource.url.trim() };
-          void modify((cur) => ({ sources: [...cur.sources, toAdd] }));
-          setNewSource({ label: "", url: "" });
+          sendSource(({ label, url }) => modify((cur) => ({ sources: [...cur.sources, { label: label.trim(), url: url.trim() }] })));
         }}>Add source</button>
       </div>
 

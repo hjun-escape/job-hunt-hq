@@ -1,40 +1,34 @@
-import { useEffect, useState } from "react";
-import { formatForHome, makeDeadline, toLocalInputValue } from "../../domain/dates";
+import { formatForHome, makeDeadline, toLocalInputValue, usableZone } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
-import { allTimeZones } from "../../ui/timeZones";
+import { Note } from "../../ui/fields";
+import { useDateDraft } from "../../ui/useDateDraft";
+import type { CommitOutcome } from "../../ui/useDraft";
+import { ZoneSelect } from "../../ui/ZoneSelect";
 
 interface Props {
   value: Deadline | undefined;
   homeTz: string;
-  onCommit: (deadline: Deadline | undefined) => void;
+  onCommit: (deadline: Deadline | undefined) => CommitOutcome;
   disabled?: boolean;
 }
 
 /** Date or date-time input plus a source timezone; stores UTC with the zone (spec §4 Timezones). */
 export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
-  const [tz, setTz] = useState(value?.tz ?? homeTz);
-  const [dateOnly, setDateOnly] = useState(value?.dateOnly ?? true);
-  const [draft, setDraft] = useState(value ? toLocalInputValue(value.at, value.tz, value.dateOnly) : "");
-
-  const at = value?.at;
-  const valueTz = value?.tz;
-  const dateOnlyValue = value?.dateOnly;
-  useEffect(() => {
-    setTz(valueTz ?? homeTz);
-    setDateOnly(dateOnlyValue ?? true);
-    setDraft(at && valueTz ? toLocalInputValue(at, valueTz, dateOnlyValue ?? true) : "");
-  }, [at, valueTz, dateOnlyValue, homeTz]);
-
-  const commit = (d: string, z: string, only: boolean) => {
-    if (!d) {
-      if (value) onCommit(undefined);
-      return;
-    }
-    try {
-      onCommit(makeDeadline(d, z, only));
-    } catch {
-      /* partial input while typing; keep the draft */
-    }
+  const zone = value ? usableZone(value.tz, homeTz) : "";
+  const storedDateOnly = value?.dateOnly ?? true;
+  const { draft, current, change, finish, clear, dateBox, hint } = useDateDraft({
+    label: "Deadline",
+    // No zone until there is a date or the person picks one: the field then follows the home zone.
+    stored: { date: value ? toLocalInputValue(value.at, zone, storedDateOnly) : "", tz: zone, dateOnly: storedDateOnly },
+    sameRest: (a, b) => a.tz === b.tz && a.dateOnly === b.dateOnly,
+    save: ({ date, tz, dateOnly }) => onCommit(date ? makeDeadline(date, usableZone(tz, homeTz), dateOnly) : undefined),
+  });
+  const setDateOnly = (dateOnly: boolean) => {
+    // This makes the box one of another kind, and the browser then drops an unfinished date. So that
+    // has to be finished first, as the hint under the box says.
+    if (!finish()) return;
+    const { date } = current();
+    change({ dateOnly, date: dateOnly ? date.slice(0, 10) : date && `${date}T23:59` });
   };
 
   const shown = value ? formatForHome(value, homeTz) : null;
@@ -42,24 +36,17 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
     <div className="field">
       <span className="field-label">Deadline</span>
       <div className="row zoned-row">
-        <input aria-label={dateOnly ? "Deadline date" : "Deadline date and time"} type={dateOnly ? "date" : "datetime-local"} value={draft} disabled={disabled}
-          onChange={(e) => { setDraft(e.target.value); commit(e.target.value, tz, dateOnly); }} />
-        <select aria-label="Deadline timezone" value={tz} disabled={disabled} onChange={(e) => { setTz(e.target.value); commit(draft, e.target.value, dateOnly); }}>
-          {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
-        </select>
+        <input aria-label={draft.dateOnly ? "Deadline date" : "Deadline date and time"} disabled={disabled} {...dateBox(!draft.dateOnly)} />
+        <ZoneSelect aria-label="Deadline timezone" value={usableZone(draft.tz, homeTz)} disabled={disabled} onChange={(e) => change({ tz: e.target.value })} />
         <label className="row">
-          <input type="checkbox" checked={dateOnly} disabled={disabled} onChange={(e) => {
-            const only = e.target.checked;
-            const next = draft ? (only ? draft.slice(0, 10) : draft.length <= 10 ? `${draft}T23:59` : draft) : "";
-            setDateOnly(only);
-            setDraft(next);
-            commit(next, tz, only);
-          }} />
+          <input type="checkbox" checked={draft.dateOnly} disabled={disabled} onChange={(e) => setDateOnly(e.target.checked)} />
           Date only
         </label>
-        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => onCommit(undefined)}>Clear</button> : null}
+        {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
+        <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "", dateOnly: true }, onCommit(undefined))}>Clear</button>
       </div>
-      {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · source ${shown.source}` : ""}</span> : null}
+      <span className="field-hint">{shown && `${shown.home}${shown.source ? ` · source ${shown.source}` : ""}`}</span>
+      <Note text={hint} />
     </div>
   );
 }

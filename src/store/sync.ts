@@ -3,6 +3,7 @@ import { defaultProfile, defaultSettings } from "../domain/defaults";
 import { nowIso } from "../domain/ids";
 import { migrateSettings, type Migration } from "../domain/migrate";
 import { COLLECTIONS, type Profile, type Settings } from "../domain/types";
+import { adoptDocument } from "./rowKeys";
 import type { Store, StoreState } from "./store";
 
 export interface SyncOptions {
@@ -68,8 +69,18 @@ export function retryOnce(attach: (onError: (e: DbError) => void) => Unsubscribe
 function hasSchema(snap: DocumentSnapshot): boolean {
   return snap.exists && typeof snap.data()?.schemaVersion === "number";
 }
-function hasUpdatedAt(snap: DocumentSnapshot): boolean {
-  return snap.exists && typeof snap.data()?.updatedAt === "string";
+/** An empty document counts as missing: taking a lease on a missing one may create it. Anything in it is
+ * someone's profile, though, whatever else is wrong with it, and must never be replaced by an empty one. */
+function hasContent(snap: DocumentSnapshot): boolean {
+  return snap.exists && Object.keys(snap.data() ?? {}).length > 0;
+}
+
+/** A profile written by hand or by a tool may lack parts that the pages count on. What it has in place of a
+ * list becomes the one entry of that list. */
+function completeProfile(empty: Profile, stored: object | undefined): Profile {
+  const profile: Record<string, unknown> = { ...empty, ...stored };
+  for (const [name, part] of Object.entries(empty)) if (Array.isArray(part)) profile[name] = [profile[name] ?? []].flat();
+  return profile as unknown as Profile;
 }
 
 /** Subscribe the store to every collection plus the two singletons; seed defaults once when missing. */
@@ -127,7 +138,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
     const lease = await ref.acquire({ holder: `seed-${Math.random().toString(36).slice(2)}`, ttlMs: 5000 });
     if (!lease.acquired) return;
     const snap = await ref.get();
-    const seeded = path === SETTINGS_PATH ? hasSchema(snap) : hasUpdatedAt(snap);
+    const seeded = path === SETTINGS_PATH ? hasSchema(snap) : hasContent(snap);
     if (!seeded) await ref.set(build());
   }
 
@@ -179,7 +190,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
       (onError) =>
         db.doc(PROFILE_PATH).onSnapshot((snap) => {
           if (stopped) return;
-          if (!hasUpdatedAt(snap)) {
+          if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("profile"); return; }
             settleDefinitive("profile");
             if (!canEdit) { store.setState({ profile: defaultProfile(now()) }); markReady("profile"); return; }
@@ -187,7 +198,9 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
             return;
           }
           settleDefinitive("profile");
-          store.setState({ profile: snap.data() as unknown as Profile });
+          const profile = completeProfile(defaultProfile(now()), snap.data());
+          adoptDocument(store.getState().profile, profile);
+          store.setState({ profile });
           markReady("profile");
         }, onError),
       { isStopped: () => stopped, fail },

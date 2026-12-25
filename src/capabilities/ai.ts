@@ -1,3 +1,4 @@
+import { isRow } from "../domain/profile";
 import type { Profile } from "../domain/types";
 import { errorCode } from "./errors";
 
@@ -45,8 +46,8 @@ export function buildRequirementsPrompt(jobDescription: string): string {
 
 /** Employment summaries and links only — never email, phones, addresses, self-identification answers or the sensitive note. */
 export function profileSummary(profile: Profile): string {
-  const jobs = profile.employment.map((e) => `${e.title} at ${e.company} (${e.start}–${e.end || "present"})${e.summary ? `: ${e.summary}` : ""}`);
-  const links = profile.links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => `${l.label}: ${l.url}`);
+  const jobs = profile.employment.filter(isRow).map((e) => `${e.title} at ${e.company} (${e.start}–${e.end || "present"})${e.summary ? `: ${e.summary}` : ""}`);
+  const links = profile.links.filter((l) => isRow(l) && /^https?:\/\//i.test(l.url)).map((l) => `${l.label}: ${l.url}`);
   return [...jobs, ...links].join("\n");
 }
 

@@ -1,5 +1,12 @@
+import { useContext, useRef } from "react";
+import { isRow } from "../domain/profile";
 import type { PickEntry } from "../domain/types";
+import { adoptRows, newKey, rowKeys, withKeys } from "../store/rowKeys";
 import { DateField, SelectField, TextField } from "./fields";
+import { ToastContext } from "./Toast";
+import type { CommitOutcome } from "./useDraft";
+import { NothingSaved } from "./useSaver";
+import { DraftPlace, useUnsentHere } from "./useUnsent";
 
 export type RowsColumn<T> =
   | { key: keyof T & string; label: string; type?: "text" | "date"; placeholder?: string }
@@ -10,36 +17,78 @@ interface Props<T extends object> {
   rows: T[];
   columns: RowsColumn<T>[];
   blank: () => T;
-  onChange: (update: (current: T[]) => T[]) => void;
+  /** Apply `update` to the rows as they are when the save is made, not as they were shown. It throws
+   * `NothingSaved` when the row someone typed in is gone by then: write nothing. Return the save's promise,
+   * so a cell can tell its save is still on its way or has failed. */
+  onChange: (update: (current: T[]) => T[]) => CommitOutcome;
   disabled?: boolean;
   addLabel?: string;
   rowLabel?: (row: T, index: number) => string;
 }
 
-/** Add/edit/remove rows of small string fields; every input is labelled "<row name> <column label>". The updater is applied to the caller's current rows. */
+/** Add/edit/remove rows of small string fields; every input is labelled "<row name> <column label>". Text
+ * whose row is gone when it is to be saved is not saved, and shown under the rows until it is dismissed. */
 export function RowsEditor<T extends object>({ label, rows, columns, blank, onChange, disabled, addLabel = "Add row", rowLabel }: Props<T>) {
-  const update = (i: number, key: keyof T & string, value: string) => onChange((cur) => cur.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  const place = useContext(DraftPlace);
+  const toast = useContext(ToastContext);
+  const [lost, setLost] = useUnsentHere<Record<string, { text: string; cell: string }>>(`${label} not saved`, {});
+  const shown = useRef(rows);
+  // Lists of the store have their keys. A parent may also pass new ones of its own.
+  const keysOf = (now: T[]) => { adoptRows(shown.current, now); return rowKeys(now); };
+  const keys = keysOf(rows);
+  shown.current = rows;
+
+  const update = (key: number, column: keyof T & string, value: string, cell: string, text: string) => {
+    let gone = false;
+    const outcome = onChange((cur) => {
+      const now = keysOf(cur);
+      gone = !now.includes(key);
+      if (gone) throw new NothingSaved();
+      return withKeys(cur.map((row, i) => (now[i] === key ? { ...(isRow(row) ? row : blank()), [column]: value } : row)), now);
+    });
+    // Text that was refused is back in its box, if the row is still there.
+    void Promise.resolve(outcome).catch(() => false).then((saved) => {
+      if (saved === false && (gone || !rowKeys(shown.current).includes(key))) setLost((all) => ({ ...all, [`${key} ${column}`]: { text, cell } }));
+    });
+    return outcome;
+  };
+  const remove = (key: number) => onChange((cur) => {
+    const now = keysOf(cur);
+    return withKeys(cur.filter((_, i) => now[i] !== key), now.filter((other) => other !== key));
+  });
+  const add = () => onChange((cur) => withKeys([...cur, blank()], [...keysOf(cur), newKey()]));
   return (
     <div className="rows">
       {rows.length === 0 ? <p className="muted">None yet.</p> : null}
       {rows.map((row, i) => {
         const name = rowLabel ? rowLabel(row, i) : `${label} ${i + 1}`;
+        const key = keys[i];
         return (
-          <div key={i} className="rows-row">
-            <div className="grid-3">
-              {columns.map((c) => {
-                const v = String((row as Record<string, unknown>)[c.key] ?? "");
-                const fieldLabel = `${name} ${c.label}`;
-                if (c.type === "date") return <DateField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(i, c.key, nv)} disabled={disabled} />;
-                if (c.type === "select") return <SelectField key={c.key} label={fieldLabel} value={v} options={c.options} onChange={(nv) => update(i, c.key, nv)} allowEmpty={false} disabled={disabled} />;
-                return <TextField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(i, c.key, nv)} placeholder={c.placeholder} disabled={disabled} />;
-              })}
+          <DraftPlace key={key} value={place === null ? null : `${place} ${key}`}>
+            <div className="rows-row">
+              <div className="grid-3">
+                {columns.map((c) => {
+                  const v = String((row as Record<string, unknown> | null)?.[c.key] ?? "");
+                  const cell = { label: `${name} ${c.label}`, value: v, disabled };
+                  const save = (nv: string, text = nv) => update(key, c.key, nv, cell.label, text);
+                  if (c.type === "date") return <DateField key={c.key} {...cell} draftName={c.key} onCommit={save} />;
+                  if (c.type === "select") return <SelectField key={c.key} {...cell} options={c.options} onChange={(id) => save(id, c.options.find((o) => o.id === id)?.label)} allowEmpty={false} />;
+                  return <TextField key={c.key} {...cell} draftName={c.key} onCommit={save} placeholder={c.placeholder} />;
+                })}
+              </div>
+              <button type="button" className="btn ghost" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => remove(key)}>Remove</button>
             </div>
-            <button type="button" className="btn ghost" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => onChange((cur) => cur.filter((_, j) => j !== i))}>Remove</button>
-          </div>
+          </DraftPlace>
         );
       })}
-      <button type="button" className="btn" disabled={disabled} onClick={() => onChange((cur) => [...cur, blank()])}>{addLabel}</button>
+      {Object.entries(lost).map(([id, { text, cell }]) => (
+        <div key={id} className="banner banner-warn row" role="alert">
+          <span>{`This list changed elsewhere while you were typing. Not saved: "${text}" (${cell}).`}</span>
+          <button type="button" className="btn" aria-label={`Copy ${cell}`} onClick={() => void toast?.copy(text)}>Copy</button>
+          <button type="button" className="btn" aria-label={`Dismiss ${cell}`} onClick={() => setLost(({ [id]: _dismissed, ...rest }) => rest)}>Dismiss</button>
+        </div>
+      ))}
+      <button type="button" className="btn" disabled={disabled} onClick={add}>{addLabel}</button>
     </div>
   );
 }

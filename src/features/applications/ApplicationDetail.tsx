@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { priorityScore, suggestedTier } from "../../domain/scoring";
 import type { Tier } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -6,6 +5,7 @@ import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
+import { useDraftGuard } from "../ai/claudeDraft";
 import { ActivityTab } from "./ActivityTab";
 import { AnswersTab } from "./AnswersTab";
 import { InterviewsTab } from "./InterviewsTab";
@@ -15,7 +15,7 @@ import type { AppPatch } from "./types";
 
 export type { AppPatch } from "./types";
 
-type Tab = "overview" | "interviews" | "answers" | "activity" | "notes";
+export type Tab = "overview" | "interviews" | "answers" | "activity" | "notes";
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "interviews", label: "Interviews" },
@@ -24,14 +24,13 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "notes", label: "Notes" },
 ];
 
-export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab: Tab; onTab: (tab: Tab) => void; onClose: () => void }) {
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<Tab>("overview");
-  const [draftDirty, setDraftDirty] = useState(false);
+  const guard = useDraftGuard();
   const app = state.applications[id];
 
   if (!app) {
@@ -47,12 +46,12 @@ export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => 
   const score = priorityScore(app, settings.priorityWeights);
   const remove = async () => {
     const ok = await confirm({ title: `Delete ${app.title} at ${company?.name ?? "?"}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("applications", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("applications", id)))) onClose();
   };
 
   return (
     <Drawer open wide onClose={onClose}
-      closeGuard={() => !draftDirty || confirm({ title: "Discard the draft?", message: "The draft written so far will be lost.", confirmLabel: "Discard draft" })}
+      closeGuard={guard.mayLeave}
       title={<span>{company?.name ?? "?"} <span className="muted">·</span> {app.title}</span>}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" onClick={() => void remove()} disabled={repo.readOnly}>Delete application</button></>}>
       <div className="row" style={{ marginBottom: 12 }}>
@@ -75,7 +74,7 @@ export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => 
       </div>
       <div className="tabs" role="tablist" onKeyDown={(e) => {
         const idx = TABS.findIndex((t) => t.id === tab);
-        const go = (n: number) => { const next = TABS[(n + TABS.length) % TABS.length]; setTab(next.id); document.getElementById(`tab-${next.id}`)?.focus(); e.preventDefault(); };
+        const go = (n: number) => { const next = TABS[(n + TABS.length) % TABS.length]; onTab(next.id); document.getElementById(`tab-${next.id}`)?.focus(); e.preventDefault(); };
         if (e.key === "ArrowRight") go(idx + 1);
         else if (e.key === "ArrowLeft") go(idx - 1);
         else if (e.key === "Home") go(0);
@@ -83,15 +82,15 @@ export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => 
       }}>
         {TABS.map((t) => (
           <button key={t.id} id={`tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
-            className={tab === t.id ? "tab active" : "tab"} onClick={() => setTab(t.id)}>{t.label}</button>
+            className={tab === t.id ? "tab active" : "tab"} onClick={() => onTab(t.id)}>{t.label}</button>
         ))}
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" ? <OverviewTab app={app} patch={patch} />
           : tab === "interviews" ? <InterviewsTab app={app} />
-          : tab === "answers" ? <AnswersTab app={app} patch={patch} onDraftDirty={setDraftDirty} />
+          : tab === "answers" ? <AnswersTab app={app} patch={patch} guard={guard} />
           : tab === "activity" ? <ActivityTab app={app} />
-          : <NotesTab app={app} patch={patch} />}
+          : <NotesTab app={app} patch={patch} disabled={repo.readOnly} />}
       </div>
     </Drawer>
   );

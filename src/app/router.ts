@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 export interface Route {
   path: string;
@@ -25,12 +25,13 @@ export function navigate(to: string): void {
   window.location.hash = to.startsWith("#") ? to : `#${to}`;
 }
 
+function onHashChange(changed: () => void): () => void {
+  window.addEventListener("hashchange", changed);
+  return () => window.removeEventListener("hashchange", changed);
+}
+
+/** The address is read again right after listening starts, so a change made before then is not missed. */
 export function useRoute(): Route {
-  const [route, setRoute] = useState(() => parseHash(window.location.hash));
-  useEffect(() => {
-    const onChange = () => setRoute(parseHash(window.location.hash));
-    window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
-  }, []);
-  return route;
+  const hash = useSyncExternalStore(onHashChange, () => window.location.hash);
+  return useMemo(() => parseHash(hash), [hash]);
 }

@@ -8,6 +8,7 @@ import { absentCapabilities, type Capabilities } from "../../src/capabilities/ty
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildCompany } from "../../src/domain/factories";
 import type { Application } from "../../src/domain/types";
+import { resetSamplePolicy } from "../../src/features/ai/useSample";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const put = (db: ReturnType<typeof createFakeDb>, path: string, doc: object) => db.doc(path).set(doc as unknown as Record<string, unknown>);
@@ -240,5 +241,206 @@ describe("AI draft assist", () => {
     // state update past the end of the test (the fake sample's pace() gate resumes here).
     release();
     await waitFor(() => expect(within(panel).queryByRole("button", { name: "Stop" })).toBeNull());
+  });
+
+  describe("a draft that is not saved yet", () => {
+    const draftBox = () => document.querySelector<HTMLTextAreaElement>("#ai-draft");
+    const tab = (name: string) => fireEvent.click(screen.getByText(name, { selector: "[role=tab]" }));
+    const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
+    const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
+    const closed = () => waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
+    async function edited(extra: Partial<Capabilities> = {}) {
+      const sample = createFakeSample({ reply: () => "First draft." });
+      const db = await open("#/applications/app_1", { sample: Promise.resolve(sample), ...extra });
+      await put(db, "applications/app_2", buildApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied" }, "app_2", NOW));
+      tab("Answers");
+      fireEvent.click(await screen.findByText("Draft with Claude", { selector: "button" }));
+      fireEvent.change(screen.getByLabelText("Question to answer"), { target: { value: "Why Shopify?" } });
+      press("Draft");
+      await waitFor(() => expect(draftBox()?.value).toBe("First draft."));
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "First draft, reworked." } });
+      return { db, sample };
+    }
+
+    it("stays with its application when the drawer moves straight to another one", async () => {
+      await edited();
+      await go("#/applications/app_2");
+      expect(document.querySelector("[role=dialog]")?.textContent).toContain("Data Engineer");
+      expect(draftBox()).toBeNull();
+      press("Draft with Claude");
+      expect((screen.getByLabelText("Question to answer") as HTMLInputElement).value).toBe("");
+      await go("#/applications/app_1");
+      expect(draftBox()?.value).toBe("First draft, reworked.");
+      expect((screen.getByLabelText("Question to answer") as HTMLInputElement).value).toBe("Why Shopify?");
+    });
+
+    it("is there again after the drawer was closed, which needs no question, and after another tab", async () => {
+      await edited();
+      fireEvent.click(screen.getByLabelText("Close"));
+      await closed();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await go("#/applications/app_1");
+      tab("Answers");
+      expect(draftBox()?.value).toBe("First draft, reworked.");
+      tab("Notes");
+      tab("Answers");
+      expect(draftBox()?.value).toBe("First draft, reworked.");
+      // It still counts as edited, so that a new draft does not replace it without asking.
+      await waitFor(() => expect(screen.getByText<HTMLButtonElement>("Draft", { selector: "button" }).disabled).toBe(false));
+      press("Draft");
+      expect((await screen.findByRole("alertdialog")).textContent).toMatch(/Replace your edits\?/);
+      press("Cancel");
+    });
+
+    it("keeps its box when it is cleared, until it is saved or discarded", async () => {
+      const { db } = await edited();
+      tab("Notes");
+      tab("Answers");
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "" } });
+      expect(draftBox()?.value).toBe("");
+      tab("Notes");
+      tab("Answers");
+      expect(draftBox()?.value).toBe("");
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "My own words" } });
+      press("Save as new answer");
+      await waitFor(() => expect(draftBox()).toBeNull());
+      expect((await db.collection("answers").get()).docs.map((d) => d.data()?.body)).toContain("My own words");
+    });
+
+    it.each([["Save as new answer", "tab"], ["Attach to application", "drawer"]])("is not stored twice when it comes back before %s is done, after another %s", async (button, left) => {
+      const { db } = await edited();
+      const real = db.doc.bind(db);
+      let answer: (ok: boolean) => void = () => {};
+      db.doc = ((path: string) => (path.startsWith("answers/") ? { ...real(path), set: async (body: Record<string, unknown>) => {
+        if (await new Promise<boolean>((resolve) => { answer = resolve; })) return real(path).set(body);
+        throw { code: "invalid_argument", message: "" };
+      } } : real(path))) as typeof db.doc;
+      const off = () => ["Save as new answer", "Attach to application"].map((name) => screen.getByText<HTMLButtonElement>(name, { selector: "button" }).disabled);
+      const saving = () => document.querySelector(".ai-panel")?.textContent?.includes("Saving…");
+      const comeBack = async () => {
+        if (left === "tab") tab("Notes");
+        else {
+          await go("#/applications");
+          await go("#/applications/app_1");
+        }
+        tab("Answers");
+      };
+      press(button);
+      await comeBack();
+      expect([draftBox()?.value, ...off(), saving()]).toEqual(["First draft, reworked.", true, true, true]);
+      await act(async () => answer(false));
+      expect([draftBox()?.value, ...off(), saving()]).toEqual(["First draft, reworked.", false, false, false]);
+      press(button);
+      await comeBack();
+      await act(async () => { answer(true); await new Promise((r) => setTimeout(r, 0)); });
+      expect([draftBox(), saving()]).toEqual([null, false]);
+      expect((await db.collection("answers").get()).size).toBe(3);
+    });
+
+    it("keeps a question that has no draft yet", async () => {
+      await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample()) });
+      tab("Answers");
+      fireEvent.click(await screen.findByText("Draft with Claude", { selector: "button" }));
+      fireEvent.change(screen.getByLabelText("Question to answer"), { target: { value: "Why Shopify?" } });
+      tab("Notes");
+      tab("Answers");
+      expect((screen.getByLabelText("Question to answer") as HTMLInputElement).value).toBe("Why Shopify?");
+    });
+
+    it.each([["Discard", 2], ["Save as new answer", 3], ["Attach to application", 3]])("is gone for good after %s", async (button, answers) => {
+      const { db } = await edited();
+      press(button);
+      await waitFor(() => expect(draftBox()).toBeNull());
+      expect((await db.collection("answers").get()).size).toBe(answers);
+      tab("Notes");
+      tab("Answers");
+      expect(draftBox()).toBeNull();
+      expect(document.querySelector(".ai-panel")).toBeNull();
+    });
+
+    it("stays when it could not be saved, and what is typed during a save stays too", async () => {
+      const { db } = await edited();
+      const real = db.doc.bind(db);
+      let answer: (ok: boolean) => void = () => {};
+      db.doc = ((path: string) => (path.startsWith("answers/") ? { ...real(path), set: async (body: Record<string, unknown>) => {
+        if (await new Promise<boolean>((resolve) => { answer = resolve; })) return real(path).set(body);
+        throw { code: "invalid_argument", message: "" };
+      } } : real(path))) as typeof db.doc;
+      press("Save as new answer");
+      await act(async () => answer(false));
+      expect(draftBox()?.value).toBe("First draft, reworked.");
+      press("Save as new answer");
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "First draft, reworked again." } });
+      await act(async () => answer(true));
+      expect((await db.collection("answers").get()).size).toBe(3);
+      expect(draftBox()?.value).toBe("First draft, reworked again.");
+    });
+
+    it("is discarded, as asked, when the drawer is closed while Claude is still writing", async () => {
+      let paces = 0;
+      const sample = createFakeSample({ reply: () => "stuck mid-stream", chunks: 2, pace: () => (paces++ === 0 ? Promise.resolve() : new Promise<void>(() => {})) });
+      await open("#/applications/app_1", { sample: Promise.resolve(sample) });
+      tab("Answers");
+      fireEvent.click(await screen.findByText("Draft with Claude", { selector: "button" }));
+      fireEvent.change(screen.getByLabelText("Question to answer"), { target: { value: "Why Shopify?" } });
+      press("Draft");
+      await waitFor(() => expect(draftBox()?.value).toBe("stuck mi"));
+      fireEvent.click(screen.getByLabelText("Close"));
+      fireEvent.click(await screen.findByText("Discard draft", { selector: "button" }));
+      await closed();
+      await go("#/applications/app_1");
+      tab("Answers");
+      expect(document.querySelector(".ai-panel")).toBeNull();
+    });
+
+    it("keeps what Claude has written so far when the browser's Back button closes the drawer", async () => {
+      let paces = 0;
+      const sample = createFakeSample({ reply: () => "stuck mid-stream", chunks: 2, pace: () => (paces++ === 0 ? Promise.resolve() : new Promise<void>(() => {})) });
+      await open("#/applications/app_1", { sample: Promise.resolve(sample) });
+      tab("Answers");
+      fireEvent.click(await screen.findByText("Draft with Claude", { selector: "button" }));
+      fireEvent.change(screen.getByLabelText("Question to answer"), { target: { value: "Why Shopify?" } });
+      press("Draft");
+      await waitFor(() => expect(draftBox()?.value).toBe("stuck mi"));
+      await go("#/applications");
+      await go("#/applications/app_1");
+      tab("Answers");
+      expect(draftBox()?.value).toBe("stuck mi");
+      expect(draftBox()?.readOnly).toBe(false);
+    });
+
+    it("can still be read and saved when Claude has become unavailable", async () => {
+      let failing = false;
+      const fine = createFakeSample({ reply: () => "First draft." });
+      const denied = createFakeSample({ error: { code: "not_granted", message: "" } });
+      const sample = Object.assign((...args: Parameters<typeof fine>) => (failing ? denied : fine)(...args), { json: fine.json, limits: fine.limits });
+      const { db } = await edited({ sample: Promise.resolve(sample as unknown as typeof fine) });
+      failing = true;
+      try {
+        await go("#/applications/app_2");
+        press("Draft with Claude");
+        fireEvent.change(screen.getByLabelText("Question to answer"), { target: { value: "Q" } });
+        press("Draft");
+        await screen.findByText("Claude drafting is not available in this view.");
+        await go("#/applications/app_1");
+        expect(draftBox()?.value).toBe("First draft, reworked.");
+        press("Save as new answer");
+        await waitFor(async () => expect((await db.collection("answers").get()).size).toBe(3));
+      } finally {
+        act(resetSamplePolicy);
+      }
+    });
+
+    it("is kept for an answer being tailored too", async () => {
+      await open("#/answers/an_2", { sample: Promise.resolve(createFakeSample({ reply: () => "Tailored." })) });
+      fireEvent.click(await screen.findByText("Tailor with Claude", { selector: "button" }));
+      press("Draft");
+      await waitFor(() => expect(draftBox()?.value).toBe("Tailored."));
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "Tailored by hand." } });
+      await go("#/answers/an_1");
+      expect(draftBox()).toBeNull();
+      await go("#/answers/an_2");
+      expect(draftBox()?.value).toBe("Tailored by hand.");
+    });
   });
 });

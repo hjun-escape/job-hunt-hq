@@ -2,13 +2,14 @@ import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { followUpDue } from "../../domain/contacts";
-import { todayIso } from "../../domain/dates";
+import { rawDate, todayIso } from "../../domain/dates";
 import type { Contact } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { ContactEditor } from "./ContactEditor";
 import { referralEntry, referralRank } from "./referral";
@@ -22,9 +23,9 @@ export function ContactsPage({ parts }: PageProps) {
   const [q, setQ] = useState("");
   const [rel, setRel] = useState("");
   const [onlyDue, setOnlyDue] = useState(false);
-  const [newName, setNewName] = useState("");
+  const [newName, setNewName, sendNewName] = useUnsent("new contact name", "");
   const openRelationships = settings.pickLists.contactRelationships.filter((r) => !r.archived);
-  const [newRel, setNewRel] = useState(openRelationships[0]?.id ?? "");
+  const [newRel, setNewRel] = useUnsentChoice("new contact relationship", newName, openRelationships);
   const apps = Object.values(state.applications);
   const today = todayIso(settings.homeTz);
   const flag = (c: Contact) => followUpDue(c, apps, settings.pickLists.statuses, settings.followUpCadenceDays, today);
@@ -43,18 +44,16 @@ export function ContactsPage({ parts }: PageProps) {
     { key: "rel", header: "Relationship", render: (c) => <PickChip list={settings.pickLists.contactRelationships} id={c.relationshipId} />, sortValue: (c) => c.relationshipId },
     { key: "company", header: "Company", render: (c) => (c.companyId ? state.companies[c.companyId]?.name ?? "?" : <span className="muted">—</span>), sortValue: (c) => (c.companyId ? state.companies[c.companyId]?.name ?? null : null) },
     { key: "referral", header: "Referral", render: (c) => { const r = referralEntry(c.referral?.status); return r.id === "not_asked" ? <span className="muted">{r.label}</span> : <Chip color={r.color}>{r.label}</Chip>; }, sortValue: (c) => referralRank(c.referral?.status) },
-    { key: "last", header: "Last contacted", render: (c) => c.lastContactedAt ?? <span className="muted">never</span>, sortValue: (c) => c.lastContactedAt ?? null },
+    { key: "last", header: "Last contacted", render: (c) => rawDate(c.lastContactedAt) || <span className="muted">never</span>, sortValue: (c) => c.lastContactedAt ?? null },
     { key: "due", header: "Follow-up", render: (c) => { const f = flag(c); return f.due ? <Chip color="amber" title={f.reason}>Follow up</Chip> : <span className="muted">—</span>; }, sortValue: (c) => (flag(c).due ? 0 : 1) },
     { key: "email", header: "Email", render: (c) => c.email ?? <span className="muted">—</span>, sortValue: (c) => c.email ?? null },
   ];
   const create = () => {
-    const name = newName.trim();
-    if (!name || !newRel) return;
-    void run(async () => {
-      const c = await repo.createContact({ name, relationshipId: newRel });
-      setNewName("");
+    if (!newName.trim() || !newRel) return;
+    sendNewName((name) => run(async () => {
+      const c = await repo.createContact({ name: name.trim(), relationshipId: newRel });
       navigate(`/contacts/${c.id}`);
-    });
+    }));
   };
   return (
     <section>
@@ -68,7 +67,7 @@ export function ContactsPage({ parts }: PageProps) {
         <span className="muted">{rows.length} shown</span>
       </div>
       <div className="toolbar">
-        <label className="field"><span className="field-label">New contact name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (e.key === "Enter") create(); }} /></label>
+        <label className="field"><span className="field-label">New contact name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <label className="field"><span className="field-label">New contact relationship</span>
           <select value={newRel} onChange={(e) => setNewRel(e.target.value)}>{openRelationships.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>
         </label>
