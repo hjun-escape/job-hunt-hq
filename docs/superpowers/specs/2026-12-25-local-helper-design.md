@@ -1,6 +1,6 @@
 # Local helper and buttons: design
 
-Status: draft, waiting for the maintainer's approval. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Nothing here is built. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
+Status: approved by the maintainer on 2026-12-25. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Nothing here is built. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
 
 ## Intent
 
