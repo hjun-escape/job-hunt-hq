@@ -141,6 +141,22 @@ describe("SKILL.md", () => {
     expect(body).toMatch(/without the quotes the shell could run it/);
   });
 
+  it("asks for company names in English too, because find knows few others", () => {
+    expect(skill().body).toMatch(/Write company names, roles and places in English/);
+  });
+
+  it("says which list's first five employers to check for green cards", () => {
+    expect(skill().body).toMatch(/first five employers of the metro list asked about \(for a state or country, of the first list with `within`\)/);
+  });
+
+  it("treats an id that was not found as not checked, never as no match", () => {
+    const row = skill().body.match(/^\| `not-found`.*$/m)![0];
+    expect(row).toMatch(/`missing`/);
+    expect(row).toMatch(/could not be checked/);
+    expect(row).toMatch(/never.*no match/i);
+    expect(row).not.toMatch(/Treat it as no match/);
+  });
+
   it("says what to do for every error the script can print", () => {
     const { body } = skill();
     const script = read(`${SCRIPTS}lookup.mjs`);
@@ -177,6 +193,8 @@ describe("README", () => {
     const text = section("Use it from Claude Code");
     expect(text).toContain("Node 18 or later");
     expect(text).toContain("hjun-escape.github.io");
+    // Every lookup reads meta.json first.
+    expect(text).toContain("`meta.json`");
     expect(text).toMatch(/data (was )?built \d{4}-\d{2}-\d{2}/i);
     // data.mjs reuses a copy for a day and never deletes one.
     expect(text).toMatch(/temporary folder and reused for a day/);
@@ -200,6 +218,10 @@ describe("README", () => {
       expect(example).toMatch(/A positive LMIA is not a work permit/);
     }
   });
+});
+
+it("tells contributors that a plugin change needs a new version", () => {
+  expect(read("CONTRIBUTING.md")).toMatch(/only when `version` in `plugin\/\.claude-plugin\/plugin\.json` changes/);
 });
 
 it("holds no email address, home path or em dash in the public files", () => {

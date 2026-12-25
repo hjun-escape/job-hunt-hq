@@ -27,7 +27,7 @@ Then ask in your own words: "Does Databricks sponsor visas?", "Who hires data en
 
 It covers the United States and Canada only, and it is not legal advice.
 
-**Privacy:** the lookup script contacts one site, `hjun-escape.github.io` (GitHub Pages), to download files of the dataset. As with any download, GitHub can see your IP address and which files are requested: the name index, which is always downloaded whole, and the file of each company or role you look up. The script sends nothing else, not even the name you typed. Copies of the files are saved in your system's temporary folder and reused for a day. The script does not delete them, so they stay until your system clears that folder. A copy older than a day is used only when the site cannot be reached, and the answer says so.
+**Privacy:** the lookup script contacts one site, `hjun-escape.github.io` (GitHub Pages), to download files of the dataset. As with any download, GitHub can see your IP address and which files are requested: `meta.json` (the data's date, labels and notes) for every lookup, the whole name index when you ask about a company, and the file of each company or role you look up. The script sends nothing else, not even the name you typed. Copies of the files are saved in your system's temporary folder and reused for a day. The script does not delete them, so they stay until your system clears that folder. A copy older than a day is used only when the site cannot be reached, and the answer says so.
 
 ## Features
 
