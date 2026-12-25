@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { countryIn, htmlToText, readPost } from "../../helper/read.mjs";
+import { countryIn, htmlToText, oneLine, readPost } from "../../helper/read.mjs";
+import { visibleText } from "../../helper/visible.mjs";
 import places from "../places.json";
 import ashby from "./samples/ashby-board.json";
 import greenhouse from "./samples/greenhouse-job.json";
@@ -15,6 +16,9 @@ function withCountries(...countries: (string | null)[]) {
 /** What a Lever post with this code and these places gives. */
 const leverCountry = (country: unknown, location: string, ...allLocations: string[]) =>
   readPost("lever", { text: "A", country, categories: { location, allLocations } }, "b")?.country;
+
+/** A text as signs that show nothing: one for each of its bytes. */
+const hide = (text: string) => [...Buffer.from(text)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
 
 describe("readPost", () => {
   it("reads a Greenhouse post", () => {
@@ -35,7 +39,7 @@ describe("readPost", () => {
       board: "sablemedia",
       place: "Toronto; Remote, Canada",
       country: "CA",
-      text: "Before\nafter\u2028the picture",
+      text: "Before\nafter\nthe picture",
     });
   });
 
@@ -150,6 +154,7 @@ describe("readPost", () => {
     const post = readPost("ashby", { title: "A", descriptionPlain: "x".repeat(60_000) }, "b")!;
     expect(post.text).toHaveLength(50_000);
     expect(post.textCut).toBe(true);
+    expect(readPost("ashby", { title: "A", descriptionPlain: "x".repeat(50_001) }, "b")).toHaveProperty("textCut", true);
     expect(readPost("ashby", { title: "A", descriptionPlain: "x".repeat(50_000) }, "b")).not.toHaveProperty("textCut");
   });
 });
@@ -782,7 +787,8 @@ describe("the text of a stranger", () => {
 
   // A pattern or a search that starts again for each of these would go over the rest of the text each time.
   const markup = ["<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>"];
-  it.each([...markup, "\r", "[data:image/]", "\n[data:image/]\n"])(
+  const unseen = ["\u200b", "👩\u200d", "👩&#x200D;", "&#8203;", "<b>\u200b", "<p>\u200b</p>"];
+  it.each([...markup, ...unseen, "\r", "[data:image/]", "\n[data:image/]\n"])(
     "is quick with a million characters of %j as well",
     (piece) => {
       const text = `${piece.repeat(1_000_000 / piece.length)}x`;
@@ -823,14 +829,63 @@ describe("the text of a stranger", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
+  it("lets no hidden sentence through, sent as it is or as a number", () => {
+    const fields = { title: `A${hide("one")}`, location: `Seoul${hide("two")}`, descriptionPlain: `b${hide("three")}\u200b` };
+    expect(readPost("ashby", fields, "b")).toMatchObject({ title: "A", place: "Seoul", text: "b" });
+    expect(htmlToText("a&#8203;b&#xFE01;&#917760;c&#65039;")).toBe("abc");
+    expect(oneLine(` A${hide("one")}\u200b\n B `)).toBe("A B");
+  });
+
+  it("keeps an emoji built of several signs", () => {
+    expect(htmlToText("<p>Team &#x1F469;&#x200D;&#x1F4BB; &#x2764;&#xFE0F;</p>")).toBe("Team 👩‍💻 ❤️");
+    // A tag within the line does not end it either.
+    expect(htmlToText("<p>Team &#x1F469;<b>&#x200D;</b>&#x1F4BB; &#x2764;<b>&#xFE0F;</b></p>")).toBe("Team 👩‍💻 ❤️");
+    expect(readPost("ashby", { title: "👩‍💻 A", descriptionPlain: "❤️ b" }, "b")).toMatchObject({ title: "👩‍💻 A", text: "❤️ b" });
+  });
+
+  it("makes no line and no point of signs that show nothing", () => {
+    expect(htmlToText(`<p>a</p><p>${hide("one")}</p><ul><li>&#8203;</li><li>b</li></ul>`)).toBe("a\n\n- b");
+  });
+
+  it("leaves nothing hidden where a post is cut or a picture is taken out", () => {
+    const marks = "\u0301".repeat(30);
+    const posts = [
+      { title: `${"x".repeat(297)}👩‍💻`, descriptionPlain: `${"x".repeat(49_997)}👩‍💻` },
+      { title: `${"x".repeat(299)}❤️`, descriptionPlain: `e${`${marks}[data:image/]`.repeat(3)}` },
+    ].map((job) => readPost("ashby", job, "b"));
+    expect(posts).toEqual([
+      { title: `${"x".repeat(297)}👩`, board: "b", text: `${"x".repeat(49_997)}👩`, textCut: true },
+      { title: `${"x".repeat(299)}❤`, board: "b", text: `e${marks}` },
+    ]);
+    expect(htmlToText(`e${`${marks}<b></b>`.repeat(3)}`)).toBe(`e${marks}`);
+  });
+
+  it("takes a run of millions of marks in every field", () => {
+    // visibleText alone gives up on so many.
+    const x = `e${"\u0301".repeat(4_500_000)} f`;
+    const short = `e${"\u0301".repeat(30)} f`;
+    const post = readPost("greenhouse", { title: x, company_name: x, location: { name: x }, content: x }, "b");
+    expect(post).toEqual({ title: short, company: short, board: "b", place: short, text: short });
+    expect(readPost("ashby", { title: "A", descriptionPlain: x }, "b")).toEqual({ title: "A", board: "b", text: short });
+    expect(oneLine(x)).toBe(short);
+  }, 30_000);
+
+  it("reads a text of millions of signs like a short one", () => {
+    // Eleven signs, so that a cut after each million would fall within an emoji.
+    // The texts are too long to be shown when they differ.
+    expect(oneLine("👩‍💻 ❤️,\r\n".repeat(300_000)) === "👩‍💻 ❤️, ".repeat(300_000).trim()).toBe(true);
+    const oneWord = oneLine("👩‍💻".repeat(600_000));
+    expect(oneWord === visibleText(oneWord)).toBe(true);
+  }, 30_000);
+
   it("leaves out letters nobody can see, and is not stopped by a number that is no letter", () => {
-    expect(htmlToText("a&#x110000;b&#0;c&#xE0041;d&#x202E;e")).toBe("a&#x110000;bcde");
+    expect(htmlToText("a&#x110000;b&#0;c&#xE0041;d&#x202E;e")).toBe("a&#x110000;b cde");
     expect(readPost("ashby", { title: "A\u{E0041}", descriptionPlain: "b\u202Ec" }, "b")).toMatchObject({ title: "A", text: "bc" });
     expect(readPost("greenhouse", { title: "A", company_name: "B\u{E0041}\nC" }, "b")).toHaveProperty("company", "B C");
   });
 
   it("leaves them out of every field of every board", () => {
-    const hidden = "\u0000\u0007\u001b\u007f\u009f\u202a\u202e\u2066\u2069\u{e0000}\u{e007f}";
+    const hidden = `\u00ad\u200b\u202a\u202e\u2066\u2069\ufeff\u{e0000}\u{e007f}${hide("one")}`;
     const x = `x${hidden}y`;
     const posts = [
       readPost("greenhouse", { title: x, company_name: x, location: { name: x }, content: x }, "b"),
@@ -846,6 +901,12 @@ describe("the text of a stranger", () => {
       { title: "xy", board: "b", place: "xy; xyz", text: "xy" },
       { title: "xy", board: "b", place: "xy", text: "xy\n\nxy\nxy\n\nxy" },
     ]);
+  });
+
+  it("puts one space for signs that only some programs show", () => {
+    const x = "x\u0000\u0007\u001b\u007f\u009f\u3164\ue000y";
+    const post = readPost("greenhouse", { title: x, company_name: x, location: { name: x }, content: x }, "b");
+    expect(post).toEqual({ title: "x y", company: "x y", board: "b", place: "x y", text: "x y" });
   });
 
   it("does not let two halves become a letter nobody can see", () => {

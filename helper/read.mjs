@@ -4,6 +4,8 @@
 // So a field of the wrong kind counts as missing, and nothing goes over the same text again and again: a post made
 // of a million < must not keep the helper busy.
 
+import { visibleText } from "./visible.mjs";
+
 /** @import { Site } from "./boards.mjs" */
 /**
  * `board` is the name in the link, not the company's. `country` is a two-letter code in capitals.
@@ -104,7 +106,6 @@ export function readPost(site, data, board) {
   const place = shortLine([...names].join("; "));
   const country = theOnly(fields.places.map((each) => each.country));
   const closesAt = textOf(fields.closesAt);
-  const text = cut(fields.text, LONGEST_TEXT);
   return {
     title,
     ...(company && { company }),
@@ -112,8 +113,8 @@ export function readPost(site, data, board) {
     ...(place && { place }),
     ...(country && { country }),
     ...(isMoment(closesAt) && { closesAt }),
-    text,
-    ...(text !== fields.text && { textCut: true }),
+    text: cut(fields.text, LONGEST_TEXT),
+    ...(fields.text.length > LONGEST_TEXT && { textCut: true }),
   };
 }
 
@@ -148,20 +149,29 @@ function isMoment(text) {
 
 // ---- Plain text ----
 
-/**
- * What nobody can see but Claude would read: control characters except tabs and line breaks, direction marks and
- * the invisible tag letters. A half of a letter goes too, because two halves could become one of these.
- */
-const HIDDEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}\p{Surrogate}]/gu;
+/** How many signs go through visibleText at once. It throws on more than four million marks in a row. */
+const PIECE = 1_000_000;
 
-/** The text without letters that nobody can see. Every line ends with \n. @param {string} text */
-function visible(text) {
-  return text.replace(/\r\n?/g, "\n").replace(HIDDEN, "");
+/**
+ * A field as `visibleText` gives it, however long it is. A piece ends before a space, where nothing is cut that belongs
+ * together. Only a million signs without a space are cut in their middle, and at worst an emoji there falls apart.
+ * @param {unknown} value
+ */
+function seen(value) {
+  let rest = textOf(value);
+  let before = "";
+  while (rest.length > PIECE) {
+    const space = rest.lastIndexOf(" ", PIECE);
+    const end = space > 0 ? space : PIECE;
+    before += visibleText(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  return visibleText(before + rest);
 }
 
-/** @param {unknown} value */
-function oneLine(value) {
-  return visible(textOf(value)).split(/\s+/).join(" ").trim();
+/** The text of a field in one line, without what nobody can see. @param {unknown} value */
+export function oneLine(value) {
+  return seen(value).split(/\s+/).join(" ").trim();
 }
 
 /** @param {unknown} value */
@@ -169,16 +179,19 @@ function shortLine(value) {
   return cut(oneLine(value), LONGEST_LINE);
 }
 
-/** @param {string} text @param {number} longest */
+/**
+ * The start of a text that has been through `seen`. It is looked at once more, because a sign that joined two others
+ * shows nothing when the second one is cut off, and marks stand in one row when a picture between them is gone.
+ * @param {string} text
+ * @param {number} longest
+ */
 function cut(text, longest) {
-  if (text.length <= longest) return text;
-  const halfLetter = /[\ud800-\udbff]/.test(text[longest - 1]);
-  return text.slice(0, halfLetter ? longest - 1 : longest).trimEnd();
+  return visibleText(text.slice(0, longest)).trimEnd();
 }
 
 /** @param {unknown} value */
 function plainText(value) {
-  return tidy(withoutPictures(visible(textOf(value))));
+  return tidy(withoutPictures(seen(value)));
 }
 
 /** Lines without spaces around them, and never more than one empty line in a row. @param {string} text */
@@ -260,9 +273,12 @@ export function htmlToText(html) {
   let lineBreaks = 0;
   let point = false;
 
-  /** @param {string} piece */
-  const write = (piece) => {
-    const text = visible(decode(piece)).replace(/[ \t\n\f\u00a0]+/g, " ");
+  // What stands between two line breaks is looked at as a whole: the parts of an emoji may stand in several tags.
+  let line = "";
+
+  const write = () => {
+    const text = seen(line).replace(/[ \t\n\u00a0]+/g, " ");
+    line = "";
     if (!text) return;
     if (text !== " ") {
       out.push("\n".repeat(lineBreaks), point ? "- " : "");
@@ -276,7 +292,7 @@ export function htmlToText(html) {
   for (;;) {
     tags.lastIndex = at;
     const tag = tags.exec(html);
-    write(html.slice(at, tag?.index));
+    line += decode(html.slice(at, tag?.index));
     if (!tag) break;
 
     const end = endOfTag(tag[1], html, tags.lastIndex);
@@ -285,6 +301,7 @@ export function htmlToText(html) {
 
     const closes = tag[1].startsWith("/");
     const name = tag[1].slice(closes ? 1 : 0).toLowerCase();
+    if (name === "br" || LINE_BREAKS.has(name)) write();
     if (name === "br") lineBreaks += 1;
     lineBreaks = Math.max(lineBreaks, LINE_BREAKS.get(name) ?? 0);
     if (name === "li") point = !closes;
@@ -298,6 +315,7 @@ export function htmlToText(html) {
       at = close.index;
     }
   }
+  write();
   return tidy(withoutPictures(out.join("").replace(/ {2,}/g, " ")));
 }
 
@@ -463,7 +481,7 @@ const AND = / and (?:the )?| ?[&+] ?/g;
 
 /**
  * What `placesIn` writes for each name: the code of its country, in capitals. Behind the codes of a name that is no
- * answer stands a \0, which `visible` takes out of every text.
+ * answer stands a \0, which `seen` leaves in no text.
  */
 const NAMES = countryNames();
 
@@ -534,7 +552,7 @@ function placesIn(written) {
 
 /** @param {unknown} text */
 function readable(text) {
-  return searchable(visible(textOf(text)).replace(/[\n\u2028\u2029]/g, ";"));
+  return searchable(seen(text).replace(/\n/g, ";"));
 }
 
 /** @param {string} written */
