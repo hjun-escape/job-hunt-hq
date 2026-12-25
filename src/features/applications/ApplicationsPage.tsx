@@ -9,7 +9,7 @@ import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column, SortDir } from "../../ui/sortRows";
-import { ApplicationDetail } from "./ApplicationDetail";
+import { ApplicationDetail, type Tab } from "./ApplicationDetail";
 import { ColumnChooser } from "./ColumnChooser";
 import { loadColumnPrefs, saveColumnPrefs } from "./columnPrefs";
 import { KanbanBoard } from "./KanbanBoard";
@@ -28,7 +28,10 @@ export function ApplicationsPage({ parts, query }: PageProps) {
   const [sortKey, setSortKey] = useState(() => (loadColumnPrefs().includes("deadline") ? "deadline" : "company"));
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
   const [visible, setVisible] = useState<string[]>(loadColumnPrefs);
+  // The chosen tab stays when the drawer moves to another application, and is forgotten when it closes.
+  if (!parts[0] && tab !== "overview") setTab("overview");
   const pl = settings.pickLists;
   const tz = settings.homeTz;
   const view = query.get("view") === "board" ? "board" : "table";
@@ -150,7 +153,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
           emptyText='No applications match. Add one with "New application".' />
       )}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
-      {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
+      {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
     </section>
   );
 }

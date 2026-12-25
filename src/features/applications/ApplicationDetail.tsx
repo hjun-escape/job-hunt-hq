@@ -15,7 +15,7 @@ import type { AppPatch } from "./types";
 
 export type { AppPatch } from "./types";
 
-type Tab = "overview" | "interviews" | "answers" | "activity" | "notes";
+export type Tab = "overview" | "interviews" | "answers" | "activity" | "notes";
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "interviews", label: "Interviews" },
@@ -24,13 +24,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "notes", label: "Notes" },
 ];
 
-export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab: Tab; onTab: (tab: Tab) => void; onClose: () => void }) {
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
   const { status, run } = useSaver();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<Tab>("overview");
   const [draftDirty, setDraftDirty] = useState(false);
   const app = state.applications[id];
 
@@ -75,7 +74,7 @@ export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => 
       </div>
       <div className="tabs" role="tablist" onKeyDown={(e) => {
         const idx = TABS.findIndex((t) => t.id === tab);
-        const go = (n: number) => { const next = TABS[(n + TABS.length) % TABS.length]; setTab(next.id); document.getElementById(`tab-${next.id}`)?.focus(); e.preventDefault(); };
+        const go = (n: number) => { const next = TABS[(n + TABS.length) % TABS.length]; onTab(next.id); document.getElementById(`tab-${next.id}`)?.focus(); e.preventDefault(); };
         if (e.key === "ArrowRight") go(idx + 1);
         else if (e.key === "ArrowLeft") go(idx - 1);
         else if (e.key === "Home") go(0);
@@ -83,7 +82,7 @@ export function ApplicationDetail({ id, onClose }: { id: string; onClose: () => 
       }}>
         {TABS.map((t) => (
           <button key={t.id} id={`tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
-            className={tab === t.id ? "tab active" : "tab"} onClick={() => setTab(t.id)}>{t.label}</button>
+            className={tab === t.id ? "tab active" : "tab"} onClick={() => onTab(t.id)}>{t.label}</button>
         ))}
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
