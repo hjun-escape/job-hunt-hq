@@ -1,12 +1,12 @@
 import { useRef } from "react";
 import { useConfirm } from "../../ui/Confirm";
-import { useUnsent } from "../../ui/useUnsent";
+import { useUnsentHere } from "../../ui/useUnsent";
 
-/** The name a draft is kept under, one for each application or answer it is written for. */
-export const draftName = (ownerId: string): string => `claude draft ${ownerId}`;
+/** The name a draft is kept under, with the application or answer that is open. */
+export const DRAFT = "claude draft";
 
-/** Whether this application or answer has a draft, or a question for one, that is neither saved nor discarded. */
-export const useHasDraft = (ownerId: string): boolean => useUnsent<unknown>(draftName(ownerId), null)[0] !== null;
+/** Whether that application or answer has a draft, or a question for one, that is neither saved nor discarded. */
+export const useHasDraft = (): boolean => useUnsentHere<unknown>(DRAFT, null)[0] !== null;
 
 export type DraftGuard = ReturnType<typeof useDraftGuard>;
 

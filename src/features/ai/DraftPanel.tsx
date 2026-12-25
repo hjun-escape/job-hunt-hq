@@ -7,8 +7,8 @@ import { useConfirm } from "../../ui/Confirm";
 import { Field } from "../../ui/fields";
 import { useToast } from "../../ui/Toast";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsent } from "../../ui/useUnsent";
-import { draftName, type DraftGuard } from "./claudeDraft";
+import { useUnsentHere } from "../../ui/useUnsent";
+import { DRAFT, type DraftGuard } from "./claudeDraft";
 import { useSample } from "./useSample";
 
 interface Props {
@@ -26,7 +26,8 @@ interface Form {
   includeJd: boolean;
   includeProfile: boolean;
   ticked: string[];
-  text: string;
+  /** `null` until the first draft is asked for. A draft that the person has emptied is still one. */
+  text: string | null;
   /** The person has changed the text since Claude wrote it. */
   edited: boolean;
 }
@@ -39,18 +40,22 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const profile = useProfile();
   const confirm = useConfirm();
   const toast = useToast();
-  const { status, run } = useSaver();
+  const { run } = useSaver();
   const company = app ? (state.companies[app.companyId]?.name ?? "the company") : "the company";
   const blank: Form = {
     question: answer?.question ?? answer?.title ?? "", language: answer?.language === "ko" ? "ko" : "en", length: "medium",
-    includeJd: !!app?.jobDescription?.trim(), includeProfile: true, ticked: answer ? [answer.id] : (app?.answerIds ?? []), text: "", edited: false,
+    includeJd: !!app?.jobDescription?.trim(), includeProfile: true, ticked: answer ? [answer.id] : (app?.answerIds ?? []), text: null, edited: false,
   };
-  const [form, setForm] = useUnsent(draftName((app ?? answer)?.id ?? ""), blank);
+  const [form, setForm] = useUnsentHere(DRAFT, blank);
+  // Kept like the draft, which can come back before its save has landed.
+  const [saving, setSaving] = useUnsentHere(`${DRAFT} saving`, false);
   const change = (part: Partial<Form>) => setForm((now) => ({ ...now, ...part }));
-  const { question, language, length, includeJd, includeProfile, ticked, text } = form;
+  const { question, language, length, includeJd, includeProfile, ticked } = form;
+  const text = form.text ?? "";
   const sample = useSample(sampleCapability, [text, (next) => change({ text: next })]);
   const bank = Object.values(state.answers).sort((a, b) => a.title.localeCompare(b.title));
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
+  const canSave = !!text.trim() && !busy && !repo.readOnly && !saving;
 
   const draftInput = {
     question, company, role: app?.title ?? "the role",
@@ -75,7 +80,11 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
     void sample.run(prompt, { cache: false });
   };
 
-  const save = (attach: boolean) => void run(async () => {
+  const save = (attach: boolean) => {
+    setSaving(true);
+    void run(() => store(attach)).then(() => setSaving(false));
+  };
+  const store = async (attach: boolean) => {
     const title = question.trim() || `Draft for ${company}`;
     const created = await repo.createAnswer({ kindId: "answer", title, ...(question.trim() ? { question: question.trim() } : {}), body: text, language });
     if (attach && app) await repo.modify("applications", app.id, (cur) => ({ answerIds: cur.answerIds.includes(created.id) ? cur.answerIds : [...cur.answerIds, created.id] }));
@@ -83,7 +92,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
     // What was typed meanwhile is not in that answer, so it stays.
     setForm((now) => (now === form ? blank : now));
     onClose();
-  });
+  };
 
   return (
     <section className="section ai-panel" aria-label="Draft with Claude" onKeyDown={(e) => { if (e.key === "Escape" && busy) e.stopPropagation(); }}>
@@ -121,15 +130,16 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
       {overBy > 0 ? <p className="field-hint danger-text" role="status">{`Prompt is ${Math.ceil(overBy / 1024)} KB over the limit — untick sources or shorten the job description.`}</p> : null}
       {sampleCapability !== undefined && !sample.available ? <p className="muted">Claude drafting is not available in this view.</p> : null}
       {sample.error ? <p className="field-hint danger-text" role="alert">{sample.error}</p> : null}
-      {sample.phase !== "idle" || text ? (
+      {form.text !== null ? (
         <Field label="Draft" htmlFor="ai-draft" hint="Edit freely. It stays here until you save or discard it, or reload the page.">
           <textarea id="ai-draft" rows={12} value={text} readOnly={busy} onChange={(e) => change({ text: e.target.value, edited: true })} />
         </Field>
       ) : null}
       <div className="row">
-        <button type="button" className="btn primary" disabled={!text.trim() || busy || repo.readOnly || status === "saving"} onClick={() => save(false)}>Save as new answer</button>
-        {app ? <button type="button" className="btn" disabled={!text.trim() || busy || repo.readOnly || status === "saving"} onClick={() => save(true)}>Attach to application</button> : null}
+        <button type="button" className="btn primary" disabled={!canSave} onClick={() => save(false)}>Save as new answer</button>
+        {app ? <button type="button" className="btn" disabled={!canSave} onClick={() => save(true)}>Attach to application</button> : null}
         <button type="button" className="btn ghost" onClick={() => { discard(); onClose(); }}>Discard</button>
+        <span className="muted">{saving ? "Saving…" : ""}</span>
       </div>
     </section>
   );

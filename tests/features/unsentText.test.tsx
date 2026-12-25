@@ -240,6 +240,29 @@ describe("text for something new", () => {
     expect(box("Posting URL").value).toBe("https://a.example");
   });
 
+  it("does not add a new application twice when its form comes back before it is saved", async () => {
+    const { db, slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
+    const create = () => screen.getByText<HTMLButtonElement>("Create", { selector: "button" });
+    const comeBack = async () => { await go("#/"); await go("#/applications"); press("New application"); };
+    press("New application");
+    type("Role title", "Platform Engineer");
+    type("Company", "Fresh Co");
+    press("Create");
+    await comeBack();
+    expect([box("Role title").value, create().disabled, document.querySelector(".drawer-foot")?.textContent]).toEqual(["Platform Engineer", true, "Saving…Create"]);
+    await act(() => slow.release(false));
+    expect([box("Role title").value, create().disabled]).toEqual(["Platform Engineer", false]);
+    press("Create");
+    await comeBack();
+    await act(slow.release);
+    expect(create().disabled).toBe(true);
+    await act(slow.release);
+    expect([box("Role title").value, box("Company").value, create().disabled]).toEqual(["", "", true]);
+    expect(document.querySelector(".drawer-foot")?.textContent).toBe("Create");
+    expect((await names(db, "companies", "name")).filter((n) => n === "Fresh Co")).toHaveLength(1);
+    expect((await names(db, "applications", "title")).filter((n) => n === "Platform Engineer")).toHaveLength(1);
+  });
+
   it.each([
     ["contact", "#/contacts", "New contact name", "Add contact", "contactRelationships", "contacts", "relationshipId"],
     ["answer", "#/answers", "New answer title", "Add answer", "answerKinds", "answers", "kindId"],

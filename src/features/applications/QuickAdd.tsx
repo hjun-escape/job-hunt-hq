@@ -9,21 +9,24 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { run } = useSaver();
   const pl = settings.pickLists;
   const countries = pl.countries.filter((c) => !c.archived);
   const channels = pl.channels.filter((c) => !c.archived);
   const openStatuses = pl.statuses.filter((s) => s.group === "open" && !s.archived);
   const blank = { title: "", company: "", url: "", countryId: "", channelId: "", statusId: "saved" };
   const [kept, setForm] = useUnsent("new application", blank);
+  // Kept like the form, which can come back before its save has landed.
+  const [saving, setSaving] = useUnsent("new application saving", false);
   const form = { ...kept, countryId: openChoice(kept.countryId, countries), channelId: openChoice(kept.channelId, channels), statusId: openChoice(kept.statusId, openStatuses) };
   const companies = Object.values(state.companies);
-  const canSubmit = openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && status !== "saving";
+  const canSubmit = openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && !saving;
 
   const submit = () => {
     if (!canSubmit) return;
     const title = form.title.trim();
     const name = form.company.trim();
+    setSaving(true);
     void run(async () => {
       const existing = companies.find((c) => c.name.toLowerCase() === name.toLowerCase());
       const company = existing ?? (await repo.createCompany({ name }));
@@ -35,12 +38,12 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
       setForm((now) => (now === kept ? blank : now));
       onClose();
       navigate(`/applications/${app.id}`);
-    });
+    }).then(() => setSaving(false));
   };
 
   return (
     <Drawer open={open} title="New application" onClose={onClose}
-      footer={<><span className="muted">{status === "saving" ? "Saving…" : ""}</span><button type="button" className="btn primary" onClick={submit} disabled={!canSubmit}>Create</button></>}>
+      footer={<><span className="muted">{saving ? "Saving…" : ""}</span><button type="button" className="btn primary" onClick={submit} disabled={!canSubmit}>Create</button></>}>
       {openStatuses.length === 0 ? <p className="banner banner-warn" role="alert">There is no open status to file this under. Unarchive one in Settings › Pick lists first.</p> : null}
       <Field label="Role title" htmlFor="qa-title">
         <input id="qa-title" value={form.title} autoFocus onChange={(e) => setForm((now) => ({ ...now, title: e.target.value }))} onKeyDown={(e) => { if (isEnter(e)) submit(); }} />

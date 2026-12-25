@@ -19,7 +19,7 @@ export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p:
   const toast = useToast();
   const sampleCap = useCapability(caps.sample);
   const samplePolicy = useSamplePolicy();
-  const hasDraft = useHasDraft(app.id);
+  const hasDraft = useHasDraft();
   const [drafting, setDrafting] = useState(hasDraft);
   const [pick, setPick] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);

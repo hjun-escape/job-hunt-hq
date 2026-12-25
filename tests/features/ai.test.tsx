@@ -292,6 +292,51 @@ describe("AI draft assist", () => {
       press("Cancel");
     });
 
+    it("keeps its box when it is cleared, until it is saved or discarded", async () => {
+      const { db } = await edited();
+      tab("Notes");
+      tab("Answers");
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "" } });
+      expect(draftBox()?.value).toBe("");
+      tab("Notes");
+      tab("Answers");
+      expect(draftBox()?.value).toBe("");
+      fireEvent.change(draftBox() as HTMLElement, { target: { value: "My own words" } });
+      press("Save as new answer");
+      await waitFor(() => expect(draftBox()).toBeNull());
+      expect((await db.collection("answers").get()).docs.map((d) => d.data()?.body)).toContain("My own words");
+    });
+
+    it.each([["Save as new answer", "tab"], ["Attach to application", "drawer"]])("is not stored twice when it comes back before %s is done, after another %s", async (button, left) => {
+      const { db } = await edited();
+      const real = db.doc.bind(db);
+      let answer: (ok: boolean) => void = () => {};
+      db.doc = ((path: string) => (path.startsWith("answers/") ? { ...real(path), set: async (body: Record<string, unknown>) => {
+        if (await new Promise<boolean>((resolve) => { answer = resolve; })) return real(path).set(body);
+        throw { code: "invalid_argument", message: "" };
+      } } : real(path))) as typeof db.doc;
+      const off = () => ["Save as new answer", "Attach to application"].map((name) => screen.getByText<HTMLButtonElement>(name, { selector: "button" }).disabled);
+      const saving = () => document.querySelector(".ai-panel")?.textContent?.includes("Saving…");
+      const comeBack = async () => {
+        if (left === "tab") tab("Notes");
+        else {
+          await go("#/applications");
+          await go("#/applications/app_1");
+        }
+        tab("Answers");
+      };
+      press(button);
+      await comeBack();
+      expect([draftBox()?.value, ...off(), saving()]).toEqual(["First draft, reworked.", true, true, true]);
+      await act(async () => answer(false));
+      expect([draftBox()?.value, ...off(), saving()]).toEqual(["First draft, reworked.", false, false, false]);
+      press(button);
+      await comeBack();
+      await act(async () => { answer(true); await new Promise((r) => setTimeout(r, 0)); });
+      expect([draftBox(), saving()]).toEqual([null, false]);
+      expect((await db.collection("answers").get()).size).toBe(3);
+    });
+
     it("keeps a question that has no draft yet", async () => {
       await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample()) });
       tab("Answers");
