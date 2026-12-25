@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { compareDates, formatForHome, rawAt, readDate } from "./dates";
+import { compareDates, formatForHome, rawAt, readDate, usableZone } from "./dates";
 import type { Interview, ZonedInstant } from "./types";
 
 export type Bucket = "today" | "thisWeek" | "nextWeek" | "later" | "unscheduled" | "past";
@@ -11,9 +11,11 @@ export const BUCKET_LABELS: Record<Bucket, string> = {
 /** Buckets by the home-zone calendar: anything before now is past; weeks end on Sunday in the home zone.
  * A time that cannot be read is no time: the round counts as not scheduled. */
 export function bucketFor(scheduledAt: ZonedInstant | undefined, homeTz: string, now: DateTime = DateTime.utc()): Bucket {
-  const t = readDate(scheduledAt?.at)?.setZone(homeTz);
+  // In a zone that does not exist no time is before or after another, and nothing would ever be past.
+  const tz = usableZone(homeTz);
+  const t = readDate(scheduledAt?.at)?.setZone(tz);
   if (!t) return "unscheduled";
-  const local = now.setZone(homeTz);
+  const local = now.setZone(tz);
   if (t < local) return "past";
   if (t.hasSame(local, "day")) return "today";
   const weekEnd = local.endOf("week");
@@ -36,10 +38,10 @@ export function groupInterviews(interviews: Interview[], homeTz: string, now?: D
 
 /** An application's rounds: scheduled ones in time order, then unscheduled by creation. */
 export function roundsFor(applicationId: string, interviews: Interview[]): Interview[] {
-  const time = (i: Interview) => (readDate(i.scheduledAt?.at) ? i.scheduledAt?.at : "~");
+  const time = (i: Interview) => (readDate(i.scheduledAt?.at) ? i.scheduledAt?.at : undefined);
   return interviews
     .filter((i) => i.applicationId === applicationId)
-    .sort((a, b) => compareDates(time(a), time(b)) || compareDates(a.createdAt, b.createdAt));
+    .sort((a, b) => Number(!time(a)) - Number(!time(b)) || compareDates(time(a), time(b)) || compareDates(a.createdAt, b.createdAt));
 }
 
 export function formatSlot(scheduledAt: ZonedInstant | undefined, homeTz: string): string {
