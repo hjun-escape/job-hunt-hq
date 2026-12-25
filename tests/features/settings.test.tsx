@@ -339,6 +339,37 @@ describe("SettingsPage", () => {
       expect(await stored()).toMatchObject({ displayCurrency: "EUR", priorityWeights: { desire: 0.4 } });
     });
 
+    it("does not undo a reset or a full restore with an older save that fails once the page was left and opened again", async () => {
+      const { slow, settings, stored, status } = await show();
+      const finished = (label: string, value: string) => { type(label, value); fireEvent.blur(box(label)); };
+      const awayAndBack = async () => { await go("#/prep"); await go("#/settings"); };
+      finished("Desire weight", "0.9");
+      finished("Label applied", "Sent off");
+      await reset();
+      await awayAndBack();
+      expect(["Desire weight", "Label applied"].map((label) => box(label).value)).toEqual(["0.9", "Sent off"]);
+      for (const ok of [false, false, true]) await act(() => slow.release(ok));
+      expect(["Desire weight", "Label applied"].map((label) => box(label).value)).toEqual(["0.4", "Applied"]);
+      await awayAndBack();
+
+      finished("Display currency", "eur");
+      const backup = buildBackup({ settings, profile: defaultProfile(NOW), applications: {}, companies: {}, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} }, NOW);
+      fireEvent.change(box("Restore from backup"), { target: { files: [new File([JSON.stringify(backup)], "good.json", { type: "application/json" })] } });
+      await screen.findByText(/good\.json/);
+      fireEvent.click(box("Replace everything"));
+      press("Restore");
+      await confirm("REPLACE", "Replace");
+      await awayAndBack();
+      await act(() => slow.release(false));
+      await act(slow.release);
+      await act(slow.release);
+      expect(box("Display currency").value).toBe("CAD");
+      await go("#/prep");
+      await act(slow.release);
+      expect(await stored()).toMatchObject({ displayCurrency: "CAD", priorityWeights: { desire: 0.4 } });
+      expect(await status("applied")).toMatchObject({ label: "Applied" });
+    });
+
     it("keeps what was not saved when the reset fails, and saves what was finished meanwhile", async () => {
       const { slow, stored } = await show();
       await failing(slow, "Desire weight", "0.9");

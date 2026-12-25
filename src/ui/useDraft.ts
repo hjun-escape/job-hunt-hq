@@ -15,6 +15,8 @@ export const NOT_SAVED = "Not saved yet.";
 
 interface Sent<T> {
   draft: T;
+  /** See `FieldState`. */
+  at: number;
   /** A button asked for this save, so there is no typing a failure could lose. */
   byButton: boolean;
   /** Resolves once the save has finished, to whether it was saved. */
@@ -152,7 +154,7 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     s.typed = false;
     setUnsaved(false);
     if (isPromiseLike(outcome)) {
-      const sent = { draft: s.draft, byButton, done: outcome.then((ok) => ok !== false, () => false) };
+      const sent = { draft: s.draft, at: s.at, byButton, done: outcome.then((ok) => ok !== false, () => false) };
       s.saving = [...s.saving, sent];
       if (key !== null) remember(key, sent);
       watch(sent);
@@ -217,8 +219,9 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     missed.forEach(watch);
     if (missed.some((one) => same(one.draft, stored))) s.settled = null;
     if (missed.length > 0 && !s.typed) {
-      s.draft = missed[missed.length - 1].draft;
-      setDraft(s.draft);
+      const { draft, at } = missed[missed.length - 1];
+      Object.assign(s, { draft, at });
+      setDraft(draft);
     }
     return () => latest.current();
   }, []);
