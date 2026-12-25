@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { createFakeDownloads } from "../../src/capabilities/downloads";
@@ -9,6 +9,7 @@ import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildCompany } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { Settings } from "../../src/domain/types";
+import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 
@@ -215,6 +216,77 @@ describe("SettingsPage", () => {
     expect((await screen.findByText(/Restore stopped after 3 of 4 documents/)).textContent).toMatch(/invalid/i);
   });
 
+  describe("a box in the pick list table", () => {
+    const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+    const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
+    const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
+    async function show() {
+      const db = createFakeDb();
+      const settings = defaultSettings("America/Toronto", NOW);
+      const write = (s: Settings) => db.doc("settings/main").set(s as unknown as Record<string, unknown>);
+      await write(settings);
+      await db.doc("profile/main").set(defaultProfile(NOW) as unknown as Record<string, unknown>);
+      const slow = heldDb(db);
+      window.location.hash = "#/settings";
+      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db) }} />);
+      await screen.findByRole("heading", { name: "Settings" });
+      const lists = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists;
+      const status = async (id: string) => (await lists()).statuses.find((s) => s.id === id);
+      return { slow, settings, write, lists, status };
+    }
+
+    it("keeps a label that could not be saved, also after another page was open, and tries it again", async () => {
+      const { slow, status } = await show();
+      type("Label saved", "Bookmarked");
+      fireEvent.blur(box("Label saved"));
+      await go("#/");
+      await go("#/settings");
+      expect(box("Label saved").value).toBe("Bookmarked");
+      await act(() => slow.release(false));
+      expect(box("Label saved").value).toBe("Bookmarked");
+      fireEvent.blur(box("Label saved"));
+      await act(slow.release);
+      expect((await status("saved"))?.label).toBe("Bookmarked");
+    });
+
+    it("saves a label still being typed when another list or page takes the box away", async () => {
+      const { slow, lists } = await show();
+      const labels = async () => { const { statuses, roundTypes } = await lists(); return [statuses, roundTypes].map((list) => list.find((e) => e.id === "final")?.label); };
+      type("Label final", "Last round");
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "roundTypes" } });
+      expect(box("Label final").value).toBe("Final");
+      await act(slow.release);
+      expect(await labels()).toEqual(["Last round", "Final"]);
+      type("Label final", "The last one");
+      await go("#/");
+      await act(slow.release);
+      expect(await labels()).toEqual(["Last round", "The last one"]);
+    });
+
+    it("keeps a label being typed when the entry is changed elsewhere", async () => {
+      const { settings, write } = await show();
+      type("Label saved", "Bookmarked");
+      const statuses = settings.pickLists.statuses.map((s) => (s.id === "saved" ? { ...s, label: "Found" } : s));
+      await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+      expect(box("Label saved").value).toBe("Bookmarked");
+    });
+
+    it("does not take an empty rank for 0", async () => {
+      const { slow, settings, status } = await show();
+      const rank = settings.pickLists.statuses.find((s) => s.id === "applied")?.stageRank;
+      expect(rank).toBeGreaterThan(0);
+      type("Rank applied", "");
+      fireEvent.blur(box("Rank applied"));
+      await act(slow.release);
+      expect((await status("applied"))?.stageRank).toBe(rank);
+      expect(screen.getByText("Not saved yet.")).toBeTruthy();
+      type("Rank applied", "7");
+      fireEvent.blur(box("Rank applied"));
+      await act(slow.release);
+      expect((await status("applied"))?.stageRank).toBe(7);
+    });
+  });
+
   it("refuses a pick-list label that already exists in the list", async () => {
     const db = await open("#/settings");
     fireEvent.change(screen.getByLabelText("New entry"), { target: { value: "  applied " } });
@@ -226,7 +298,9 @@ describe("SettingsPage", () => {
     fireEvent.change(rename, { target: { value: "Applied" } });
     fireEvent.blur(rename);
     expect(await screen.findByText(/already exists/)).toBeTruthy();
-    await waitFor(() => expect(rename.value).toBe("Saved"));
+    // Like any text that could not be saved, it stays in its box to be put right.
+    expect(rename.value).toBe("Applied");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
     expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses.find((x) => x.id === "saved")?.label).toBe("Saved");
   });
 });

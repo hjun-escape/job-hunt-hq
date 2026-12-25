@@ -6,10 +6,11 @@ import { boxDate, useDateDraft } from "./useDateDraft";
 import { DraftPlace, NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 import { isEnter, useUnsent } from "./useUnsent";
 
-export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
+/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. */
+export function Field({ label, children, hint, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; htmlFor?: string; inTable?: boolean }) {
   return (
     <div className="field">
-      <label className="field-label" htmlFor={htmlFor}>{label}</label>
+      {inTable ? null : <label className="field-label" htmlFor={htmlFor}>{label}</label>}
       {children}
       {hint ? <span className="field-hint">{hint}</span> : null}
     </div>
@@ -25,14 +26,17 @@ interface TextProps {
   placeholder?: string;
   type?: "text" | "url" | "email";
   disabled?: boolean;
+  /** See `Field`. */
+  inTable?: boolean;
 }
-export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
+export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled, inTable }: TextProps) {
   const id = useId();
   const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
+    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
       <input
         id={id}
+        aria-label={inTable ? label : undefined}
         type={type}
         value={draft}
         placeholder={placeholder}
@@ -94,10 +98,12 @@ interface NumberProps {
   max?: number;
   step?: number;
   disabled?: boolean;
+  /** See `Field`. */
+  inTable?: boolean;
 }
 /** NaN for a half-typed number. */
 const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
-export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
+export function NumberField({ label, value, onCommit, min, max, step, disabled, inTable }: NumberProps) {
   const id = useId();
   const box = useRef<HTMLInputElement>(null);
   const { draft, unsaved, edit, finish } = useDraft({
@@ -111,8 +117,8 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled }
     },
   });
   return (
-    <Field label={label} htmlFor={id} hint={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED}>
-      <input ref={box} id={id} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
+    <Field label={label} htmlFor={id} hint={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
+      <input ref={box} id={id} aria-label={inTable ? label : undefined} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
         onChange={(e) => edit(readBox(e.target))} onBlur={finish}
         onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
     </Field>

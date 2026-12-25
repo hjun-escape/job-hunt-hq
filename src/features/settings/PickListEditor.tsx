@@ -2,6 +2,7 @@ import { useState } from "react";
 import { addEntry, moveEntry, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, updateEntry } from "../../domain/pickLists";
 import type { ColorToken, PickEntry, PickListName, StatusEntry } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { useSaver } from "../../ui/useSaver";
@@ -89,19 +90,19 @@ export function PickListEditor() {
               return (
                 <tr key={`${name}:${e.id}`}>
                   <td>
-                    <input key={`${name}:${e.id}:${e.label}`} aria-label={`Label ${e.id}`} defaultValue={e.label}
-                      onBlur={(ev) => {
+                    {/* Lists share ids, so an unfinished save is remembered with the list's name. */}
+                    <TextField inTable label={`Label ${e.id}`} draftName={`${name} label ${e.id}`} value={e.label}
+                      onCommit={(text) => {
                         // Renaming a row is a separate action from the "New entry" add flow above;
                         // clear any stale add-error so it doesn't linger alongside this row's own feedback.
                         setAddError(null);
-                        const v = ev.target.value.trim();
-                        if (!v || v === e.label) return;
+                        const v = text.trim();
+                        if (!v) return false;
                         if (clash(list, v, e.id)) {
                           toast.show(`An entry labelled "${v}" already exists in this list.`, "error");
-                          ev.target.value = e.label;
-                          return;
+                          return false;
                         }
-                        void commit((curList) => updateEntry(curList, e.id, { label: v }));
+                        return commit((curList) => updateEntry(curList, e.id, { label: v }));
                       }} />
                   </td>
                   <td>
@@ -117,8 +118,7 @@ export function PickListEditor() {
                         </select>
                       </td>
                       <td>
-                        <input key={`${name}:${e.id}:${s.stageRank}`} aria-label={`Rank ${e.id}`} type="number" style={{ width: 70 }} defaultValue={s.stageRank}
-                          onBlur={(ev) => { const n = Number(ev.target.value); if (Number.isFinite(n) && n !== s.stageRank) void editStatus(e.id, { stageRank: n }); }} />
+                        <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} onCommit={(n) => (n === null ? false : editStatus(e.id, { stageRank: n }))} />
                       </td>
                     </>
                   ) : null}
