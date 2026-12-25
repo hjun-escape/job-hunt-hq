@@ -443,7 +443,9 @@ export function summarize(file, meta, want) {
     const { entities, ...profile } = file.profile;
     return { id: profile.id, name: profile.name, legalNames: file.legalNames, profile, ...shared };
   }
-  return { id: file.id, name: file.name, legalNames: [file.name, ...(file.also ?? [])], profile: undefined, ...shared };
+  // Not legal names: trade names and typing errors are among them.
+  const namesOnFilings = [file.name, ...(file.also ?? [])];
+  return { id: file.id, name: file.name, namesOnFilings, profile: undefined, ...shared };
 }
 
 /** What a state or province entry holds, in words. */

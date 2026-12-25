@@ -44,6 +44,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs" find 'Data
 
 | Field | Meaning |
 | --- | --- |
+| `legalNames` | The names a profiled company filed under. Its figures combine them all, and any beyond the 11 listed. |
+| `namesOnFilings` | The same for one employer without a profile. It can hold trade names and typing errors. |
 | `programs` | `lca`: a US step before an H-1B, H-1B1 or E-3 visa. `perm`: a US step toward a green card. `lmia`: a Canadian approval to hire a foreign worker. A missing one means no filings were found, which is not a "no". |
 | `filings`, `positions` | The number to lead with: certified filings in the US, approved positions in Canada. Never compare the two. |
 | `positionsOnFilings` | Positions written on the US filings, often many times the number of filings. Never people hired, not even `newHires`. Show them only if asked, as "positions on filings". |

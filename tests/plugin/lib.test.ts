@@ -322,7 +322,9 @@ describe("summarize", () => {
     const file = citadel["us-6c9c431df6"];
     const summary = summarize(file, meta, {});
     expect(summary).toMatchObject({ id: "us-6c9c431df6", name: file.name });
-    expect(summary.legalNames).toEqual([file.name, ...(file.also ?? [])]);
+    // Trade names and typing errors are among them, so they are not called legal names.
+    expect(summary).toMatchObject({ namesOnFilings: [file.name, ...(file.also ?? [])] });
+    expect(summary).not.toHaveProperty("legalNames");
     expect(summary.profile).toBeUndefined();
     expect(Object.keys(summary.programs)).toEqual(["lca", "perm"].filter((p) => p in file.sponsorship));
     expect(summary.caveats).not.toHaveProperty("lmia");

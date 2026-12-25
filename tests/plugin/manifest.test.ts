@@ -114,6 +114,12 @@ describe("SKILL.md", () => {
     }
   });
 
+  it("says that a profiled company's figures combine the names it filed under, and what other names are", () => {
+    const { body } = skill();
+    expect(body).toMatch(/^\| `legalNames` \|.*profiled company.*figures combine them/m);
+    expect(body).toMatch(/^\| `namesOnFilings` \|.*trade names.*typing errors/m);
+  });
+
   it("explains what the output leaves out", () => {
     const fields = fieldsIn(skill().body);
     for (const name of ["moreMatches", "moreMetroAreas", "moreRows", "topRoles", "topPlaces", "within", "to", "payNote"]) {
