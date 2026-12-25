@@ -21,14 +21,14 @@ The design's step 3 has two halves that share no files. This plan is the first: 
 ## Global Constraints
 
 - Names: author `hjun-escape`, name `job-hunt-hq-helper`, shown name `Job Hunt HQ Helper`. First version `0.1.0`.
-- It connects only to `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, over https, without following redirects, and asks each job board at most once a second.
+- It connects only to `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, over https, without following redirects. Each running copy asks each job board at most once a second.
 - No packages, no port, no child process, no updating itself. Nothing is read, written or requested when the helper starts, except its own files.
 - It writes only copies of the public dataset, through `plugin/skills/company-lookup/scripts/data.mjs`.
 - "A closed board, a failed request and a company that moved to another board all read 'could not check', never 'closed'."
 - Every answer to a tool call is a normal result with one word in `outcome`. `isError: true` is only for arguments the helper refuses and for its own faults. A JSON-RPC error never answers `tools/call`: the app would restart the helper and drop every other call.
 - Nothing but protocol messages goes to standard output. Notes for developers go to standard error, without links, names or post text.
-- Every `helper/*.mjs` starts with `// @ts-check`. Test files start with `// @vitest-environment node`.
-- Made-up companies only: Sable Media, Clover Legal, Oakline, Fernway, Tidewater, Sample Bank. No real employer in any tracked file. Real boards are asked only in Tasks 7 and 8, by hand.
+- Every `helper/*.mjs` starts with `// @ts-check`. Types from another file come in with `/** @import { Site } from "./boards.mjs" */`. Test files start with `// @vitest-environment node`.
+- Made-up companies only: Sable Media, Clover Legal, Oakline, Fernway, Tidewater, Sample Bank. No real employer in any new file, except the names that the public dataset's samples in `tests/plugin/samples` already hold. Real boards are asked only in Tasks 7 and 8, by hand.
 - No em dashes. Comments and docs in short plain sentences. Commits: `type(scope): what it does`, no co-author line, the noreply address.
 - No push, pull request, merge or release without the maintainer's word.
 
@@ -38,7 +38,7 @@ The design's step 3 has two halves that share no files. This plan is the first: 
 2. A board that answers but lists nothing. That happens when a company moved or stopped using it. "Could not check" as well (Task 5).
 3. Links as people paste them: `/application`, `/apply`, a tracking tail, a capital letter, a space in the board's name, a space around the link (Task 2).
 4. A slow or huge board: Lever took up to 27 seconds, one Ashby board is 14.5 MB, one post holds a picture as 350,000 characters of text. What was already answered must not be lost when time runs out (Tasks 4 and 5).
-5. A post made to hang the helper, such as a million `<`. The app sees a helper that does not answer `ping` as lost (Task 4).
+5. A post made to hang the helper, such as a million `<` or a million spaces. The app sees a helper that does not answer `ping` as lost (Task 4).
 
 ## Decisions made here
 
@@ -47,9 +47,10 @@ The design's step 3 has two halves that share no files. This plan is the first: 
 - **Links that name no board** also read "could not check": a Greenhouse embed link with only `token=`, `gh_jid` on an employer's own page, `grnh.se`.
 - **The company's name comes only from Greenhouse.** Ashby and Lever give none, so `company` is missing there and `board` holds the name in the link. The page must not show it as the company's name.
 - **A closing date is rare.** Only Greenhouse has one, on 9 of 22,124 posts we counted.
-- **The country is given only when it is written out.** "Austin, TX" stays without one, because ", CA" and ", IN" are states and countries at once. About 45% of Greenhouse posts, 86% of Ashby's and most of Lever's get one. For the others the page asks, as the design says.
+- **The country is given only when it is written out, and only when it is the only one.** "Austin, TX" stays without one, because ", CA" and ", IN" are states and countries at once. About 45% of Greenhouse posts, 86% of Ashby's and most of Lever's get one. For the others the page asks, as the design says.
 - **Each job board can be turned off** by the person, in the extension's own settings in the Claude app.
-- **The once-a-second rule counts in each running copy.** The app runs one copy for pages and sessions and one for chats. Two at once can ask twice a second.
+- **An Ashby job that is shared only by its link** may read `not-listed` while it is open. Ashby has such jobs, and we saw none in 3,723 answers. So `not-listed` always means "not on the company's public list", in the README, in the tool's description and later on the page.
+- **The once-a-second rule counts in each running copy. This departs from the design,** which promises one request a second to each board and says that limits are never counted in memory alone. A shared count needs a file and a lock, and this helper has no request folder yet. The app runs one copy for pages and sessions and one for chats, so only both at once can ask twice a second. By approving this plan the maintainer accepts that for helper 1.
 
 ## Files
 
@@ -143,8 +144,8 @@ describe("as a module", () => {
 
 In `manifest.test.ts` the pinned plugin version becomes `"0.1.1"`.
 
-- [ ] **Step 2: Run** `npx vitest run tests/plugin`. Expected: the four new tests and the version test fail, the first with "answer is not a function".
-- [ ] **Step 3: Implement.** The checks that `parse` makes on a finished request (known command, words, both `who` flags) move into a function that `answer` calls too. `JHH_DATA_URL` is read only by `run`. The program runs only if `process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)`. The file keeps its rule of no `?.`, no `??` and no top-level await. `Failure` and its codes stay in this file, because a test reads them from its text. Raise the plugin to `0.1.1`.
+- [ ] **Step 2: Run** `npx vitest run tests/plugin`. Expected: the first three new tests and the version test fail, the first with "answer is not a function". The fourth passes already. It guards the last lines that Step 3 changes.
+- [ ] **Step 3: Implement.** The checks that `parse` makes on a finished request (known command, words, both `who` flags) move into a function that `answer` calls too. `JHH_DATA_URL` is read only by `run`. A name of only spaces is a new check. The program runs only when it is the file that was started: `realpathSync(process.argv[1])` is `fileURLToPath(import.meta.url)`. When `process.argv[1]` is missing or is no file, it was not started, and that is never an error. The file keeps its rule of no `?.`, no `??` and no top-level await. `Failure` and its codes stay in this file, because a test reads them from its text. Raise the plugin to `0.1.1`.
 - [ ] **Step 4: Run** `npx vitest run tests/plugin` and `npm run typecheck`. Expected: all pass, the old 90 tests of the command unchanged.
 - [ ] **Step 5: Commit** `feat(plugin): let other programs use the company lookup`.
 
@@ -188,7 +189,7 @@ export function boardUrl(link)        // the address that shows what the board l
 | `https://jobs.eu.lever.co/oakline/U` | `region` |
 | `https://www.linkedin.com/jobs/view/4012345`, `https://ca.linkedin.com/jobs/view/4012345` | `linkedin` |
 | `https://jobs.ashbyhq.com/sablemedia`, `https://job-boards.greenhouse.io/cloverlegal`, `https://jobs.lever.co/oakline` | `no-job` |
-| `https://jobs.ashbyhq.com/sablemedia/U/application/more`, `https://jobs.ashbyhq.com/a/../U`, `https://jobs.ashbyhq.com/sable%2Fmedia/U`, `https://jobs.ashbyhq.com/sable%252Fmedia/U`, `https://job-boards.greenhouse.io/clover.legal/jobs/4012345`, `https://job-boards.greenhouse.io/cloverlegal/jobs/04012345`, `https://boards.greenhouse.io/embed/job_app?for=a&for=b&token=4012345`, `https://boards.greenhouse.io/embed/job_app?for=a%2Fb&token=4012345` | `no-job` |
+| `https://jobs.ashbyhq.com/sablemedia/U/application/more`, `https://jobs.ashbyhq.com/a/../U`, `https://jobs.ashbyhq.com/sable%2Fmedia/U`, `https://jobs.ashbyhq.com/sable%252Fmedia/U`, `https://job-boards.greenhouse.io/clover.legal/jobs/4012345`, `https://job-boards.greenhouse.io/cloverlegal/jobs/04012345`, `https://boards.greenhouse.io/embed/job_app?for=a&for=b&token=4012345`, `https://boards.greenhouse.io/embed/job_app?for=a%2Fb&token=4012345`, `https://boards.greenhouse.io/embed/job_app?for=a&token=1&token=2`, `https://jobs.lever.co/../U`, `https://jobs.lever.co/%20/U`, `https://jobs.lever.co/oakline/U/thanks`, `https://jobs.lever.co/` + 101 letters + `/U` | `no-job` |
 | `https://careers.fernway.example/jobs?gh_jid=4012345`, `https://grnh.se/ab12cd`, `http://jobs.ashbyhq.com/sablemedia/U`, `https://jobs.ashbyhq.com.fernway.example/sablemedia/U`, `https://jobs.ashbyhq.com./sablemedia/U`, `https://jobs.ashbyhq.com:8443/sablemedia/U`, `https://jobs.ashbyhq.com@fernway.example/sablemedia/U`, `https://jobs.ashbyhq.com\sablemedia\U`, the first link with a line break inside, the first link with a Cyrillic `а` in the host, `javascript:alert(1)`, an empty text, the first link followed by 2,000 letters | `not-supported` |
 
 - [ ] **Step 2: Write the failing test:**
@@ -247,7 +248,9 @@ it("builds the job boards' addresses", () => {
 ```js
 export const HOSTS      // the four of the Global Constraints
 /** A fetch that reaches only HOSTS. Usable wherever fetch is, also as `fetch` for the company lookup. */
-export function createWeb({ fetch, version, now, wait })   // (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+export function createWeb({ fetch, version, now, wait })
+// (url: string, init?: { signal?: AbortSignal, timeoutMs?: number }) => Promise<Response>
+// signal also covers the wait for its turn. timeoutMs starts when the request leaves, and covers the body too.
 // now(): milliseconds. wait(ms, signal): resolves after ms, rejects when the signal aborts.
 export async function readJson(response, maxBytes)         // the parsed body; throws TooBig past maxBytes
 export class NotAllowed extends Error {}
@@ -288,11 +291,25 @@ it("does not send a request whose caller gave up while it waited", async () => {
   expect(starts).toEqual({ a: 0, c: 1000 });
 });
 
+it("counts a request's time from its start and not from its place in the queue", async () => {
+  const real = createWeb({ version: "0.1.0", now: Date.now, wait: realWait,
+    fetch: async (_url, init) => { init!.signal!.throwIfAborted(); return new Response("{}"); } });
+  const both = ["a", "b"].map((name) => real(`https://api.lever.co/v0/postings/${name}`, { timeoutMs: 500 }));
+  expect(await Promise.all(both)).toHaveLength(2);            // the second one starts after 1,000
+});
+
 it("stops reading a body past the limit, whatever its length header says", async () => {
   const { response, pulled } = endless({ "content-length": "10" });
   await expect(readJson(response, 1_000)).rejects.toBeInstanceOf(TooBig);
   expect(pulled()).toBeLessThan(5_000);
-  expect(await readJson(new Response('{"a":"\u2028é"}'), 1_000)).toEqual({ a: "\u2028é" });
+});
+
+it("puts letters together that arrive in two pieces", async () => {
+  const body = new ReadableStream<Uint8Array>({ start(c) {
+    for (const byte of Buffer.from('{"a":"서울\u2028"}')) c.enqueue(Uint8Array.of(byte));
+    c.close();
+  } });
+  expect(await readJson(new Response(body), 1_000)).toEqual({ a: "서울\u2028" });
 });
 ```
 
@@ -355,14 +372,19 @@ it("gives no country when places differ or one is unknown", () => {
   expect(readPost("ashby", withCountries("Canada", "USA"), "b")).not.toHaveProperty("country");
   expect(readPost("ashby", withCountries("Canada", null), "b")).not.toHaveProperty("country");
   expect(readPost("ashby", withCountries("United States", "USA"), "b")).toHaveProperty("country", "US");
-  expect(readPost("lever", { ...lever, categories: { allLocations: ["New York", "London"] } }, "b")).not.toHaveProperty("country");
+  const at = (country: string | null, ...allLocations: string[]) => readPost("lever", { ...lever, country, categories: { allLocations } }, "b");
+  expect(at("US", "New York", "London")).not.toHaveProperty("country");
+  expect(at("FR", "Paris", "Lyon, France")).toHaveProperty("country", "FR");
+  expect(at(null, "Lyon, France")).toHaveProperty("country", "FR");
 });
 it.each([
   ["Seoul, South Korea", "KR"], ["Remote - USA", "US"], ["Toronto, Canada (Hybrid)", "CA"], ["UK", "GB"],
   ["Georgia, United States", "US"], ["Paris, France; Lyon, France", "FR"],
   ["Austin, TX", undefined], ["Toronto, CA", undefined], ["Sydney, New South Wales", undefined],
   ["South Jordan, UT", undefined], ["Lebanon, PA", undefined], ["Georgia", undefined], ["London", undefined],
-  ["Remote", undefined], ["Europe", undefined], ["Seoul, South Korea or Tokyo, Japan", undefined], ["", undefined],
+  ["Remote", undefined], ["Europe", undefined], ["", undefined],
+  ["Seoul, South Korea or Tokyo, Japan", undefined], ["Seoul, South Korea / Tokyo, Japan", undefined],
+  ["New York, US, Canada, Remote", undefined], ["Remote (United States, Canada)", undefined], ["Singapore, Hong Kong", undefined],
 ])("finds the country in %j", (place, code) => expect(countryIn(place)).toBe(code));
 
 it("is no post without a title", () => {
@@ -377,8 +399,8 @@ it("cuts a very long text and says so", () => {
   expect(post.text).toHaveLength(50_000);
   expect(post.textCut).toBe(true);
 });
-it.each(["<", "&", "[data:image/", "<script>", "<li>"])("is quick with a million characters of %j", (piece) => {
-  const text = piece.repeat(1_000_000 / piece.length);
+it.each(["<", "&", "[data:image/", "<script>", "<li>", " ", "\u00a0", "&nbsp;", "\n "])("is quick with a million characters of %j", (piece) => {
+  const text = `${piece.repeat(1_000_000 / piece.length)}x`;
   const started = performance.now();
   htmlToText(text);
   readPost("ashby", { title: "A", descriptionPlain: text }, "b");
@@ -388,15 +410,21 @@ it("drops what is not text", () => {
   expect(htmlToText("<p>a<br>b</p><script>x</script><style>y</style><ul><li>c&nbsp;d</li></ul>&#39;&#x41;&unknown;"))
     .toBe("a\nb\n\n- c d\n\n'A&unknown;");
 });
+it("leaves out letters nobody can see, and is not stopped by a number that is no letter", () => {
+  expect(htmlToText("a&#x110000;b&#0;c&#xE0041;d&#x202E;e")).toBe("a&#x110000;bcde");
+  expect(readPost("ashby", { title: "A\u{E0041}", descriptionPlain: "b\u202Ec" }, "b")).toMatchObject({ title: "A", text: "bc" });
+});
 ```
 
 - [ ] **Step 2: Run** `npx vitest run tests/helper/read.test.ts`. Expected: FAIL, no such file.
-- [ ] **Step 3: Implement.** Walk through the text once with `indexOf`, never with a pattern like `<[^>]*>`, which goes over the rest of the text again for every `<`. Then:
-  - Entities: numeric ones, and `amp lt gt quot apos nbsp ndash mdash lsquo rsquo ldquo rdquo bull middot hellip trade reg copy euro pound`. Others stay as they are. Greenhouse's `content` is decoded once, read as HTML, and its entities decoded then.
+- [ ] **Step 3: Implement.** Walk through the text once with `indexOf`, never with a pattern like `<[^>]*>`, which goes over the rest of the text again for every `<`. The same holds for spaces: tidy lines with `split` and `trim`, never with a pattern like `[ \t]+\n` or `\s+$`. Then:
+  - Entities: numeric ones, and `amp lt gt quot apos nbsp ndash mdash lsquo rsquo ldquo rdquo bull middot hellip trade reg copy euro pound`. Others stay as they are, also a number that is no character. Greenhouse's `content` is decoded once, read as HTML, and its entities decoded then.
   - `li` becomes `- `. Other block tags end a line, `p`, `h1` to `h6`, `ul`, `ol` and `div` with an empty line. Never more than one empty line in a row.
   - A pasted picture is everything from `[data:image/` to the next `]`, and it is taken out with one line break before it.
+  - Taken out of title, place and text, also where the board sends them unescaped: control characters except line breaks and tabs, direction marks (U+202A to U+202E, U+2066 to U+2069) and the invisible tag letters (U+E0000 to U+E007F). The person cannot see them, but Claude reads them.
   - Title and place are one line of at most 300 characters. Places that are the same are named once and joined by `; `.
-  - `countryIn`: split at `;`, `|`, `•`, line breaks and ` or ` into places. In each, split at commas, brackets and ` - `, drop the words remote, hybrid, on-site, onsite and office, and take the last part. It counts only when the whole part is a country's name. Every place must give the same one. Names come from `Intl.DisplayNames` in English over a fixed list of the ISO codes, plus USA, US, U.S., United States of America, UK, U.K., Great Britain, England, Scotland, Wales, Northern Ireland, Korea, Republic of Korea, Czech Republic, Turkey, UAE, Hong Kong, Macau, Vietnam and Holland. `Georgia` is left out, because it is a state more often.
+  - `countryIn`: split at `;`, `|`, `•`, line breaks and ` or ` into places. In each, split at commas, slashes, brackets and ` - `, and drop the words remote, hybrid, on-site, onsite and office. A part counts only when the whole part is a country's name. The last part must be one, and no other part may name another. Every place must give the same one. Names come from `Intl.DisplayNames` in English over a fixed list of the ISO codes, plus USA, US, U.S., United States of America, UK, U.K., Great Britain, England, Scotland, Wales, Northern Ireland, Korea, Republic of Korea, Czech Republic, Turkey, UAE, Hong Kong, Macau, Vietnam and Holland. `Georgia` is left out, because it is a state more often.
+  - Lever's `country` counts for the first place. Each further place must give the same one through `countryIn`, else there is none. Without a code, the first place is read with `countryIn` too.
 - [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): turn a job board's answer into a post`.
 
@@ -421,7 +449,7 @@ export function createJobs({ web, now, on, limits = LIMITS })   // on: Record<Si
 //     Promise<{ checkedAt: string, jobs: (Verdict & { job?: string })[] }>     same order and length as links
 ```
 
-- [ ] **Step 1: Write the failing tests.** `board` is a fake `web` that answers from a map of addresses and notes each request.
+- [ ] **Step 1: Write the failing tests** with a fake `web` that answers from a map of addresses, gives up after `timeoutMs` as the real one does, and notes each request in `requests`, which is emptied before each test.
 
 ```ts
 describe("a post that is gone", () => {
@@ -468,15 +496,18 @@ it("answers in the order of the links, a bad link included", async () => {
 });
 it("keeps what was answered when the time is up", async () => {
   const some = await withLimits({ totalMs: 50 }, { ashby: "quick", lever: "never" }).stillOpen([LINK.ashby, LINK.lever]);
-  expect(some.jobs.map((j) => j.outcome === "open" || j.why)).toEqual([true, "no-time"]);
+  expect(some.jobs).toMatchObject([{ outcome: "open" }, { outcome: "could-not-check", why: "no-time" }]);
 });
 it("does not wait for one slow request until the time of all is up", async () => {
   const slow = withLimits({ totalMs: 5_000, requestMs: 50 }, { lever: "never" });
   expect(await slow.posting(LINK.lever)).toMatchObject({ outcome: "could-not-check", why: "no-answer" });
 });
-it("says when a board is too big, and asks nothing of a board that is switched off", async () => {
+it("says when a board is too big", async () => {
   expect(await withLimits({ maxBytes: 100 }, { ashby: "quick" }).posting(LINK.ashby)).toMatchObject({ why: "too-big" });
+});
+it("asks nothing of a board that is switched off", async () => {
   expect(await switchedOff("ashby").posting(LINK.ashby)).toMatchObject({ why: "switched-off" });
+  expect((await switchedOff("ashby").stillOpen([LINK.ashby])).jobs[0]).toMatchObject({ why: "switched-off" });
   expect(requests).toEqual([]);
 });
 it("stops when the caller gives up", async () => {
@@ -496,7 +527,7 @@ it("stops when the caller gives up", async () => {
 | Ashby | the board | the board, once |
 | Lever | the post; on 404 also the board | each post; on the first 404 also the board, once |
 
-  Lever's list is not used for `stillOpen`, because it always carries every post's text and we could not learn whether it is ever cut. Compare ids as text: Greenhouse gives numbers. A Greenhouse board whose `meta.total` is not the length of `jobs` is incomplete, so a missing id proves nothing. Every other status, a refused connection and an answer of the wrong shape are `no-answer`.
+  `requestMs` is handed to `web` as `timeoutMs` and never started in `jobs.mjs`: with 40 Lever links the last one waits 39 seconds for its turn. Only `totalMs` covers that wait. Lever's list is not used for `stillOpen`, because it always carries every post's text and we could not learn whether it is ever cut. Compare ids as text: Greenhouse gives numbers. A Greenhouse board whose `meta.total` is not the length of `jobs` is incomplete, so a missing id proves nothing. Every other status, a refused connection and an answer of the wrong shape are `no-answer`.
 - [ ] **Step 4: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): read a post and check which jobs are still listed`.
 
@@ -513,7 +544,7 @@ it("stops when the caller gives up", async () => {
 ```js
 // company.mjs. `lookup` and `data` are the two modules, handed in, because helper/company/ exists only in a built helper.
 export function createCompany({ lookup, data, web, now, dir })   // dir?: string, for tests
-// .byName(name), .byId(id): Promise<object>     .refreshNewest(): Promise<void>, never rejects
+// .byName(name), .byId(id): Promise<any>        .refreshNewest(): Promise<void>, never rejects
 // .newest(): Promise<{ version: string, readAt: string } | undefined>, never asks the network
 
 // tools.mjs
@@ -529,7 +560,7 @@ The answers, each as `structuredContent` and as the same JSON in one text block:
 | Tool | Arguments, nothing else allowed | Answer |
 |---|---|---|
 | `status` | none | `{ outcome: "ok", version, newest?: { version, readAt }, tools: string[], boards: { ashby, greenhouse, lever } }` |
-| `company` | `name` (1 to 200 characters) or `id` (up to 253), exactly one | `{ outcome: "found", candidates: [{ id, name, also, countries, match }], more, ...source }`, or `{ outcome: "found", company, caveats, payNote?, years, ...source }`, or `{ outcome: "none", note, ...source }`, or `{ outcome: "could-not-check", why: "no-answer" \| "helper-too-old" }`. `source` is `{ builtAt, savedAt, stale, sources }` |
+| `company` | `name` (1 to 200 characters) or `id` (up to 253), exactly one | `{ outcome: "found", candidates: [{ id, name, also, countries, match }], more, ...source }`, or `{ outcome: "found", company, caveats, payNote?, years, ...source }`, or `{ outcome: "none", note, ...source }` for a name only, or `{ outcome: "could-not-check", why: "no-answer" \| "helper-too-old" \| "no-file" }`. `source` is `{ builtAt, savedAt, stale, sources }` |
 | `posting` | `link` (up to 2,000 characters) | as in Task 5 |
 | `still_open` | `links`, 1 to 40 of them | `{ outcome: "checked", checkedAt, jobs }` |
 
@@ -551,12 +582,16 @@ it("gives one record with its caveats, sources and date", async () => {
 });
 it("does not take an empty result for a no", async () => {
   expect(await company.byName("Tidewater")).toMatchObject({ outcome: "none", note: expect.stringContaining("does not mean") });
-  expect(await company.byId("us-0000000000")).toMatchObject({ outcome: "none", note: expect.stringContaining("does not mean") });
-  expect(JSON.stringify(await company.byId("us-0000000000"))).not.toMatch(/plugin|from find|If find/);
+  expect(await company.byId("us-0000000000")).toEqual({ outcome: "could-not-check", why: "no-file" });
 });
 it("says when the data could not be reached or has a new form", async () => {
   expect(await failing.byName("databricks")).toEqual({ outcome: "could-not-check", why: "no-answer" });
   expect(await withMeta({ schemaVersion: 2 }).byName("databricks")).toEqual({ outcome: "could-not-check", why: "helper-too-old" });
+});
+it("touches no folder before the first lookup", () => {
+  const used: string[] = [];
+  createCompany({ lookup, data: { ...data, defaultDir: () => (used.push("made"), tmp) }, web, now });
+  expect(used).toEqual([]);
 });
 it("searches one name at a time", async () => {
   await Promise.all([company.byName("a"), company.byName("b"), company.byName("c")]);
@@ -662,13 +697,13 @@ it("refuses an unknown method, but gives an unknown tool a normal answer", async
 ```
 
 - [ ] **Step 2: Run** `npx vitest run tests/helper`. Expected: the three new files fail, no such modules.
-- [ ] **Step 3: Implement.** `company.mjs` maps the lookup's error words with `failureOf`: `usage` is a refusal, `not-found` is `none`, `update-plugin` is `helper-too-old`, the rest is `no-answer`. It writes its own notes in place of the ones that speak of `find` or the plugin. `newest()` reads through a store whose `fetch` always rejects, so it can only find a saved copy. A version counts when it matches `^\d+\.\d+\.\d+$`. `protocol.mjs` splits at `\n` itself with a `StringDecoder`: Node's `readline` also splits at U+2028. Protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The descriptions, which Claude reads too, say what goes in, what comes out and which site is asked, and nothing else:
+- [ ] **Step 3: Implement.** `company.mjs` maps the lookup's error words with `failureOf`: `usage` is a refusal, `not-found` is `no-file`, `update-plugin` is `helper-too-old`, the rest is `no-answer`. An id comes from a match the helper has shown, so a missing file means that the saved copies are out of step and never that there is no record. No text of the lookup that speaks of `find` or the plugin goes out. `defaultDir()` makes its folder when it is called, so it is called inside a lookup. `newest()` reads through a store whose `fetch` always rejects, so it can only find a saved copy. A version counts when it matches `^\d+\.\d+\.\d+$`. `protocol.mjs` splits at `\n` itself with a `StringDecoder`: Node's `readline` also splits at U+2028. Protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The descriptions, which Claude reads too, say what goes in, what comes out and which site is asked, and nothing else:
 
 ```text
 status      Says which version of the Job Hunt HQ helper is installed, the newest one if a lookup has read it, and which lookups it offers. Contacts no site.
 company     Looks up an employer in the public Job Hunt HQ data about US and Canadian sponsorship filings. A name gives matching employers. An id from such a match gives the record with its sources. Downloads data files from hjun-escape.github.io. The name itself is not sent.
-posting     Reads one public job post on Greenhouse, Ashby or Lever from its link: title, place, closing date if there is one, and the text as the employer wrote it. Contacts that job board.
-still_open  Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards. could-not-check says nothing about the job.
+posting     Reads one public job post on Greenhouse, Ashby or Lever from its link: title, place, closing date if there is one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board.
+still_open  Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.
 ```
 
 - [ ] **Step 4: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
@@ -690,7 +725,7 @@ export async function buildHelper(outDir)   // Promise<{ folder: string, file: s
 
 `npm run helper:try -- posting <link>` starts the built helper, asks one tool, prints the answer and ends.
 
-- [ ] **Step 1: Write the failing tests.** `built.test.ts` builds into a temporary folder and starts the built `server.mjs` as its own process with `node --import tests/helper/fake-web.mjs`. That file replaces the global `fetch` with one that answers from the samples and writes each address to a log. The helper itself has no switch for tests.
+- [ ] **Step 1: Write the failing tests.** `built.test.ts` builds into a temporary folder and starts the built `server.mjs` as its own process with `node --import <file URL of tests/helper/fake-web.mjs>`. That file replaces the global `fetch` with one that answers from the samples and writes each address to a log. The helper itself has no switch for tests. `start` gives every process an empty HOME and TMPDIR of its own: copies are filed under the real address, so a made-up answer in the real folder would be believed for a day. It also adds `--permission`, with reading allowed only in the built folder, `tests/helper`, the log's folder and TMPDIR, and writing only in the last two. Reading or writing anywhere else then fails the test.
 
 ```ts
 it("is one file with everything at the top, the same bytes each time", async () => {
@@ -704,15 +739,21 @@ it("is one file with everything at the top, the same bytes each time", async () 
 });
 it("keeps the names the tracker will call", () => {
   expect(manifest).toMatchObject({ manifest_version: "0.3", name: "job-hunt-hq-helper", display_name: "Job Hunt HQ Helper",
-    author: { name: "hjun-escape" }, compatibility: { platforms: ["darwin"], runtimes: { node: ">=20.3.0" } } });
+    author: { name: "hjun-escape" }, compatibility: { platforms: ["darwin"], runtimes: { node: ">=20.3.0" } },
+    server: { type: "node", entry_point: "server.mjs", mcp_config: { command: "node", args: ["${__dirname}/server.mjs"] } } });
+  for (const site of ["greenhouse", "ashby", "lever"]) {
+    expect(manifest.user_config[site]).toEqual(
+      { type: "boolean", title: expect.any(String), description: expect.any(String), required: false, default: true });
+    expect(manifest.server.mcp_config.env[`JHH_${site.toUpperCase()}`]).toBe(`\${user_config.${site}}`);
+  }
   expect(manifest.display_name.replace(/[^a-zA-Z0-9_-]/g, "_")).toBe("Job_Hunt_HQ_Helper");
   expect(manifest.tools).toEqual(TOOLS.map(({ name, description }) => ({ name, description })));
 });
 it("answers like the real thing, asks only its four hosts and writes only its copies", async () => {
-  const helper = start({ HOME: home, TMPDIR: tmp });
+  const { home, tmp, log, ...helper } = start();
   await helper.initialize();
   expect(log()).toEqual([]);
-  expect(listFiles(tmp)).toEqual([]);                          // nothing happens at the start
+  expect(readdirSync(tmp)).toEqual([]);                        // nothing happens at the start, not even a folder
   expect(await helper.call("posting", { link: LINK.greenhouse })).toMatchObject({ outcome: "open" });
   expect(await helper.call("still_open", { links: Object.values(LINK) })).toMatchObject({ outcome: "checked" });
   expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "found" });
@@ -726,16 +767,19 @@ it("obeys the three switches", async () => {
   expect(await helper.call("status")).toMatchObject({ boards: { ashby: true, greenhouse: true, lever: false } });
   expect(await helper.call("posting", { link: LINK.lever })).toMatchObject({ why: "switched-off" });
 });
-it("goes on after a rejection nobody caught, and ends with its input", async () => {
-  const helper = start({ FAKE_WEB_STRAY_REJECTION: "1" });
-  await helper.call("posting", { link: LINK.greenhouse });
+it("leaves no rejection uncaught when requests fail or are cancelled, and ends with its input", async () => {
+  const helper = start({ FAKE_WEB: "refuse" });                // every request fails
+  expect(await helper.call("still_open", { links: Object.values(LINK) })).toMatchObject({ outcome: "checked" });
+  expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "could-not-check" });
+  helper.cancel(helper.begin("posting", { link: LINK.lever }));
   expect(await helper.call("status")).toMatchObject({ outcome: "ok" });
-  expect(await helper.end()).toBe(0);
+  expect(await helper.end()).toBe(0);                          // Node ends with 1 after an uncaught one
 });
 it("uses nothing it should not", () => {
   const used = helperFiles().flatMap((f) => [...read(f).matchAll(/from "(node:[^"]+)"/g)].map((m) => m[1]));
   expect(new Set(used)).toEqual(new Set(["node:fs", "node:string_decoder"]));
-  for (const f of helperFiles()) if (f !== "server.mjs") expect(read(f)).not.toMatch(/\bglobalThis\b|\bprocess\b|\bimport\(/);
+  const code = (f: string) => read(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");      // without comments
+  for (const f of helperFiles()) if (f !== "server.mjs") expect(code(f)).not.toMatch(/\bglobalThis\b|\bprocess\b|\bimport\(/);
 });
 it("names in its README every host and every tool", () => {
   for (const word of [...HOSTS, ...TOOLS.map((t) => t.name)]) expect(readme).toContain(word);
@@ -746,17 +790,18 @@ it("does not announce a version that is not built yet", () => {
 });
 ```
 
-In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/helper.json`, and a file there whose version is not three numbers stops the build with a message that names the file.
+In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/helper.json`, and `helperFile('{"version":"1.0"}')` throws with a message that names the file.
 
 - [ ] **Step 2: Run** `npx vitest run tests/helper/built.test.ts tests/pipeline/write.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings `greenhouse`, `ashby`, `lever`: boolean, default true, not required, passed as `env` `JHH_GREENHOUSE`, `JHH_ASHBY`, `JHH_LEVER` with `${user_config.greenhouse}` and so on. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
-  - **`server.mjs`:** reads the version from its manifest, wires the parts, writes to standard output, and logs a stray rejection to standard error instead of ending. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
+  - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings, passed on as `JHH_GREENHOUSE`, `JHH_ASHBY` and `JHH_LEVER`, each with a title such as "Read posts on Lever" and the description "Turn this off and the helper asks Lever nothing." The app refuses the whole file when a title or a description is missing. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
+  - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
   - **Packing:** jszip with sorted names, `date: new Date(Date.UTC(1980, 0, 1))`, `createFolders: false`, `unixPermissions: 0o644`, `platform: "UNIX"`, DEFLATE level 9.
-  - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names, descriptions and inputs of the tools reach Claude like any other tool's. "Removing it" lists the extension and the copies in the temporary folder.
+  - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names and descriptions of the tools reach Claude like any other tool's, and that inputs and answers do too when Claude uses one. "Removing it" lists the extension and the copies of the public data, with the command `rm -r /tmp/job-hunt-hq-$(id -u)`. The app names no temporary folder to its extensions, so the copies are not in the person's own one, where the skill keeps its copies.
   - **`CONTRIBUTING.md`,** a section "Changing the helper" after "Changing the plugin": raise `version` in `helper/manifest.json` with every change that is released; the release is tagged `helper-v<version>`; raise `site-static/helper.json` only after the file can be downloaded.
-  - **`write.ts`:** `helper.json` is read next to the landing page, checked and written with `json(...)`.
-- [ ] **Step 4: Run** `npm run typecheck` and the whole suite in two halves (`npx vitest run --shard=1/2 --maxWorkers=2 --minWorkers=1`, then `2/2`). Expected: PASS.
+  - **`site-static/helper.json`** starts as `{ "version": "0.1.0" }`. Nobody has an older helper, so it announces nothing.
+  - **`write.ts`:** `helper.json` is read next to the landing page, checked by an exported `helperFile(text: string): { version: string }`, and written with `json(...)`.
+- [ ] **Step 4: Run** `npm run typecheck` and the whole suite in two halves (`npx vitest run --shard=1/2 --maxWorkers=2 --minWorkers=1`, then `2/2`). Expected: PASS. No test can import `server.mjs`, so the typecheck does not read it. Check the built one: `npx tsc --noEmit --allowJs --skipLibCheck --strict --target es2022 --lib es2023,dom,dom.iterable --module esnext --moduleResolution bundler --types node dist/helper/server.mjs`. Expected: no line about `server.mjs`.
 - [ ] **Step 5: Ask real job boards, by hand,** at most ten requests to each. Pick public posts, write no name into the repository. `npm run helper:build`, then `npm run helper:try` for: one open post on each service; one number that does not exist on a live board; one board that does not exist; a company by name and by id; `still_open` with five links. Expected: `open` with a readable text, `not-listed`, `board-not-found`, `found` twice, five answers in order. A difference becomes a test with made-up names before it is fixed.
 - [ ] **Step 6: Commit** `feat(helper): build the file to install`.
 
@@ -764,19 +809,19 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
 
 Needs the maintainer at the computer for about ten minutes. Before it: the whole-branch review is done and its findings are fixed.
 
-- [ ] **Step 1:** Make a private check page as an artifact, with `mcp` declared for the server `host:Job_Hunt_HQ_Helper` and its four tools. It asks `status` by itself when it opens, has one button for each lookup, and keeps a list on the page of what it asked, when, how long it took and what came back. Its source stays in `.superpowers/`, which git ignores.
-- [ ] **Step 2:** The maintainer installs the built file and reads the install screen. Note what it shows, and whether the three switches are in the settings.
-- [ ] **Step 3:** Settle the open points and write each down as seen or not seen:
+- [ ] **Step 1:** Make a private check page as an artifact, with `mcp` declared for the server `host:Job_Hunt_HQ_Helper` and its four tools. It asks `status` by itself when it opens, has one button for each lookup, and keeps a list on the page of what it asked, when, how long it took and what came back. Its source stays in `.superpowers/sdd/` of the main checkout, which git ignores. The same folder in a worktree is not ignored.
+- [ ] **Step 2:** Copy the built file to the Downloads folder, because Finder does not show the hidden folder it is built in. The maintainer installs it and reads the install screen. Note what it shows, and whether the three switches are in the settings.
+- [ ] **Step 3:** Press one button until it is answered, then close the page and open it again. Only this second opening counts, because the app needs up to a minute to connect a new helper. Settle the open points and write each down as seen or not seen:
   - does `status` go out by itself when the page opens beside a session, and does the app ask anything;
   - does the page reach the helper when it is opened **from the Artifacts list with no session open**. Close the page beside the session first: last time the press came from that one;
   - do the lookups work inside the app, where Node runs in another way than in a terminal: `posting`, `still_open` with five links, `company` by name;
   - does a switch that is turned off reach the helper without a restart of the app.
-- [ ] **Step 4:** The maintainer removes the helper with only the written steps. Check that the extension's folder is gone. Delete the check page.
+- [ ] **Step 4:** The maintainer removes the helper with only the written steps. Check that the extension's folder and `/tmp/job-hunt-hq-<user number>` are gone, and that the copies were there before. Delete the check page.
 - [ ] **Step 5:** Write the results into the design ("What the test showed", and the sentence in "What the person sees" that depends on the first point). Commit `docs: note what helper 1 showed in the app`.
 - [ ] **Step 6:** Scan the branch for personal data and real employer names. Then ask the maintainer whether to push and open a pull request.
 
 ## After this plan
 
-- **The tracker's half:** the optional ability with one command that prints the whole list, "Helper on this computer" in Settings, the buttons "Look up company", "Fill from link" and "Still open?", and in the main README the install steps, the sentences about data and about "nothing is sent in the background". It also makes the release. The page may start 30 calls a minute, 8 at once, and stops waiting after about two minutes, so it asks `still_open` once for the whole list. A page that is hidden gets "server unavailable" from the app before the helper is asked.
+- **The tracker's half:** the optional ability with one command that prints the whole list, "Helper on this computer" in Settings, the buttons "Look up company", "Fill from link" and "Still open?", and in the main README the install steps, the sentences about data and about "nothing is sent in the background". It also makes the release. The page may start 30 calls a minute, 8 at once, and stops waiting after about two minutes, so it asks `still_open` with up to 40 links at a time, one call after the other. A page that is hidden gets "server unavailable" from the app before the helper is asked.
 - **The form filling skill** runs `tests/job-links.json` too. Its `parseLink` answers `not-supported` for Lever, and for the words it does not have.
 - **Helper 2:** `start_fill`, the ids in `status`, and whether the skill was set up.
