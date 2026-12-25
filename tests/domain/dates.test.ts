@@ -1,13 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { DateTime } from "luxon";
 import {
-  isValidZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
+  isValidZone, usableZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
 } from "../../src/domain/dates";
 
 describe("zones and conversion", () => {
   it("validates IANA zones", () => {
     expect(isValidZone("Asia/Seoul")).toBe(true);
     expect(isValidZone("Mars/Olympus")).toBe(false);
+  });
+  it("uses the home zone for one Luxon does not know, and the browser's for an unknown home zone", () => {
+    expect(usableZone("Asia/Seoul", "America/Toronto")).toBe("Asia/Seoul");
+    expect(usableZone("PST", "America/Toronto")).toBe("PST");
+    for (const unknown of ["KST", "", undefined, null, 9, {}]) expect(usableZone(unknown, "America/Toronto")).toBe("America/Toronto");
+    expect(usableZone("KST", "Home")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
   it("converts a Seoul local time to UTC", () => {
     expect(localToUtcIso("2026-09-20T14:00", "Asia/Seoul")).toBe("2026-09-20T05:00:00.000Z");
@@ -39,6 +45,10 @@ describe("formatForHome", () => {
   it("omits the source when zones match", () => {
     const r = formatForHome({ at: "2026-09-20T05:00:00.000Z", tz: "Asia/Seoul" }, "Asia/Seoul");
     expect(r.source).toBeNull();
+  });
+  it("shows a time stored with an unknown zone in the home zone", () => {
+    expect(formatForHome({ at: "2026-09-20T05:00:00.000Z", tz: "KST" }, "America/Toronto")).toEqual({ home: "2026-09-20 (Sun) 01:00 EDT", source: null });
+    expect(formatForHome({ at: "2026-09-20T14:59:59.999Z", tz: "KST", dateOnly: true }, "America/Toronto")).toEqual({ home: "2026-09-20 (Sun)", source: null });
   });
   it("never shifts a date-only deadline", () => {
     const r = formatForHome({ at: "2026-09-20T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }, "America/Toronto");

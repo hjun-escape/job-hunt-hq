@@ -1,7 +1,7 @@
-import { formatForHome, isYearUnfinished, LAST_DAY, makeZoned, toLocalInputValue } from "../domain/dates";
+import { formatForHome, isYearUnfinished, LAST_DAY, makeZoned, toLocalInputValue, usableZone } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
-import { allTimeZones } from "./timeZones";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { ZoneSelect } from "./ZoneSelect";
 
 interface Props {
   label: string;
@@ -13,9 +13,10 @@ interface Props {
 
 /** A timed instant with its source zone; stores UTC + zone, shows the home-zone time beside it (spec §4). */
 export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Props) {
+  const zone = usableZone(value?.tz, homeTz);
   const { draft, unsaved, edit, commit, finish, replace } = useDraft({
     label,
-    stored: { time: value ? toLocalInputValue(value.at, value.tz, false) : "", tz: value?.tz ?? homeTz },
+    stored: { time: value ? toLocalInputValue(value.at, zone, false) : "", tz: zone },
     same: (a, b) => a.time === b.time && a.tz === b.tz,
     // A half-typed time counts as none, and no zone is stored without a time: leave the chosen one.
     afterSave: (stored, sent) => (stored.time ? stored : { ...sent, time: "" }),
@@ -39,10 +40,8 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
       <div className="row zoned-row">
         <input aria-label={`${label} date and time`} type="datetime-local" max={`${LAST_DAY}T23:59`} value={draft.time} disabled={disabled}
           onChange={(e) => change({ time: e.target.value })} onBlur={finish} onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
-        <select aria-label={`${label} timezone`} value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
-          {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
-        </select>
-        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => replace({ time: "", tz: homeTz }, onCommit(undefined))}>Clear</button> : null}
+        <ZoneSelect aria-label={`${label} timezone`} value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })} />
+        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => replace({ time: "", tz: usableZone(homeTz) }, onCommit(undefined))}>Clear</button> : null}
       </div>
       {unsaved ? <span className="field-hint">{NOT_SAVED}</span> : null}
       {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · ${shown.source} there` : ""}</span> : null}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usableZone } from "../../domain/dates";
 import { defaultSettings } from "../../domain/defaults";
 import { nowIso } from "../../domain/ids";
 import type { Settings } from "../../domain/types";
@@ -6,8 +7,8 @@ import { useApp, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
 import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
-import { allTimeZones } from "../../ui/timeZones";
 import { useSaver } from "../../ui/useSaver";
+import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
 import { PickListEditor } from "./PickListEditor";
 import { StorageMeter } from "./StorageMeter";
@@ -59,9 +60,7 @@ export function SettingsPage() {
         <h2>General</h2>
         <div className="grid-2">
           <Field label="Home timezone" htmlFor="home-tz">
-            <select id="home-tz" value={settings.homeTz} onChange={(e) => void save({ homeTz: e.target.value })}>
-              {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
-            </select>
+            <ZoneSelect id="home-tz" value={usableZone(settings.homeTz)} onChange={(e) => void save({ homeTz: e.target.value })} />
           </Field>
           <TextField label="Display currency" value={settings.displayCurrency} onCommit={(v) => save({ displayCurrency: v.trim().toUpperCase() || "CAD" })} />
           <NumberField label="Follow-up cadence (days)" value={settings.followUpCadenceDays} min={1} onCommit={(v) => save({ followUpCadenceDays: v ?? 7 })} />

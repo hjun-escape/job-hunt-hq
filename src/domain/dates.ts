@@ -1,8 +1,15 @@
 import { DateTime } from "luxon";
+import { browserTimeZone } from "./defaults";
 import type { Deadline, ZonedInstant } from "./types";
 
 export function isValidZone(tz: string): boolean {
   return DateTime.utc().setZone(tz).isValid;
+}
+
+/** The zone to work in: the first of `zones` that Luxon knows, or the browser's own. Imports and Claude
+ * can store a zone that does not exist, such as KST. Pass the home zone after it to stand in. */
+export function usableZone(...zones: unknown[]): string {
+  return zones.find((zone): zone is string => typeof zone === "string" && isValidZone(zone)) ?? browserTimeZone();
 }
 
 /** Reads a stored date. Imports and Claude write records too, so a date field can hold anything:
@@ -72,10 +79,10 @@ export function formatDay(value: unknown, tz = "utc"): string {
 
 export function formatForHome(z: ZonedInstant & { dateOnly?: boolean }, homeTz: string): { home: string; source: string | null } {
   if (!readDate(z.at)) return { home: rawAt(z), source: null };
-  if (z.dateOnly) return { home: formatInstant(z.at, z.tz, { dateOnly: true }), source: null };
-  const home = formatInstant(z.at, homeTz);
-  const source = z.tz !== homeTz ? formatInstant(z.at, z.tz) : null;
-  return { home, source };
+  const tz = usableZone(z.tz, homeTz);
+  if (z.dateOnly) return { home: formatInstant(z.at, tz, { dateOnly: true }), source: null };
+  const here = usableZone(homeTz);
+  return { home: formatInstant(z.at, here), source: tz !== here ? formatInstant(z.at, tz) : null };
 }
 
 export function toLocalInputValue(iso: string, tz: string, dateOnly: boolean): string {
