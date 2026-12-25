@@ -1,7 +1,7 @@
 // Rules beyond the schema for hand-written company profiles.
 import { textFragment } from "../check/text";
 import { personalText, textFields } from "../check/text-scan";
-import { companyIdFromUrl, normalizeName } from "../normalize/names";
+import { companyIdFromUrl, isPlaceholderFein, normalizeName } from "../normalize/names";
 import { ProfileSchema, type Profile } from "../schema/profile";
 
 export type Problem = { file: string; path: string; message: string };
@@ -72,6 +72,11 @@ function checkProfile(file: string, p: Profile, today: string, problems: Problem
     const what = personalText(text);
     if (what) add(path, `contains ${what}`);
   }
+
+  // The loader reads a placeholder as no FEIN, so listing one would silently match nothing.
+  p.entities.usFeins?.forEach((f, i) => {
+    if (isPlaceholderFein(f)) add(`entities.usFeins[${i}]`, `FEIN ${f} is a placeholder, so no filing can match it`);
+  });
 
   if (p.countries.includes("KR")) {
     const hasKo = Boolean(p.mission?.value.ko) || Boolean(p.values?.value.summary.ko);

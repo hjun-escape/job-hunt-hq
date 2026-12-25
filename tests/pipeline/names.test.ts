@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   caEmployerId,
+  cleanFein,
   companyIdFromUrl,
   isNumberedCompanyName,
+  isPlaceholderFein,
   addressIn,
   isPlaceholderName,
   isTwoPersonName,
@@ -39,6 +41,26 @@ describe("isNumberedCompanyName (R37)", () => {
       "9123-4567 Québec inc.",
     ]) {
       expect(isNumberedCompanyName(name), name).toBe(false);
+    }
+  });
+});
+
+describe("isPlaceholderFein", () => {
+  it("is true only for nine equal digits, 123456789 and 987654321", () => {
+    for (const d of "0123456789") expect(isPlaceholderFein(d.repeat(9)), d).toBe(true);
+    expect(isPlaceholderFein("123456789")).toBe(true);
+    expect(isPlaceholderFein("987654321")).toBe(true);
+    for (const real of ["000000001", "007777777", "070707070", "001234567", "098765432", "", "11111111", "1111111111"]) {
+      expect(isPlaceholderFein(real), real).toBe(false);
+    }
+  });
+});
+
+describe("cleanFein", () => {
+  it("gives nine digits, or null for a blank, malformed or placeholder value", () => {
+    expect(cleanFein(" 00-1234567 ")).toBe("001234567");
+    for (const none of [undefined, "", "N/A", "00-12345", "00-12345678", "12-3456789", "98-7654321", "555555555"]) {
+      expect(cleanFein(none), String(none)).toBeNull();
     }
   });
 });

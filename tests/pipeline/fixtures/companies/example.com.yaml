@@ -3,7 +3,7 @@ name: Example Co
 countries: [US]
 officialHosts: [example-careers.org]
 entities:
-  usFeins: ["123456789"]
+  usFeins: ["001234567"]
 mission:
   value: { en: We build fictional widgets for testing. }
   kind: official
