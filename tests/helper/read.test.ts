@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { countryIn, htmlToText, readPost } from "../../helper/read.mjs";
+import places from "../places.json";
 import ashby from "./samples/ashby-board.json";
 import greenhouse from "./samples/greenhouse-job.json";
 import lever from "./samples/lever-job.json";
@@ -121,6 +122,14 @@ describe("readPost", () => {
     }
   });
 
+  it.each(["2026-02-30T10:00:00Z", "2026-02-29T10:00:00Z", "2026-11-31T23:59:59-05:00"])("%s is no closing date", (day) =>
+    expect(readPost("greenhouse", { title: "A", application_deadline: day }, "b")).not.toHaveProperty("closesAt"),
+  );
+
+  it.each(["2028-02-29T10:00:00Z", "2026-12-31T23:59:59-05:00"])("%s is a closing date", (day) =>
+    expect(readPost("greenhouse", { title: "A", application_deadline: day }, "b")).toHaveProperty("closesAt", day),
+  );
+
   it("names a place once and keeps title, company and place to one line of 300 characters", () => {
     const long = `${"x".repeat(299)}\u{1f600}`;
     const location = { name: `c\t\u00a0${"d ".repeat(300)}` };
@@ -141,7 +150,151 @@ describe("readPost", () => {
   });
 });
 
+describe("the country of a board", () => {
+  const leverCountry = (country: unknown, location: string, ...allLocations: string[]) =>
+    readPost("lever", { text: "A", country, categories: { location, allLocations } }, "b")?.country;
+  const ashbyCountry = (addressCountry: unknown, location: string, ...secondaryLocations: object[]) =>
+    readPost("ashby", { title: "A", location, address: { postalAddress: { addressCountry } }, secondaryLocations }, "b")?.country;
+
+  it("counts only when the words do not speak against it", () => {
+    for (const place of ["Remote - US or Canada", "London, UK", "Remote (US, Canada)", "Toronto, Canada"]) {
+      expect([place, leverCountry("US", place)]).toEqual([place, undefined]);
+      expect([place, ashbyCountry("United States", place)]).toEqual([place, undefined]);
+    }
+    for (const place of ["New York", "Lebanon, PA", "Peru, Illinois, US", "Jamaica, New York", "Remote", "Atlanta, Georgia"]) {
+      expect([place, leverCountry("US", place)]).toEqual([place, "US"]);
+      expect([place, ashbyCountry("United States", place)]).toEqual([place, "US"]);
+    }
+    expect(ashbyCountry("United States", "")).toBe("US");
+    expect(leverCountry("US", "")).toBe("US");
+  });
+
+  it("lets only a town at the very start have the name of another country", () => {
+    const others = ["Canada", "Canada, US", "Canada (Remote)", "Remote - Canada, Ontario", "New York / Lebanon", "HK"];
+    for (const place of [...others, "Lebanon, Eastern Canada", "Toronto, Ontario, Canada"]) {
+      expect([place, leverCountry("US", place)]).toEqual([place, undefined]);
+    }
+    // Elsewhere only a whole part speaks.
+    for (const place of ["Austin; Lebanon, PA", "Lebanon (PA)", "Jamaica, New Jersey", "San Francisco, China Basin"]) {
+      expect([place, leverCountry("US", place)]).toEqual([place, "US"]);
+    }
+  });
+
+  it("knows the names that two countries share", () => {
+    expect(leverCountry("GE", "Tbilisi, Georgia")).toBe("GE");
+    expect(leverCountry("CA", "Tbilisi, Georgia")).toBeUndefined();
+    expect([leverCountry("CG", "Brazzaville, Congo"), leverCountry("CD", "Kinshasa, Congo")]).toEqual(["CG", "CD"]);
+    expect([leverCountry("VG", "Tortola, Virgin Islands"), leverCountry("VI", "Virgin Islands")]).toEqual(["VG", "VI"]);
+    expect([leverCountry("HK", "HK"), leverCountry("CN", "HK, China"), leverCountry("US", "Virgin Islands")]).toEqual([
+      "HK",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("is that of the post's own place in Lever's list, wherever it stands", () => {
+    expect(leverCountry("GB", "London", "Paris", "London")).toBeUndefined();
+    expect(leverCountry("GB", "London", "Leeds, UK", "London")).toBe("GB");
+    expect(leverCountry("GB", "Bath", "London", "Leeds, UK")).toBe("GB"); // the place is not in the list: the first one
+    expect(leverCountry("GB", "London", "London ", "Leeds, UK", "London")).toBe("GB"); // named twice
+    expect(leverCountry("GB", "Bath", "", "London", "Leeds, UK")).toBe("GB");
+    expect(leverCountry("GB", "Paris, France", "Leeds, UK", "Paris, France")).toBeUndefined();
+  });
+
+  it("may stand in Ashby's address as a code, where it cannot be a state", () => {
+    expect(ashbyCountry("CA", "Toronto")).toBe("CA");
+    expect(ashbyCountry("kr", "Seoul")).toBe("KR");
+    expect(ashbyCountry(" US\n", "Austin, TX")).toBe("US");
+    expect(ashbyCountry("UK", "Leeds")).toBe("GB");
+    expect(ashbyCountry("Korea, Republic of", "Seoul")).toBe("KR");
+    for (const country of ["ZZ", "XK", "HK, China", "Georgia"]) expect(ashbyCountry(country, "Seoul")).toBeUndefined();
+    expect(ashbyCountry(null, "Seoul, South Korea")).toBeUndefined(); // only the address counts
+  });
+
+  it("is not asked of a place in the list that says only how one works", () => {
+    expect(leverCountry(null, "Remote", "Remote", "Toronto, Canada", "Hybrid")).toBe("CA");
+    expect(ashbyCountry("Canada", "Toronto", { location: "Remote" })).toBe("CA");
+    // The board's own country still counts there, even when it is none that we know.
+    expect(leverCountry("US", "Remote", "Remote", "Toronto, Canada")).toBeUndefined();
+    expect(leverCountry("XK", "Remote", "Remote", "Toronto, Canada")).toBeUndefined();
+    expect(ashbyCountry("Canada", "Toronto", { location: "Remote", address: { addressCountry: "USA" } })).toBeUndefined();
+    expect(ashbyCountry("Canada", "Toronto", { location: "Remote", address: { addressCountry: "Latin America" } })).toBeUndefined();
+    expect(ashbyCountry("Canada", "Toronto", { location: "Vancouver" })).toBeUndefined();
+  });
+});
+
 describe("countryIn", () => {
+  it.each(places)("reads $place like the tracker does", ({ place, country }) => expect(countryIn(place)).toBe(country));
+
+  it.each([
+    ["Toronto/New York, USA", undefined],
+    ["Seoul/Tokyo, Japan", undefined],
+    ["London/Singapore", undefined],
+    ["Europe/UK", undefined],
+    ["Paris/France", undefined],
+    ["Remote/Canada", "CA"],
+    ["Canada/Remote", "CA"],
+    ["Lyon, France/Paris, France", "FR"],
+    ["Toronto and New York, USA", undefined],
+    ["Seoul & Tokyo, Japan", undefined],
+    ["Dublin + London, UK", undefined],
+    ["Lyon, France and Paris, France", "FR"],
+    ["Port of Spain, Trinidad and Tobago", "TT"],
+    ["Sarajevo, Bosnia & Herzegovina", "BA"],
+    ["Seoul, \ub300\ud55c\ubbfc\uad6d", "KR"],
+    ["\uc11c\uc6b8, \ud55c\uad6d", "KR"],
+    ["Seoul, Korea, Republic of", "KR"],
+    ["Amsterdam, The Netherlands", "NL"],
+    ["Hanoi, Viet Nam", "VN"],
+    ["Yangon, Myanmar", "MM"],
+    ["HK, China", undefined],
+    ["Hongkong, China", undefined],
+    ["London, Britain, Paris, France", undefined],
+    ["Benin City, Nigeria", "NG"],
+    ["Minna, Niger State, Nigeria", "NG"],
+    ["Hohhot, Inner Mongolia, China", "CN"],
+    ["Jamaica Plain, Boston, USA", "US"],
+    ["New Holland, Pennsylvania, USA", "US"],
+    ["New Britain, Connecticut, USA", "US"],
+  ])("finds in %j the country %s", (place, code) => expect(countryIn(place)).toBe(code));
+
+  it.each([
+    // Each other sign between two places, when one of them names no country.
+    ["London; Paris, France", undefined],
+    ["London | Paris, France", undefined],
+    ["London \u2022 Paris, France", undefined],
+    ["London\nParis, France", undefined],
+    ["London\u2028Paris, France", undefined],
+    ["London\u2029Paris, France", undefined],
+    // A country's name is one name, however it writes the "and".
+    ["Trinidad & Tobago", "TT"],
+    ["Trinidad + Tobago", "TT"],
+    ["Trinidad&Tobago", "TT"],
+    ["Kingstown, Saint Vincent and the Grenadines", "VC"],
+    ["Port of Spain, Trinidad and Tobago and Toronto, Canada", undefined],
+    // The words stand between two places only with a space on both sides.
+    ["R&D Center, Toronto, Canada", "CA"],
+    ["Portland, OR, USA", "US"],
+    ["Labrador City, Canada", "CA"],
+    ["Paris, France\u00a0+\u00a0Lyon, France", "FR"],
+    ["Paris, France, or Lyon, France, and Nice, France", "FR"],
+    // A place that says only how one works does not count beside another one.
+    ["Toronto, Canada | Hybrid", "CA"],
+    ["Hybrid and Remote, Canada", "CA"],
+    ["Toronto, Canada (Remote/Hybrid)", "CA"],
+    ["Remote; Toronto", undefined],
+    // The ways to write one name.
+    ["The Netherlands", "NL"],
+    ["Remote The Netherlands", "NL"],
+    ["Abidjan, C\u00f4te d'Ivoire", "CI"],
+    ["Abidjan, C\u00f4te d\u2019Ivoire", "CI"],
+    ["Seoul, Korea, Republic of Korea", "KR"],
+    ["Seoul, Korea, Republic of (Hybrid)", "KR"],
+    ["Korea, Republic of Ireland", undefined],
+    ["Tbilisi, Georgia and New York, USA", undefined],
+    ["\ud55c\uad6d, USA", undefined],
+  ])("reads the signs and the names in %j", (place, code) => expect(countryIn(place)).toBe(code));
+
   it.each([
     ["Seoul, South Korea", "KR"],
     ["Remote - USA", "US"],
@@ -192,7 +345,7 @@ describe("countryIn", () => {
     ["London, UK + Paris, France", undefined],
     ["London, UK \u2013 Paris, France", undefined],
     ["Remote \u2013 USA", "US"],
-    ["Toronto and Vancouver, Canada", "CA"],
+    ["Toronto and Vancouver, Canada", undefined],
     ["Paris and France", undefined],
     // Names that hold such a sign themselves.
     ["Port of Spain, Trinidad & Tobago", "TT"],
@@ -283,10 +436,14 @@ describe("countryIn", () => {
       expect(taken.filter((code) => others.includes(code))).toEqual([]);
     });
 
-    it("reads Intl's own name of each, but for those that our signs take apart and for Georgia", () => {
-      // Which names hold a sign depends on the Node: St. Helena has a comma since ICU 79. So no list of codes here.
-      const signs = /[,/()[\]]|\s[-\u2013\u2014]\s/;
-      expect(taken.filter((code) => !signs.test(names.of(code)!) && countryIn(names.of(code)) !== code)).toEqual(["GE"]);
+    it("reads Intl's own name of each, also when it holds one of our signs, but not Georgia", () => {
+      expect(taken.filter((code) => countryIn(names.of(code)) !== code)).toEqual(["GE"]);
+      expect(taken.filter((code) => countryIn(`The ${names.of(code)!.replace(" & ", " and ")}`) !== code)).toEqual(["GE"]);
+    });
+
+    it("takes each code in an Ashby address, in capitals or not", () => {
+      const at = (addressCountry: string) => readPost("ashby", { title: "A", address: { addressCountry } }, "b")!.country;
+      expect(taken.filter((code) => at(code) !== code || at(code.toLowerCase()) !== code)).toEqual([]);
     });
 
     it("lets each of them count against another country", () => {
@@ -300,7 +457,7 @@ describe("countryIn", () => {
         ...["Bonaire", "Bosnia", "Burma", "Cabo Verde", "Congo", "C\u00f4te d'Ivoire", "East Timor", "French Southern Territories"],
         ...["Holy See", "Ivory Coast", "Kosovo", "Lao People's Democratic Republic", "Macao", "Myanmar", "Palestine", "Pitcairn"],
         ...["Russian Federation", "Saint Vincent and the Grenadines", "Slovak Republic", "Swaziland", "Syrian Arab Republic"],
-        "Virgin Islands",
+        ...["Virgin Islands", "St. Vincent"],
       ];
       expect(more.filter((name) => countryIn(`${name}, Canada`))).toEqual([]);
     });
@@ -309,18 +466,48 @@ describe("countryIn", () => {
   it("knows every name of the list, and none that is only a word of the program", () => {
     const names = {
       US: ["USA", "US", "U.S.", "United States of America", "United States"],
-      GB: ["UK", "U.K.", "Great Britain", "England", "Scotland", "Wales", "Northern Ireland", "United Kingdom"],
-      KR: ["Korea", "Republic of Korea", "South Korea"],
+      GB: ["UK", "U.K.", "Great Britain", "Britain", "England", "Scotland", "Wales", "Northern Ireland", "United Kingdom"],
+      KR: ["Korea", "Republic of Korea", "South Korea", "\ub300\ud55c\ubbfc\uad6d", "\ud55c\uad6d"],
       CZ: ["Czech Republic", "Czechia"],
       TR: ["Turkey"],
       AE: ["UAE", "United Arab Emirates"],
-      HK: ["Hong Kong"],
-      MO: ["Macau"],
-      VN: ["Vietnam"],
+      HK: ["Hong Kong", "Hongkong"],
+      MO: ["Macau", "Macao"],
+      VN: ["Vietnam", "Viet Nam"],
       NL: ["Holland", "Netherlands"],
+      MM: ["Myanmar", "Burma"],
+      CV: ["Cabo Verde"],
+      CI: ["Ivory Coast"],
+      TL: ["East Timor"],
+      RU: ["Russian Federation"],
+      BA: ["Bosnia"],
     };
     for (const [code, all] of Object.entries(names)) for (const name of all) expect([name, countryIn(name)]).toEqual([name, code]);
     for (const word of ["constructor", "__proto__", "ZZ", "European Union"]) expect(countryIn(word)).toBeUndefined();
+    // Two countries share the name, or it is a part of a country or a code.
+    for (const name of ["Congo", "Virgin Islands", "Georgia", "HK", "Kosovo", "Bonaire", "St. Vincent"]) {
+      expect([name, countryIn(name)]).toEqual([name, undefined]);
+    }
+  });
+
+  describe("on a Node that gives a code back as its own name", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.resetModules();
+    });
+
+    it("does not take the code for a name", async () => {
+      const Real = Intl.DisplayNames;
+      vi.spyOn(Intl, "DisplayNames").mockImplementation((locales, options) => {
+        const real = new Real(locales, options);
+        const of = (code: string) => (code !== "CA" ? real.of(code) : options.fallback === "none" ? undefined : code);
+        return { of, resolvedOptions: () => real.resolvedOptions() };
+      });
+      vi.resetModules();
+      const old = await import("../../helper/read.mjs");
+      expect(old.countryIn("Toronto, CA")).toBeUndefined();
+      expect(old.countryIn("Seoul, South Korea")).toBe("KR");
+    });
   });
 });
 
@@ -333,6 +520,54 @@ describe("htmlToText", () => {
     const again = () => htmlToText("<script>x</script>a<style>y</style>b");
     expect([again(), again()]).toEqual(["ab", "ab"]);
     expect(htmlToText(`<p class="[&>*]:mt-2" title = 'a "> b'>a<img alt=">">b</p>`)).toBe("ab");
+  });
+
+  it("reads HTML as a browser does", () => {
+    expect(htmlToText("a<!-- x --!>b")).toBe("ab");
+    expect(htmlToText('<p>a</p><a href=x?t="1>link</a><p>rest</p>')).toBe("a\n\nlink\n\nrest");
+    expect(htmlToText("<p>$90&#150;110k, don&#146;t &#x80;5 &#129;x</p>")).toBe("$90\u2013110k, don\u2019t \u20ac5 x");
+  });
+
+  it("ends a comment where a browser ends it", () => {
+    for (const comment of ["<!-->", "<!--->", "<!---->", "<!----!>", "<!-- a --->", "<!-- a > b <!--!>", "<!-- a --!-->"]) {
+      expect([comment, htmlToText(`x${comment}y`)]).toEqual([comment, "xy"]);
+    }
+    for (const start of ["<!--!>", "<!---!>", "<!-- --! >"]) expect([start, htmlToText(`x${start}a-->y`)]).toEqual([start, "xy"]);
+  });
+
+  it.each([
+    // Behind the = of an attribute a quote opens a value, and a > in it is no end.
+    [`<b title="x>y">z`, "z"],
+    [`<b title = 'x>y'>z`, "z"],
+    [`<b a="1"title="x>y">z`, "z"],
+    [`<b/title="x>y">z`, "z"],
+    [`</b title="x>y">z`, "z"],
+    [`<B TITLE="x>y">z`, "z"],
+    [`<b a=1 title="x>y">z`, "z"],
+    [`<b =a="x>y">z`, "z"],
+    // Anywhere else it is a sign like any other.
+    [`<b "x>y">z`, `y">z`],
+    [`<b a"x>y">z`, `y">z`],
+    [`<b ="x>y">z`, `y">z`],
+    [`<b a/="x>y">z`, `y">z`],
+    [`<b a=1"x>y">z`, `y">z`],
+    [`<b a=b="x>y">z`, `y">z`],
+    [`<b a="1""x>y">z`, `y">z`],
+    [`<b a=>y">z`, `y">z`],
+    // These have no attributes.
+    [`<?x a=">y">z`, `y">z`],
+    [`<!x a=">y">z`, `y">z`],
+    [`</ a=">y">z`, `y">z`],
+  ])("finds the end of the tag in %s", (html, text) => expect(htmlToText(html)).toBe(text));
+
+  it("reads the numbers 128 to 159 as Windows-1252, and leaves out the five without a sign", () => {
+    const numbers = Array.from({ length: 32 }, (_, i) => 128 + i);
+    const signs =
+      "\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u017d" +
+      "\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u017e\u0178";
+    expect(htmlToText(numbers.map((number) => `&#${number};`).join(""))).toBe(signs);
+    expect(htmlToText(numbers.map((number) => `&#x${number.toString(16)};`).join(""))).toBe(signs);
+    expect(htmlToText("a&#127;&#160;&#161;")).toBe("a \u00a1");
   });
 
   it("keeps a sign that starts no tag", () => {
@@ -398,19 +633,21 @@ describe("the text of a stranger", () => {
   );
 
   // A pattern or a search that starts again for each of these would go over the rest of the text each time.
-  it.each(["<a ", '<a ">"', "<a b=' ", "<!--", "<script></style>", "= ", "&#1", "&a", "</p>", "\r", "[data:image/]", "\n[data:image/]\n"])(
+  const markup = ["<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>"];
+  it.each([...markup, "\r", "[data:image/]", "\n[data:image/]\n"])(
     "is quick with a million characters of %j as well",
     (piece) => {
       const text = `${piece.repeat(1_000_000 / piece.length)}x`;
       const started = performance.now();
       htmlToText(text);
       htmlToText(`<a ${text}`);
+      htmlToText(`<!--${text}`);
       readPost("ashby", { title: "A", descriptionPlain: text }, "b");
       expect(performance.now() - started).toBeLessThan(1_000);
     },
   );
 
-  it.each([" ", ",", ";", " - ", " or ", " & ", " / ", "UK,", "UK;", "UK ", "u.", "south ", "\u0344", "(", "a "])(
+  it.each([" ", ",", ";", " - ", " or ", " and ", " & ", "/", " / ", "UK,", "UK;", "UK ", "u.", "south ", "\u0344", "(", "a "])(
     "is quick with a title and a place of 300,000 characters of %j",
     (piece) => {
       const text = `${piece.repeat(300_000 / piece.length)}x`;
@@ -419,6 +656,23 @@ describe("the text of a stranger", () => {
       expect(performance.now() - started).toBeLessThan(1_000);
     },
   );
+
+  it("is quick with a place of a million characters", () => {
+    const name = " / Paris, France".repeat(1_000_000 / 16);
+    const started = performance.now();
+    expect(readPost("greenhouse", { title: "A", location: { name } }, "b")).toHaveProperty("country", "FR");
+    expect(readPost("lever", { text: "A", country: "FR", categories: { location: name } }, "b")).toHaveProperty("country", "FR");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("is quick with many places beside a long field", () => {
+    const long = "x".repeat(1_000_000);
+    const allLocations = Array.from({ length: 20_000 }, (_, i) => `Town ${i}, Canada`);
+    const started = performance.now();
+    const post = readPost("lever", { text: "A", country: long, categories: { location: long, allLocations } }, "b");
+    expect(post).toHaveProperty("country", "CA");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 
   it("leaves out letters nobody can see, and is not stopped by a number that is no letter", () => {
     expect(htmlToText("a&#x110000;b&#0;c&#xE0041;d&#x202E;e")).toBe("a&#x110000;bcde");
@@ -463,7 +717,17 @@ describe("the text of a stranger", () => {
     expect(text(`a\n${picture}\n${picture}\nb [1] c`)).toBe("a\nb [1] c");
     expect(text(`a\n\n${picture}b`)).toBe("a\nb");
     expect(text(`a\n${picture}b`)).toBe("a\nb"); // two lines never become one word
-    expect(text(`${picture}a [data:image/ b`)).toBe("a [data:image/ b"); // no picture without its end
+    expect(text("a[data:image/]b")).toBe("ab");
+    expect(text(`${picture}a [data:image/ b`)).toBe("a [data:image/ b"); // no picture without its data
     expect(htmlToText(`<p>a</p>${picture}`)).toBe("a");
+  });
+
+  it("loses no text to a picture without its end", () => {
+    const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
+    expect(text("a\n[data:image/png;base64,AAA=\n\nRequirements\n- 5 years [must]\nmore")).toBe(
+      "a\n\nRequirements\n- 5 years [must]\nmore",
+    );
+    expect(text("a [data:image/png;base64,AAA= b [1] c")).toBe("a  b [1] c");
+    expect(text("a\n[data:image/png;base64,AAA=")).toBe("a"); // the end of the text is the end of a line
   });
 });

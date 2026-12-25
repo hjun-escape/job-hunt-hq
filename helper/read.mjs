@@ -11,7 +11,10 @@
  * @typedef {{ title: string, company?: string, board: string, place?: string, country?: string,
  *             closesAt?: string, text: string, textCut?: true }} Post
  */
-/** @typedef {{ name: unknown, country?: string }} Place */
+/**
+ * `country` is null for a place that says nothing about one, such as "Remote".
+ * @typedef {{ name: unknown, country?: string | null }} Place
+ */
 /** @typedef {{ title: unknown, company?: unknown, places: Place[], closesAt?: unknown, text: string }} Fields */
 
 const LONGEST_LINE = 300;
@@ -22,7 +25,7 @@ const FIELDS = {
   greenhouse: (job) => ({
     title: job.title,
     company: job.company_name,
-    places: [{ name: job.location?.name, country: countryIn(job.location?.name) }],
+    places: [{ name: job.location?.name, country: countryInWords(job.location?.name) }],
     closesAt: job.application_deadline,
     // The HTML is escaped once as a whole.
     text: htmlToText(decode(textOf(job.content))),
@@ -31,7 +34,7 @@ const FIELDS = {
     title: job.title,
     places: [job, ...listOf(job.secondaryLocations)].map((place) => ({
       name: place?.location,
-      country: countryIn(place?.address?.postalAddress?.addressCountry || place?.address?.addressCountry),
+      country: ashbyCountry(place?.address?.postalAddress?.addressCountry || place?.address?.addressCountry, place?.location),
     })),
     text: plainText(job.descriptionPlain),
   }),
@@ -46,12 +49,41 @@ const FIELDS = {
   }),
 };
 
-/** Lever names one country, and it is that of the first place. @param {any} job @returns {Place[]} */
+/** The country in Ashby's address, a name or a code, unless the place names another one. @param {unknown} address @param {unknown} place */
+function ashbyCountry(address, place) {
+  if (oneLine(address)) return unlessAnother(codeIn(address) ?? countryIn(address), place);
+  return countryInWords(place) === null ? null : undefined;
+}
+
+/**
+ * Lever names one country. It is that of the post's own place, which may stand anywhere in the list.
+ * @param {any} job
+ * @returns {Place[]}
+ */
 function leverPlaces(job) {
-  const all = listOf(job.categories?.allLocations);
-  const names = all.some(oneLine) ? all : [job.categories?.location];
-  const code = textOf(job.country).toUpperCase();
-  return names.map((name, i) => ({ name, country: i === 0 && COUNTRIES.has(code) ? code : countryIn(name) }));
+  const own = oneLine(job.categories?.location);
+  const listed = listOf(job.categories?.allLocations).filter(oneLine);
+  const names = listed.length ? listed : [job.categories?.location];
+  const lines = names.map(oneLine);
+  const withCode = lines.includes(own) ? own : lines[0];
+  const written = oneLine(job.country);
+  const code = codeIn(written);
+  return names.map((name, i) => {
+    if (!written || lines[i] !== withCode) return { name, country: countryInWords(name) };
+    // With a code that we do not know, "Remote" says something, but not what.
+    return { name, country: code ? unlessAnother(code, name) : countryIn(name) };
+  });
+}
+
+/** A two-letter code of a board, in capitals or not. @param {unknown} value */
+function codeIn(value) {
+  const code = oneLine(value).toUpperCase();
+  return COUNTRIES.has(code) ? code : undefined;
+}
+
+/** The board's own country, unless the place names another one. @param {string | undefined} code @param {unknown} place */
+function unlessAnother(code, place) {
+  return code && !namesAnother(place, code) ? code : undefined;
 }
 
 /**
@@ -100,14 +132,18 @@ function joined(between, parts) {
   return parts.filter(Boolean).join(between);
 }
 
-/** The code that all of them are, or undefined. @param {(string | undefined)[]} codes */
-function theOnly(codes) {
-  return codes.every((code) => code === codes[0]) ? codes[0] : undefined;
+/** The one that all of them are, or undefined. null does not count. @param {(string | null | undefined)[]} all */
+function theOnly(all) {
+  const [first, ...others] = all.filter((each) => each !== null);
+  return others.every((each) => each === first) ? first : undefined;
 }
 
 /** A day with its time and offset. @param {string} text */
 function isMoment(text) {
-  return /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,9})?)?(Z|[+-]\d\d:\d\d)$/.test(text) && !Number.isNaN(Date.parse(text));
+  const [, day] = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(text) ?? [];
+  if (!day || Number.isNaN(Date.parse(text))) return false;
+  // Date.parse takes February 30 for March 2.
+  return new Date(`${day}T00:00Z`).toISOString().startsWith(day);
 }
 
 // ---- Plain text ----
@@ -156,7 +192,9 @@ function tidy(text) {
   return lines.join("\n").trimEnd();
 }
 
-const PICTURE = "[data:image/";
+/** The data of a picture ends at the next ], or before the first space when the ] is missing. */
+const PICTURE = String.raw`\[data:image/(?:\]|[^\s\]]+\]?)`;
+const PICTURES = new RegExp(String.raw`(?:(?<=\n)\n)?${PICTURE}|\n${PICTURE}(?=\n)`, "g");
 
 /**
  * A pasted picture stands in the text as its data, hundreds of thousands of letters long. It is taken out with one
@@ -164,16 +202,7 @@ const PICTURE = "[data:image/";
  * @param {string} text
  */
 function withoutPictures(text) {
-  const kept = [];
-  let at = 0;
-  for (;;) {
-    const start = text.indexOf(PICTURE, at);
-    const end = start < 0 ? -1 : text.indexOf("]", start);
-    if (end < 0) return kept.join("") + text.slice(at);
-    const lineBreakToo = text[start - 1] === "\n" && (text[start - 2] === "\n" || text[end + 1] === "\n");
-    kept.push(text.slice(at, lineBreakToo ? start - 1 : start));
-    at = end + 1;
-  }
+  return text.replace(PICTURES, "");
 }
 
 // ---- HTML ----
@@ -186,11 +215,17 @@ const ENTITIES = new Map(
   }),
 );
 
+/** What browsers show for the numbers 128 to 159. A space stands where they have no sign. */
+const WINDOWS_1252 =
+  "\u20ac \u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152 \u017d " +
+  " \u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153 \u017e\u0178";
+
 /** Reads each entity once. One we do not know stays as it is. @param {string} text */
 function decode(text) {
   return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (written, decimal, hex, name) => {
     if (name) return ENTITIES.get(name) ?? written;
     const number = decimal ? parseInt(decimal, 10) : parseInt(hex, 16);
+    if (number >= 128 && number <= 159) return WINDOWS_1252[number - 128].trim();
     const isLetter = number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff);
     return isLetter ? String.fromCodePoint(number) : written;
   });
@@ -244,7 +279,7 @@ export function htmlToText(html) {
     write(html.slice(at, tag?.index));
     if (!tag) break;
 
-    const end = tag[1] === "!--" ? endOfComment(html, tag.index) : endOfTag(html, tags.lastIndex);
+    const end = endOfTag(tag[1], html, tags.lastIndex);
     if (end < 0) break;
     at = end + 1;
 
@@ -266,24 +301,42 @@ export function htmlToText(html) {
   return tidy(withoutPictures(out.join("").replace(/ {2,}/g, " ")));
 }
 
-/** Where the > of a tag stands, or -1. A > inside a quoted value is not its end. @param {string} html @param {number} from */
-function endOfTag(html, from) {
-  const signs = />|=\s*(["'])/g;
-  signs.lastIndex = from;
+/**
+ * Where the last > of a tag or a comment stands, or -1.
+ * @param {string} tag what stands behind its <
+ * @param {string} html
+ * @param {number} from the first sign behind that
+ */
+function endOfTag(tag, html, from) {
+  if (tag === "!--") return endOfComment(html, from);
+  // <!doctype> and <?xml> have no attributes.
+  return /[a-z]/i.test(tag) ? endOfAttributes(html, from) : html.indexOf(">", from);
+}
+
+/** A quote opens a value only right behind the = of an attribute, and a > in it is no end. @param {string} html @param {number} from */
+function endOfAttributes(html, from) {
+  // The end of the tag, or one attribute: up to the quote of its value, or as a whole when it has none.
+  const next = /[\s/]*(?:(>)|[^\s/>][^\s/>=]*(?:\s*=\s*(?:(["'])|[^\s>]*))?)/y;
+  next.lastIndex = from;
   for (;;) {
-    const sign = signs.exec(html);
-    if (!sign) return -1;
-    if (!sign[1]) return sign.index;
-    const close = html.indexOf(sign[1], signs.lastIndex);
+    const found = next.exec(html);
+    if (!found) return -1;
+    const [, end, quote] = found;
+    if (end) return next.lastIndex - 1;
+    if (!quote) continue;
+    const close = html.indexOf(quote, next.lastIndex);
     if (close < 0) return -1;
-    signs.lastIndex = close + 1;
+    next.lastIndex = close + 1;
   }
 }
 
-/** Where the last > of a comment stands, or -1. "<!-->" is a whole one. @param {string} html @param {number} from */
+/** A comment ends at --> or --!>, and "<!-->" and "<!--->" are whole ones. @param {string} html @param {number} from */
 function endOfComment(html, from) {
-  const end = html.indexOf("-->", from + 2);
-  return end < 0 ? -1 : end + 2;
+  for (const end of [/-?>/y, /--!?>/g]) {
+    end.lastIndex = from;
+    if (end.test(html)) return end.lastIndex - 1;
+  }
+  return -1;
 }
 
 // ---- Countries ----
@@ -301,44 +354,22 @@ const COUNTRIES = new Set(
   ).split(" "),
 );
 
-/** Each country's code by its names in small letters. Georgia is not here, because it is a state more often. */
-const CODES = codesByName();
-
-function codesByName() {
-  const names = new Intl.DisplayNames("en", { type: "region" });
-  const codes = new Map([...COUNTRIES].map((code) => [String(names.of(code)).toLowerCase(), code]));
-  codes.delete("georgia");
-  const more = {
-    US: ["usa", "us", "u.s.", "united states of america"],
-    GB: ["uk", "u.k.", "great britain", "england", "scotland", "wales", "northern ireland"],
-    KR: ["korea", "republic of korea"],
-    CZ: ["czech republic"],
-    TR: ["turkey"],
-    AE: ["uae"],
-    HK: ["hong kong"],
-    MO: ["macau"],
-    VN: ["vietnam"],
-    NL: ["holland"],
-  };
-  for (const [code, all] of Object.entries(more)) for (const name of all) codes.set(name, code);
-  return codes;
-}
-
 /**
- * More names that count against another country and are no answer themselves. ISO writes some countries in another way
- * than Intl, some have an older or a shorter name, and Kosovo has no code of ISO. Georgia is the state or the country,
- * so it goes with no other country than the United States.
+ * More names beside Intl's own: ISO writes some countries in another way, some have an older or a shorter name.
+ * @type {Record<string, string[]>}
  */
-const MORE_NAMES = Object.entries({
-  US: ["georgia"],
+const MORE_NAMES = {
+  AE: ["uae"],
   BA: ["bosnia"],
-  BQ: ["bonaire"],
-  CD: ["congo"],
-  CI: ["cote d'ivoire", "ivory coast"],
+  CI: ["ivory coast"],
   CV: ["cabo verde"],
-  LA: ["lao"],
+  CZ: ["czech republic"],
+  GB: ["uk", "britain", "great britain", "england", "scotland", "wales", "northern ireland"],
+  HK: ["hong kong", "hongkong"],
+  KR: ["korea", "republic of korea", "\ub300\ud55c\ubbfc\uad6d", "\ud55c\uad6d"],
   MM: ["myanmar", "burma"],
-  MO: ["macao"],
+  MO: ["macau", "macao"],
+  NL: ["holland"],
   PN: ["pitcairn"],
   PS: ["palestine"],
   RU: ["russian federation"],
@@ -347,78 +378,138 @@ const MORE_NAMES = Object.entries({
   SZ: ["swaziland"],
   TF: ["french southern territories"],
   TL: ["east timor"],
+  TR: ["turkey"],
+  US: ["usa", "us", "united states of america"],
   VA: ["holy see"],
-  VC: ["st. vincent"],
-  VI: ["virgin islands"],
-  VN: ["viet nam"],
-  XK: ["kosovo"],
+  VN: ["vietnam", "viet nam"],
+};
+
+/**
+ * Names that are no answer but count against every country except these: one that two countries have, a part of a
+ * country or of its name, a code. Georgia is a state too, and Kosovo has no code of ISO.
+ */
+const NO_ANSWERS = Object.entries({
+  georgia: ["GE", "US"],
+  congo: ["CD", "CG"],
+  "virgin islands": ["VG", "VI"],
+  bonaire: ["BQ"],
+  hk: ["HK"],
+  kosovo: ["XK"],
+  lao: ["LA"],
+  "st. vincent": ["VC"],
 });
 
 /** Places with the name of a country that lies elsewhere. They count as no country. */
-const NO_COUNTRIES =
+const NO_COUNTRIES = (
   "new mexico|new jersey|jersey city|new england|new south wales|panama city|south jordan|west jordan|" +
-  "port of spain|fort-de-france";
+  "port of spain|fort-de-france|inner mongolia|benin city|niger state|jamaica plain|new holland|new britain"
+).split("|");
 
-/** Every name to look for within a place, written as `searchable` writes it. @type {Map<string, string | undefined>} */
-const NAMES = new Map([
-  ...[...CODES].map(([name, code]) => /** @type {const} */ ([searchable(name), code])),
-  ...MORE_NAMES.flatMap(([code, names]) => names.map((name) => /** @type {const} */ ([searchable(name), code]))),
-  ...NO_COUNTRIES.split("|").map((name) => /** @type {const} */ ([name, undefined])),
-]);
+/** Each way to write the "and" within a name: "Trinidad & Tobago", "Saint Vincent and the Grenadines". */
+const AND = / and (?:the )?| ?[&+] ?/g;
+
+/**
+ * What `placesIn` writes for each name: the code of its country, in capitals. Behind the codes of a name that is no
+ * answer stands a \0, which `visible` takes out of every text.
+ */
+const NAMES = countryNames();
+
+function countryNames() {
+  /** @type {Map<string, string>} */
+  const names = new Map();
+  /** @param {string | undefined} name @param {string} written */
+  const add = (name, written) => name && names.set(searchable(name).replace(AND, " and "), written);
+  // Without "none" some versions of Node give the code itself, and "Toronto, CA" would lie in Canada.
+  const intl = new Intl.DisplayNames("en", { type: "region", fallback: "none" });
+  for (const code of COUNTRIES) add(intl.of(code), code);
+  for (const [code, more] of Object.entries(MORE_NAMES)) for (const name of more) add(name, code);
+  for (const [name, codes] of NO_ANSWERS) add(name, codes.map((code) => `${code}\0`).join(""));
+  for (const name of NO_COUNTRIES) add(name, name);
+  return names;
+}
 
 /** Finds a name as words of their own. The longest comes first: Northern Ireland is not Ireland. */
 const ANY_NAME = new RegExp(
-  `(?<![a-z])(?:${[...NAMES.keys()]
+  `(?<![a-z])(?:the )?(${[...NAMES.keys()]
     .sort((a, b) => b.length - a.length)
-    .map((name) => name.replace(/[^a-z ]/g, "\\$&"))
+    .map((name) => name.replace(/[.()]/g, "\\$&").replace(/ and /g, `(?:${AND.source})`))
     .join("|")})(?![a-z])`,
   "g",
 );
 
-/** Small letters without accents, and one way to write a space, "and", "St." and "U.S.". @param {string} text */
+/** Small letters without accents, and one way to write a space, an apostrophe, "St.", "U.S." and Korea. @param {string} text */
 function searchable(text) {
   return text
     .toLowerCase()
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
-    .replace(/&/g, " and ")
     .replace(/\s+/g, " ")
+    .replace(/\u2019/g, "'")
     .replace(/\b(?:saint|st\.)/g, "st")
-    .replace(/\b([a-z])\.(?![a-z]{2})/g, "$1");
+    .replace(/\b([a-z])\.(?![a-z]{2})/g, "$1")
+    .replace(/\bkorea, ?republic of(?! ?[a-z])/g, "korea");
 }
 
+const BETWEEN_PLACES = /[;|\u2022\u00b7\u2192/]| (?:or|and|[&+]) /;
+const WITHIN_A_PLACE = /[,()[\]]| [-\u2013\u2014] /;
 const WAYS_OF_WORKING = new Set(["remote", "hybrid", "on-site", "onsite", "office"]);
 
 /**
- * The country a place names, or undefined. It must be written out: "CA" is a state and a country at once. A wrong
- * country is worse than none, so there is none when the place names two or when one of several places names none.
- * @param {unknown} place
- * @returns {string | undefined}
+ * The places of a text, each as the list of its parts. All is in small letters but the countries, which stand there as
+ * their codes, and a part that says only how one works is empty: "Toronto, Canada or Remote" is
+ * [["toronto", "CA"], [""]].
+ * @param {unknown} text
  */
-export function countryIn(place) {
-  const text = visible(textOf(place));
-  const places = text.split(/[;|\u2022\u00b7\u2192\n\u2028\u2029]|\sor\s/i).filter((each) => each.trim());
-  const country = theOnly(places.map(countryOfOne));
-  if (!country) return undefined;
-  // Another name counts wherever it stands: "US only, Canada".
-  const found = searchable(text).match(ANY_NAME) ?? [];
-  return found.every((name) => (NAMES.get(name) ?? country) === country) ? country : undefined;
-}
-
-/** The country that stands last in a place, as a whole part. @param {string} place */
-function countryOfOne(place) {
-  // "London / Paris, France" are two places, "Remote / Canada" is one.
-  const pieces = place.split(/\s\/\s/).map(partsOf).filter((parts) => parts.length);
-  return theOnly(pieces.map((parts) => CODES.get(parts[parts.length - 1])));
-}
-
-/** The parts of a place in small letters, without the words about the way of working. @param {string} place */
-function partsOf(place) {
-  return place.split(/[,/()[\]]|\s[-\u2013\u2014]\s/).map(withoutWayOfWorking).filter(Boolean);
+function placesIn(text) {
+  const lines = visible(textOf(text)).replace(/[\n\u2028\u2029]/g, ";");
+  const written = searchable(lines).replace(ANY_NAME, (_, name) => NAMES.get(name.replace(AND, " and ")) ?? name);
+  return written.split(BETWEEN_PLACES).map((place) => place.split(WITHIN_A_PLACE).map(withoutWayOfWorking));
 }
 
 /** @param {string} part */
 function withoutWayOfWorking(part) {
-  const words = part.toLowerCase().split(/\s+/);
+  const words = part.split(" ");
   return words.filter((word) => word && !WAYS_OF_WORKING.has(word)).join(" ");
+}
+
+/** The countries in a part, as `placesIn` writes them. @param {string} part @returns {string[]} */
+function namesIn(part) {
+  return part.match(/(?:[A-Z]{2}\0)+|[A-Z]{2}/g) ?? [];
+}
+
+/**
+ * The country a place names, or undefined. It must be written out: "CA" is a state and a country at once. A wrong
+ * country is worse than none, so there is none when the place names two or when one of several places names none.
+ * "Remote" is no place of its own.
+ * @param {unknown} place
+ * @returns {string | undefined}
+ */
+export function countryIn(place) {
+  return countryInWords(place) ?? undefined;
+}
+
+/** The same, but null when the text says no more than "Remote". @param {unknown} text */
+function countryInWords(text) {
+  const places = placesIn(text)
+    .map((parts) => parts.filter(Boolean))
+    .filter((parts) => parts.length);
+  if (!places.length) return null;
+  const last = theOnly(places.map((parts) => parts[parts.length - 1]));
+  if (!last || !COUNTRIES.has(last)) return undefined;
+  // Another name counts wherever it stands: "US only, Canada".
+  return places.every((parts) => parts.flatMap(namesIn).every((name) => name.includes(last))) ? last : undefined;
+}
+
+/**
+ * Whether a whole part of a place is the name of another country than the board's own. Only at the very start it may be
+ * a town, when no country follows: "Lebanon, PA".
+ * @param {unknown} text
+ * @param {string} code
+ */
+function namesAnother(text, code) {
+  return placesIn(text).some((parts) => {
+    const next = parts.slice(1).find(Boolean);
+    const mayBeTown = next !== undefined && !namesIn(next).length;
+    return parts.some((part, i) => namesIn(part)[0] === part && !part.includes(code) && !(i === 0 && mayBeTown));
+  });
 }
