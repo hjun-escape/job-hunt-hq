@@ -9,6 +9,8 @@ entities:
   caNames:
     - name: Stripe Payments, Canada Ltd.
       province: "ON"
+    - name: Stripe
+      province: "ON"
 basics:
   industry:
     value: Financial services and payments
