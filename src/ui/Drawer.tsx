@@ -16,10 +16,6 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
   const asideRef = useRef<HTMLElement>(null);
   const attempt = useCallback(async () => {
     if (closeGuard && !(await closeGuard())) return;
-    // Fields save on blur, and Escape leaves the focus in the field: end the typing first, as the
-    // click on the close button does.
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && asideRef.current?.contains(focused)) focused.blur();
     onClose();
   }, [closeGuard, onClose]);
   useEffect(() => {

@@ -6,6 +6,7 @@ import { absentCapabilities } from "../../src/capabilities/types";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep } from "../../src/domain/factories";
 import { heldDb } from "../store/gatedDb";
+import { browserBox } from "../ui/browserBox";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 type Db = ReturnType<typeof createFakeDb>;
@@ -318,6 +319,20 @@ describe("closing a drawer with Escape", () => {
     fireEvent.keyDown(hq, { key: "Escape" });
     await waitFor(() => expect(drawer()).toBeNull());
     await waitFor(async () => expect((await read(db, "companies/co_1")).hq).toBe("Toronto"));
+  });
+
+  it("does not save a date that the browser completes as the box is left, such as month 01 for a lone 0", async () => {
+    const db = await seeded();
+    await put(db, "contacts/ct_1", { ...(await read(db, "contacts/ct_1")), lastContactedAt: "2026-11-20" });
+    await show(db, "#/contacts/ct_1");
+    const box = browserBox(input("Last contacted"));
+    box.input.focus();
+    box.half("2026-0");
+    box.input.addEventListener("blur", () => box.whole("2026-01-20"));
+    fireEvent.keyDown(box.input, { key: "Escape" });
+    await waitFor(() => expect(drawer()).toBeNull());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toBe('What you typed in "Last contacted" was not saved.'));
+    expect((await read(db, "contacts/ct_1")).lastContactedAt).toBe("2026-11-20");
   });
 });
 
