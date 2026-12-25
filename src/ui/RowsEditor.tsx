@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { PickEntry } from "../domain/types";
 import { DateField, SelectField, TextField } from "./fields";
 import { DraftPlace, type CommitOutcome } from "./useDraft";
@@ -79,7 +79,14 @@ function useRowKeys(rows: object[]): number[] {
 export function RowsEditor<T extends object>({ label, rows, columns, blank, onChange, disabled, addLabel = "Add row", rowLabel }: Props<T>) {
   const keys = useRowKeys(rows);
   const place = useContext(DraftPlace);
-  const update = (i: number, key: keyof T & string, value: string) => onChange((cur) => cur.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  const keysNow = useRef(keys);
+  keysNow.current = keys;
+  // A cell also saves when it leaves the screen, and it does so when its row is gone. Another row may
+  // have that row's number by then.
+  const update = (rowKey: number, key: keyof T & string, value: string) => {
+    const i = keysNow.current.indexOf(rowKey);
+    return i < 0 ? false : onChange((cur) => cur.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  };
   return (
     <div className="rows">
       {rows.length === 0 ? <p className="muted">None yet.</p> : null}
@@ -93,9 +100,9 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
                 {columns.map((c) => {
                   const v = String((row as Record<string, unknown>)[c.key] ?? "");
                   const fieldLabel = `${name} ${c.label}`;
-                  if (c.type === "date") return <DateField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(i, c.key, nv)} disabled={disabled} />;
-                  if (c.type === "select") return <SelectField key={c.key} label={fieldLabel} value={v} options={c.options} onChange={(nv) => update(i, c.key, nv)} allowEmpty={false} disabled={disabled} />;
-                  return <TextField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(i, c.key, nv)} placeholder={c.placeholder} disabled={disabled} />;
+                  if (c.type === "date") return <DateField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(keys[i], c.key, nv)} disabled={disabled} />;
+                  if (c.type === "select") return <SelectField key={c.key} label={fieldLabel} value={v} options={c.options} onChange={(nv) => update(keys[i], c.key, nv)} allowEmpty={false} disabled={disabled} />;
+                  return <TextField key={c.key} label={fieldLabel} value={v} onCommit={(nv) => update(keys[i], c.key, nv)} placeholder={c.placeholder} disabled={disabled} />;
                 })}
               </div>
               <button type="button" className="btn ghost" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => onChange((cur) => cur.filter((_, j) => j !== i))}>Remove</button>

@@ -4,7 +4,8 @@ export type ToastKind = "info" | "success" | "error";
 interface ToastItem { id: number; message: string; kind: ToastKind }
 export interface ToastApi { show(message: string, kind?: ToastKind): void }
 
-const ToastContext = createContext<ToastApi | null>(null);
+/** For code that may also run without a provider; the rest calls `useToast`. */
+export const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);

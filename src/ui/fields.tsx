@@ -23,7 +23,7 @@ interface TextProps {
 }
 export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <input
@@ -64,7 +64,7 @@ interface TextAreaProps {
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <textarea
@@ -93,7 +93,7 @@ const toNumber = (text: string): number | null => (text.trim() === "" ? null : N
 export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
   const id = useId();
   const { draft, unsaved, edit, finish } = useDraft({
-    name: label,
+    label,
     stored: value == null ? "" : String(value),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
     save: (text) => {
@@ -146,7 +146,7 @@ const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
 /** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { draft, unsaved, edit, commit, finish } = useDraft({ name: label, stored: value, save: (date) => (isYearUnfinished(date) ? UNFINISHED : onCommit(date)) });
+  const { draft, unsaved, edit, commit, finish } = useDraft({ label, stored: value, save: (date) => (isYearUnfinished(date) ? UNFINISHED : onCommit(date)) });
   return (
     <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <input id={id} type="date" max={LAST_DAY} value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled}

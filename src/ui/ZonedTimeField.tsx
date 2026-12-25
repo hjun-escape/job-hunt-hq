@@ -14,7 +14,7 @@ interface Props {
 /** A timed instant with its source zone; stores UTC + zone, shows the home-zone time beside it (spec §4). */
 export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Props) {
   const { draft, unsaved, edit, commit, finish, replace } = useDraft({
-    name: label,
+    label,
     stored: { time: value ? toLocalInputValue(value.at, value.tz, false) : "", tz: value?.tz ?? homeTz },
     same: (a, b) => a.time === b.time && a.tz === b.tz,
     // A half-typed time counts as none, and no zone is stored without a time: leave the chosen one.

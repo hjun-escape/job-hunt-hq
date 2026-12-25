@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { ToastContext } from "./Toast";
 
 /** What a field's `onCommit` may return: nothing or `true` means "saved, keep the draft", `false`
  * (or a promise that rejects or resolves to `false`) means "not saved". A promise also tells the
@@ -38,8 +39,8 @@ function remember(key: string, sent: Sent<unknown>): void {
 }
 
 interface DraftOptions<T> {
-  /** The field's label, which no other field in the same place has. */
-  name: string;
+  /** What the person knows the field by. No other field in the same place has it. */
+  label: string;
   /** The stored value, in the form the field edits it. */
   stored: T;
   /** Saves `draft`. `previous` is what the field last sent, or last showed from storage. */
@@ -73,16 +74,12 @@ function isPromiseLike(v: unknown): v is Promise<boolean | void> {
 /** The text (or date, zone and so on) a person is editing, kept apart from the stored value.
  * The stored value is shown only while there is no unsaved typing and no save of this field in
  * flight: a save that lands may carry older or tidied text, and must not replace newer typing. */
-export function useDraft<T>({ name, stored, save, same = Object.is, afterSave = (value) => value }: DraftOptions<T>) {
+export function useDraft<T>({ label, stored, save, same = Object.is, afterSave = (value) => value }: DraftOptions<T>) {
   const place = useContext(DraftPlace);
-  const key = place === null ? null : `${place} ${name}`;
-  const [initial] = useState((): FieldState<T> => {
-    const saving = [...((key !== null && onTheWay.get(key)) || [])] as Sent<T>[];
-    const draft = saving.length > 0 ? saving[saving.length - 1].draft : stored;
-    return { draft, settled: stored, saving, typed: false, lastStored: stored, unseen: false, saved: false };
-  });
-  const state = useRef(initial);
-  const [draft, setDraft] = useState(initial.draft);
+  const toast = useContext(ToastContext);
+  const key = place === null ? null : `${place} ${label}`;
+  const state = useRef<FieldState<T>>({ draft: stored, settled: stored, saving: [], typed: false, lastStored: stored, unseen: false, saved: false });
+  const [draft, setDraft] = useState(stored);
   /** The person was done with the draft, and it could not be saved. */
   const [unsaved, setUnsaved] = useState(false);
   const [, lookAgain] = useReducer((n: number) => n + 1, 0);
@@ -99,9 +96,6 @@ export function useDraft<T>({ name, stored, save, same = Object.is, afterSave = 
     s.unseen = s.saved = true;
     lookAgain();
   });
-  // Saves sent before this field was mounted again.
-  useLayoutEffect(() => { initial.saving.forEach(watch); }, [initial]);
-
   // After every render, so a save that has just finished is judged against the value it stored
   // (which reaches this field no later than the render `lookAgain` asks for), and before paint.
   useLayoutEffect(() => {
@@ -172,6 +166,29 @@ export function useDraft<T>({ name, stored, save, same = Object.is, afterSave = 
     edit(next);
     follow(outcome, true);
   };
+
+  const leave = () => {
+    if (!finish()) toast?.show(`What you typed in "${label}" was not saved.`, "error");
+  };
+  const latest = useRef(leave);
+  useLayoutEffect(() => { latest.current = leave; });
+
+  // On arriving, and before paint: go on from what was sent before this field was on screen (again).
+  // An earlier field may have sent it only just now, on leaving in this same update.
+  // On leaving: a page change can take the field away with the cursor still in it, and then nothing
+  // else ends the typing. `latest` still has the record the field was last shown for.
+  useLayoutEffect(() => {
+    const s = state.current;
+    const sent = ((key !== null && onTheWay.get(key)) || []) as Sent<T>[];
+    const missed = sent.filter((one) => !s.saving.includes(one));
+    s.saving = [...s.saving, ...missed];
+    missed.forEach(watch);
+    if (missed.length > 0 && !s.typed) {
+      s.draft = missed[missed.length - 1].draft;
+      setDraft(s.draft);
+    }
+    return () => latest.current();
+  }, []);
 
   return { draft, unsaved, edit, commit, finish, replace };
 }

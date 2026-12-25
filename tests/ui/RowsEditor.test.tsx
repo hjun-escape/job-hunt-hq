@@ -88,9 +88,22 @@ describe("RowsEditor", () => {
     const { rerender } = render(editor([{ label: "CA", value: "1" }, { label: "KR", value: "2" }], onChange));
     fireEvent.change(number(1), { target: { value: "11" } });
     rerender(editor([{ label: "KR", value: "2" }], onChange));
+    expect(onChange).not.toHaveBeenCalled();
     expect(number(1).value).toBe("2");
     fireEvent.blur(number(1));
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("saves what is typed in a row when the whole editor leaves the screen", () => {
+    const onChange = vi.fn();
+    const rows: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
+    render(editor(rows, onChange)).rerender(<p />);
+    expect(onChange).not.toHaveBeenCalled();
+    const { rerender } = render(editor(rows, onChange));
+    fireEvent.change(number(2), { target: { value: "22" } });
+    rerender(<p />);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall![0](rows)).toEqual([rows[0], { label: "KR", value: "22" }]);
   });
 
   it("keeps unsaved typing when a row is added", () => {

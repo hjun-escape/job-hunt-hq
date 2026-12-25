@@ -212,7 +212,7 @@ describe("unsaved typing stays with its own record", () => {
     expect((await read(db, "profile/main")).employment).toEqual([job("Initech"), job("Acme"), { ...job("Globex"), summary: "rewritten" }]);
   });
 
-  it("does not show or save text typed for one application in the next one", async () => {
+  it("saves text typed for one application in that one, not in the next one", async () => {
     const db = await seeded();
     await show(db, "#/applications/app_1");
     fireEvent.change(input("Team"), { target: { value: "only for the first" } });
@@ -222,6 +222,7 @@ describe("unsaved typing stays with its own record", () => {
     fireEvent.blur(input("Team"));
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(await read(db, "applications/app_2")).not.toHaveProperty("team");
+    expect((await read(db, "applications/app_1")).team).toBe("only for the first");
   });
 
   it.each([
@@ -268,6 +269,31 @@ describe("unsaved typing stays with its own record", () => {
     fireEvent.click(screen.getByLabelText("Close"));
     await waitFor(() => expect(drawer()).toBeNull());
     expect(document.activeElement).toBe(row);
+  });
+});
+
+describe("leaving with the browser's Back button", () => {
+  it.each([
+    ["a company's notes", "#/companies", "companies/co_1", "notes", "Notes"],
+    ["a job description", "#/applications", "applications/app_1", "jobDescription", "Job description"],
+  ])("saves %s while the cursor is still in the box", async (_name, list, path, key, label) => {
+    const db = await seeded();
+    await show(db, `#/${path}`);
+    input(label).focus();
+    fireEvent.change(input(label), { target: { value: "ten minutes of typing" } });
+    await act(async () => { window.location.hash = list; await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(() => expect(drawer()).toBeNull());
+    await waitFor(async () => expect((await read(db, path))[key]).toBe("ten minutes of typing"));
+  });
+
+  it("saves a cell of a profile row on the way to another page", async () => {
+    const db = await seeded();
+    await put(db, "profile/main", { ...defaultProfile(NOW), phones: [{ label: "Home", value: "" }] });
+    window.location.hash = "#/profile";
+    render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db) }} />);
+    fireEvent.change(await screen.findByLabelText("Phone numbers 1 Number"), { target: { value: "555" } });
+    await act(async () => { window.location.hash = "#/prep"; await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(async () => expect((await read(db, "profile/main")).phones).toEqual([{ label: "Home", value: "555" }]));
   });
 });
 

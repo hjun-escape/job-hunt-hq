@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import { useLayoutEffect, type ComponentType, type ReactNode } from "react";
+import { StrictMode, useLayoutEffect, type ComponentType, type ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateField, NumberField, TextArea, TextField } from "../../src/ui/fields";
 import { DraftPlace } from "../../src/ui/useDraft";
+import { ToastProvider } from "../../src/ui/Toast";
 
 interface FieldProps {
   label: string;
@@ -272,6 +273,99 @@ describe("a field that leaves the screen and comes back while its save is on its
     expect(f.input().value).toBe("other");
     await f.land(0, "/b", "other");
     expect(f.input().value).toBe("other");
+  });
+});
+
+describe("a field that leaves the screen while someone is typing in it", () => {
+  type Commit = (value: string) => boolean | Promise<boolean> | void;
+  /** One field per record, as the pages show them: another record is another field. */
+  const page = (record: string | null, commits: Record<string, Commit>, Field: ComponentType<{ label: string; value: string; onCommit: Commit }> = TextField) => (
+    <ToastProvider>
+      <DraftPlace value={`/${record}`}>{record ? <Field key={record} label="Team" value={record} onCommit={commits[record]} /> : null}</DraftPlace>
+    </ToastProvider>
+  );
+  const box = () => screen.getByLabelText("Team") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+
+  it.each([["TextField", TextField], ["TextArea", TextArea]] as const)("%s saves the text, once, and shows it on coming back", async (_name, Field) => {
+    let finish: (ok: boolean) => void = () => {};
+    const a = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const { rerender } = render(page("a", { a }, Field));
+    type("typed");
+    rerender(page(null, { a }, Field));
+    expect(a.mock.calls).toEqual([["typed"]]);
+    rerender(page("a", { a }, Field));
+    expect(box().value).toBe("typed");
+    await act(async () => finish(true));
+    rerender(page(null, { a }, Field));
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the text to a field that takes its place in the same update", () => {
+    const a = vi.fn(async () => true);
+    const twin = (n: number) => <DraftPlace value="/a"><TextField key={n} label="Team" value="old" onCommit={a} /></DraftPlace>;
+    const { rerender } = render(twin(1));
+    type("typed");
+    rerender(twin(2));
+    expect(box().value).toBe("typed");
+    expect(a.mock.calls).toEqual([["typed"]]);
+  });
+
+  it("saves into its own record and not into the one that comes next", () => {
+    const a = vi.fn(async () => true);
+    const b = vi.fn(async () => true);
+    const { rerender } = render(page("a", { a, b }));
+    type("typed");
+    rerender(page("b", { a, b }));
+    expect(box().value).toBe("b");
+    expect([a.mock.calls, b.mock.calls]).toEqual([[["typed"]], []]);
+  });
+
+  it("saves through the last handler it was given", () => {
+    const [first, last] = [vi.fn(async () => true), vi.fn(async () => true)];
+    const { rerender } = render(page("a", { a: first }));
+    type("typed");
+    rerender(page("a", { a: last }));
+    rerender(page(null, {}));
+    expect([first.mock.calls, last.mock.calls]).toEqual([[], [["typed"]]]);
+  });
+
+  it("tries a failed save again", async () => {
+    const a = vi.fn(async () => false);
+    const { rerender } = render(page("a", { a }));
+    type("typed");
+    await act(async () => { fireEvent.blur(box()); });
+    rerender(page(null, { a }));
+    expect(a.mock.calls).toEqual([["typed"], ["typed"]]);
+  });
+
+  it("does nothing when nothing was typed, or the typing is already on its way", () => {
+    const a = vi.fn(async () => true);
+    const { rerender } = render(page("a", { a }));
+    rerender(page(null, { a }));
+    rerender(page("a", { a }));
+    type("typed");
+    fireEvent.blur(box());
+    rerender(page(null, { a }));
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the text is refused, since it is then nowhere to be seen", () => {
+    const { rerender } = render(page("a", { a: () => false }));
+    type("");
+    rerender(page(null, {}));
+    expect(screen.getByRole("status").textContent).toBe('What you typed in "Team" was not saved.');
+  });
+
+  it("does not save when strict mode takes the field off the screen and puts it back to check it", () => {
+    const a = vi.fn(async () => true);
+    const strict = (record: string | null) => <StrictMode>{page(record, { a })}</StrictMode>;
+    const { rerender } = render(strict("a"));
+    expect(a).not.toHaveBeenCalled();
+    type("typed");
+    expect(a).not.toHaveBeenCalled();
+    rerender(strict(null));
+    expect(a.mock.calls).toEqual([["typed"]]);
   });
 });
 
