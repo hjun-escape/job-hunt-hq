@@ -94,8 +94,7 @@ function createQueue({ now, wait }) {
     try {
       await unlessAborted(ahead, signal);
       const passed = now() - lastStart;
-      // After the clock was set back, the last start lies in the future. That costs one gap and no more.
-      if (passed < GAP_MS) await wait(Math.min(GAP_MS - passed, GAP_MS), signal);
+      if (passed < GAP_MS) await wait(GAP_MS - passed, signal);
       signal?.throwIfAborted();
       lastStart = now();
       return start(); // Not awaited here: the next in line waits for this start and not for its answer.
@@ -125,9 +124,10 @@ function unlessAborted(promise, signal) {
 
 /** Does not keep the program alive. @type {Wait} */
 async function pause(ms, signal) {
-  // One more, because Node's timers can ring up to a millisecond early.
+  // Rounded up, because Node drops what is less than a millisecond.
+  // One more, because its timers can ring up to a millisecond early.
   // The sleep fails only when the signal aborts, and the caller then gets the signal's own reason, as from fetch.
-  await sleep(ms + 1, undefined, { signal, ref: false }).catch(() => signal?.throwIfAborted());
+  await sleep(Math.ceil(ms) + 1, undefined, { signal, ref: false }).catch(() => signal?.throwIfAborted());
 }
 
 /**

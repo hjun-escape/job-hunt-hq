@@ -3,14 +3,15 @@ import { spawnSync } from "node:child_process";
 import { getEventListeners } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createWeb, HOSTS, NotAllowed, readJson, TooBig, type Web } from "../../helper/web.mjs";
 
 /** The time that has passed, in milliseconds. It moves on to the next timer once nothing else is left to do. */
 let time = 0;
-/** What the clock shows beside that, because somebody has set it. */
-let shift = 0;
+/** What the clock showed when it started. */
+let clockStart = 0;
 let timers: { at: number; ring: () => void }[] = [];
 
 function wait(ms: number, signal?: AbortSignal) {
@@ -43,11 +44,11 @@ let starts: Record<string, number>;
 let answers: Record<string, () => Promise<Response>>;
 
 beforeEach(() => {
-  time = shift = 0;
+  time = clockStart = 0;
   [timers, calls, starts, answers] = [[], [], {}, {}];
   web = createWeb({
     version: "0.1.0",
-    now: () => time + shift,
+    now: () => clockStart + time,
     wait,
     fetch: async (url, init) => {
       const word = url.slice(url.lastIndexOf("/") + 1);
@@ -135,7 +136,7 @@ describe("the turns at a job board", () => {
   });
 
   it.each([0, 0.75])("needs only a clock that runs, and takes one that starts at %s", async (start) => {
-    shift = start;
+    clockStart = start;
     await Promise.all([lever("a"), lever("b")]);
     expect(starts).toEqual({ a: 0, b: 1000 });
   });
@@ -226,15 +227,6 @@ describe("the turns at a job board", () => {
     expect(waits).toEqual([1000]); // The turn that nobody took costs the next one nothing.
   });
 
-  it("never waits longer than a second because the clock was set back", async () => {
-    await lever("a");
-    shift = -3_600_000;
-    const line = [lever("b"), lever("c")];
-    void wait(1500).then(() => (shift = -7_200_000)); // while c waits
-    await Promise.all([...line, lever("d")]);
-    expect(starts).toEqual({ a: 0, b: 1000, c: 2000, d: 3000 });
-  });
-
   it("leaves nothing behind on a signal that lives long", async () => {
     const { signal } = new AbortController();
     const url = "https://api.lever.co/v0/postings/oakline";
@@ -245,22 +237,33 @@ describe("the turns at a job board", () => {
 });
 
 describe("with the real clock", () => {
-  it("counts a request's time from its start and not from its place in the queue", async () => {
+  /** Asks a new door for two requests to one job board at once, and gives the time between their starts. */
+  async function gapOfTwo(timeoutMs?: number) {
     const left: number[] = [];
     let clock = 0;
     const real = createWeb({
       version: "0.1.0",
       now: () => (clock = performance.now()),
       fetch: async (_url, init) => {
-        left.push(clock); // what it showed when the request left
-        init.signal!.throwIfAborted();
+        left.push(clock); // As the door read it. A second look here could count a pause of the computer in between.
+        if (timeoutMs) init.signal!.throwIfAborted();
         return new Response("{}");
       },
     });
-    const both = ["a", "b"].map((name) => real(`https://api.lever.co/v0/postings/${name}`, { timeoutMs: 500 }));
-    expect(await Promise.all(both)).toHaveLength(2); // the second one starts after 1,000
-    // Node's timers drop what is less than a millisecond, so a part of one can be missing here.
-    expect(left[1] - left[0]).toBeGreaterThan(999);
+    await Promise.all(["a", "b"].map((word) => real(`https://api.lever.co/v0/postings/${word}`, { timeoutMs })));
+    return left[1] - left[0];
+  }
+
+  it("counts a request's time from its start and not from its place in the queue", async () => {
+    // Counted from the queue, the time of the second one would be over when it leaves, and this would throw.
+    expect(await gapOfTwo(500)).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("keeps a full second between two requests, every time", async () => {
+    // A timer rings early only now and then, so one door shows little. Doors that all start in one moment show
+    // nothing: their timers ring together, and late. So three start in each of 100 milliseconds.
+    const doors = Array.from({ length: 300 }, (_, i) => sleep(i % 100).then(() => gapOfTwo()));
+    expect(Math.min(...(await Promise.all(doors)))).toBeGreaterThanOrEqual(1000);
   });
 
   it("lets the next in line go at once, with the caller's own reason", async () => {
@@ -407,10 +410,11 @@ describe("readJson", () => {
   });
 
   it("never quotes an answer that is not JSON, because errors end up in notes", async () => {
-    const error = await readJson(new Response("Sable Media seeks a lead"), 1_000).catch((error) => error);
+    const error = await readJson(new Response("Qzvsable qzvmedia"), 1_000).catch((error) => error);
     expect(error).toBeInstanceOf(SyntaxError);
     expect(error.message).toBe("The answer is not JSON.");
-    // Everything the error holds: its message, its stack, its cause and whatever hangs on it.
-    expect(inspect(error, { depth: null, showHidden: true })).not.toMatch(/\b(Sable|Media|seeks|lead)\b/);
+    // Everything the error holds: its message, its stack, its cause and whatever hangs on it. The stack also names
+    // the folders of this project, so the answer is made of words that no folder has.
+    expect(inspect(error, { depth: null, showHidden: true })).not.toMatch(/qzv/i);
   });
 });
