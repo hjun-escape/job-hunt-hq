@@ -1,0 +1,170 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { boardUrl, jobUrl, readLink, type JobLink } from "../../helper/boards.mjs";
+// The form filling skill and the tracker page run the same rows. A row is never changed to suit one program.
+import examples from "../job-links.json";
+
+const rows: { link: string; problem?: string; job?: string; page?: string }[] = examples;
+const U = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const ASHBY = `https://jobs.ashbyhq.com/sablemedia/${U}`;
+const EMBED = "https://boards.greenhouse.io/embed/job_app";
+
+describe("the shared examples", () => {
+  it.each(rows)("reads $link", ({ link, problem, job, page }) => {
+    const read = readLink(link);
+    if (problem) return expect(read).toEqual({ problem });
+    expect(read).toMatchObject({ job, page });
+    expect(readLink((read as JobLink).page)).toEqual(read); // building a link again changes nothing
+  });
+
+  it("come out as addresses that a browser has nothing to repair in", () => {
+    const links = rows.map(({ link }) => readLink(link)).filter((read): read is JobLink => !("problem" in read));
+    expect(links).toHaveLength(12);
+    for (const link of links) {
+      for (const address of [link.page, boardUrl(link), jobUrl(link) ?? link.page]) {
+        expect(new URL(address).href).toBe(address);
+      }
+    }
+  });
+});
+
+describe("readLink", () => {
+  it("refuses what is not text", () => {
+    for (const value of [undefined, null, 5, {}, ["https://jobs.ashbyhq.com/a/b"]]) {
+      expect(readLink(value as any)).toEqual({ problem: "not-supported" });
+    }
+  });
+
+  it("gives the parts of a link and nothing else", () => {
+    expect(readLink(`https://jobs.ashbyhq.com/Sable%20Media/${U.toUpperCase()}/application/`)).toEqual({
+      site: "ashby",
+      board: "Sable%20Media",
+      id: U,
+      job: `ashby/sable%20media/${U}`,
+      page: `https://jobs.ashbyhq.com/Sable%20Media/${U}`,
+    });
+    expect(readLink("https://boards.eu.greenhouse.io/embed/job_app/?for=Clover_Legal&token=4012345")).toEqual({
+      site: "greenhouse",
+      board: "Clover_Legal",
+      id: "4012345",
+      job: "greenhouse/clover_legal/4012345",
+      page: "https://job-boards.eu.greenhouse.io/Clover_Legal/jobs/4012345",
+    });
+    expect(readLink(`https://jobs.lever.co/OakLine/${U}/apply/#top`)).toEqual({
+      site: "lever",
+      board: "OakLine",
+      id: U,
+      job: `lever/OakLine/${U}`,
+      page: `https://jobs.lever.co/OakLine/${U}`,
+    });
+  });
+
+  it.each([
+    ["not-supported", `https://constructor/sablemedia/${U}`],
+    ["not-supported", `https://ashbyhq.com/sablemedia/${U}`],
+    ["not-supported", "https://boards.greenhouse.io.fernway.example/cloverlegal/jobs/4012345"],
+    ["not-supported", "https://job-boards.xx.greenhouse.io/cloverlegal/jobs/4012345"],
+    ["not-supported", "https://jobs.ashbyhq.com"],
+    ["not-supported", "https://notlinkedin.com/jobs/view/4012345"],
+    ["not-supported", "https://www.linkedin.com.fernway.example/jobs/view/4012345"],
+    ["linkedin", "https://LinkedIn.com/jobs/view/4012345"],
+    ["region", "https://jobs.eu.lever.co/"],
+  ])("knows a host only by its whole name: %s, %s", (problem, link) => {
+    expect(readLink(link)).toEqual({ problem });
+  });
+
+  it.each([
+    ["a space", `${ASHBY} ${ASHBY}`],
+    ["a tab", `https://jobs.ashbyhq.com/sable\tmedia/${U}`],
+    ["a line break behind the job", `${ASHBY}?a=b\nc`],
+    ["a letter that is not plain", `${ASHBY}?utm_source=caf\u00e9`],
+    ["a direction mark", `${ASHBY}#\u202eapp`],
+    ["a backslash before the board", `https://jobs.ashbyhq.com/\\sablemedia/${U}`],
+    ["a backslash behind the job", `${ASHBY}?a=\\b`],
+  ])("refuses a link with %s in it", (_, link) => {
+    expect(readLink(link)).toEqual({ problem: "not-supported" });
+  });
+
+  it.each([
+    ["the end of another site's form", `${ASHBY}/apply`],
+    ["the end of another site's form", `https://jobs.lever.co/oakline/${U}/application`],
+    ["the job number of another site", "https://jobs.ashbyhq.com/sablemedia/4012345"],
+    ["the job id of another site", `https://job-boards.greenhouse.io/cloverlegal/jobs/${U}`],
+    ["two slashes at the end", `${ASHBY}//`],
+    ["two slashes before the board", `https://jobs.lever.co//oakline/${U}`],
+    ["a path in capitals", "https://job-boards.greenhouse.io/cloverlegal/JOBS/4012345"],
+    ["a letter written as a code", `https://jobs.ashbyhq.com/s%61blemedia/${U}`],
+    ["a dot written as a code", `https://jobs.ashbyhq.com/%2e%2e/${U}`],
+    ["a board of signs only", `https://jobs.ashbyhq.com/.%20-_/${U}`],
+    ["a space in a Greenhouse board", "https://job-boards.greenhouse.io/clover%20legal/jobs/4012345"],
+    ["a job after the question mark", `https://jobs.ashbyhq.com/?/sablemedia/${U}`],
+    ["a job after the hash", `https://jobs.ashbyhq.com/#/sablemedia/${U}`],
+    ["the embed address on another site", `https://jobs.lever.co/embed/job_app?for=oakline&token=${U}`],
+    ["an id that goes on", `${ASHBY}0`],
+  ])("finds no job in %s: %s", (_, link) => {
+    expect(readLink(link)).toEqual({ problem: "no-job" });
+  });
+
+  it("holds the limits to the character", () => {
+    const lever = (board: string) => readLink(`https://jobs.lever.co/${board}/${U}`);
+    expect(lever("a".repeat(100))).toMatchObject({ board: "a".repeat(100) });
+    expect(lever(`${"a".repeat(99)}%20`)).toMatchObject({ site: "lever" }); // a space is one character
+    expect(lever(`${"a".repeat(100)}%20`)).toEqual({ problem: "no-job" });
+
+    const greenhouse = (board: string) => readLink(`https://job-boards.greenhouse.io/${board}/jobs/4012345`);
+    expect(greenhouse("a".repeat(100))).toMatchObject({ board: "a".repeat(100) });
+    expect(greenhouse("a".repeat(101))).toEqual({ problem: "no-job" });
+
+    const number = (id: string) => readLink(`https://job-boards.greenhouse.io/cloverlegal/jobs/${id}`);
+    expect(number("9".repeat(15))).toMatchObject({ id: "9".repeat(15) });
+    expect(number("9".repeat(16))).toEqual({ problem: "no-job" });
+    expect(number("0")).toEqual({ problem: "no-job" });
+
+    const tail = `${ASHBY}?`.padEnd(2000, "x");
+    expect(readLink(` ${tail} `)).toEqual(readLink(ASHBY));
+    expect(readLink(`${tail}x`)).toEqual({ problem: "not-supported" });
+  });
+});
+
+describe("Greenhouse's embed address", () => {
+  it.each([
+    ["for without token", "?for=cloverlegal", "no-job"],
+    ["neither", "", "no-job"],
+    ["token twice and no board", "?token=1&token=2", "no-job"],
+    ["the same board twice", "?for=cloverlegal&for=cloverlegal&token=4012345", "no-job"],
+    ["a second board whose name is written in codes", "?for=cloverlegal&token=4012345&%66o%72=fernway", "no-job"],
+    ["a second number whose name is written in codes", "?for=cloverlegal&token=4012345&%74oken=5", "no-job"],
+    ["a board written in codes", "?for=%63loverlegal&token=4012345", "no-job"],
+    ["an empty board", "?for=&token=4012345", "no-job"],
+    ["a number with something behind it", "?for=cloverlegal&token=4012345;for=fernway", "no-job"],
+    ["a board after the hash", "?token=4012345#&for=cloverlegal", "no-board"],
+    ["names that only look alike", "?xfor=cloverlegal&For=cloverlegal&token=4012345", "no-board"],
+  ])("with %s: %s", (_, query, problem) => {
+    expect(readLink(EMBED + query)).toEqual({ problem });
+  });
+
+  it("drops everything but the board and the number", () => {
+    expect(readLink(`${EMBED}?b=https%3A%2F%2Ffernway.example&for=cloverlegal&%=%zz&token=4012345&&x#app`)).toEqual(
+      readLink("https://job-boards.greenhouse.io/cloverlegal/jobs/4012345"),
+    );
+  });
+});
+
+it("builds the job boards' addresses", () => {
+  const at = (link: string) => {
+    const read = readLink(link) as JobLink;
+    return [jobUrl(read), boardUrl(read)];
+  };
+  expect(at("https://job-boards.eu.greenhouse.io/cloverlegal/jobs/4012345")).toEqual([
+    "https://boards-api.greenhouse.io/v1/boards/cloverlegal/jobs/4012345",
+    "https://boards-api.greenhouse.io/v1/boards/cloverlegal/jobs",
+  ]);
+  expect(at(`https://jobs.ashbyhq.com/Sable%20Media/${U}`)).toEqual([
+    null,
+    "https://api.ashbyhq.com/posting-api/job-board/Sable%20Media",
+  ]);
+  expect(at(`https://jobs.lever.co/OakLine/${U}`)).toEqual([
+    `https://api.lever.co/v0/postings/OakLine/${U}`,
+    "https://api.lever.co/v0/postings/OakLine?mode=json&limit=1",
+  ]);
+});
