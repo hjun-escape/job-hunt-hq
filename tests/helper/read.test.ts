@@ -12,6 +12,10 @@ function withCountries(...countries: (string | null)[]) {
   return { ...ashby.jobs[0], ...places[0], secondaryLocations: places.slice(1) };
 }
 
+/** What a Lever post with this code and these places gives. */
+const leverCountry = (country: unknown, location: string, ...allLocations: string[]) =>
+  readPost("lever", { text: "A", country, categories: { location, allLocations } }, "b")?.country;
+
 describe("readPost", () => {
   it("reads a Greenhouse post", () => {
     expect(readPost("greenhouse", greenhouse, "cloverlegal")).toEqual({
@@ -151,8 +155,6 @@ describe("readPost", () => {
 });
 
 describe("the country of a board", () => {
-  const leverCountry = (country: unknown, location: string, ...allLocations: string[]) =>
-    readPost("lever", { text: "A", country, categories: { location, allLocations } }, "b")?.country;
   const ashbyCountry = (addressCountry: unknown, location: string, ...secondaryLocations: object[]) =>
     readPost("ashby", { title: "A", location, address: { postalAddress: { addressCountry } }, secondaryLocations }, "b")?.country;
 
@@ -178,6 +180,24 @@ describe("the country of a board", () => {
     for (const place of ["Austin; Lebanon, PA", "Lebanon (PA)", "Jamaica, New Jersey", "San Francisco, China Basin"]) {
       expect([place, leverCountry("US", place)]).toEqual([place, "US"]);
     }
+  });
+
+  it("does not count beside a region or another country, however that is written", () => {
+    const regions = ["Remote - Europe", "Remote (EMEA)", "Europe", "APAC", "Remote - LATAM", "Remote - Eastern Europe", "EMEA, Dallas"];
+    const countries = ["도쿄, 일본", "영국", "유럽", "Deutschland", "GB", "Remote (DE, FR, UK)"];
+    for (const place of [...regions, ...countries]) {
+      expect([place, leverCountry("US", place)]).toEqual([place, undefined]);
+      expect([place, ashbyCountry("United States", place)]).toEqual([place, undefined]);
+    }
+    for (const list of ["DE, FR, UK", "Remote (DE, UK)", "DE, FR"]) expect([list, leverCountry("GB", list)]).toEqual([list, undefined]);
+  });
+
+  it("still counts beside a state, a town or its own country", () => {
+    // Two letters may be a state of these two countries, also without a town.
+    const inUS = ["Remote (CA, NY)", "CA, US", "TX, US", "애틀랜타, 조지아", "Long Island", "Avenue of the Americas, New York"];
+    for (const place of inUS) expect([place, leverCountry("US", place)]).toEqual([place, "US"]);
+    expect([leverCountry("CA", "Remote (SK, PE)"), leverCountry("SG", "SG, SG"), leverCountry("IN", "KA, IN")]).toEqual(["CA", "SG", "IN"]);
+    expect([leverCountry("ES", "Madrid, España"), leverCountry("JP", "도쿄, 일본")]).toEqual(["ES", "JP"]);
   });
 
   it("knows the names that two countries share", () => {
@@ -207,7 +227,8 @@ describe("the country of a board", () => {
     expect(ashbyCountry(" US\n", "Austin, TX")).toBe("US");
     expect(ashbyCountry("UK", "Leeds")).toBe("GB");
     expect(ashbyCountry("Korea, Republic of", "Seoul")).toBe("KR");
-    for (const country of ["ZZ", "XK", "HK, China", "Georgia"]) expect(ashbyCountry(country, "Seoul")).toBeUndefined();
+    const unclear = ["ZZ", "XK", "HK, China", "Georgia", "DE, UK", "EU, UK", "EU"];
+    for (const country of unclear) expect([country, ashbyCountry(country, "Seoul")]).toEqual([country, undefined]);
     expect(ashbyCountry(null, "Seoul, South Korea")).toBeUndefined(); // only the address counts
   });
 
@@ -422,6 +443,93 @@ describe("countryIn", () => {
     ["Indianapolis, USA", "US"],
   ])("still finds the country in %j", (place, code) => expect(countryIn(place)).toBe(code));
 
+  it.each([
+    // Korean names, with each sign that stands within a place.
+    ...["일본, 한국", "미국, 캐나다, 한국", "싱가포르, 한국", "베트남, 대한민국", "중국, 대한민국", "일본 - 한국", "미국 (한국)"],
+    ...["도쿄, 일본, 서울, 한국", "북한, 한국", "한국, 일본", "한국, Japan", "Japan, 한국", "미국지사, 한국"],
+    // Names that Intl writes in another way, or that two countries have.
+    ...["호주, 한국", "터키, 독일", "홍콩, 중국", "마카오, 중국", "타이완, 일본", "남아공, 영국", "사우디, 한국", "팔레스타인, 이스라엘"],
+    ...["마케도니아, 그리스", "조지아", "콩고", "콩고, 르완다", "조지아, 터키", "잉글랜드, 프랑스", "북아일랜드, 아일랜드"],
+    ...["유럽, 영국", "북유럽, 스웨덴", "아시아, 한국", "동남아, 싱가포르", "북미, 미국", "글로벌, 한국", "전 세계, 한국"],
+  ])("gives no country for the Korean names in %j", (place) => expect(countryIn(place)).toBeUndefined());
+
+  it.each([
+    ["도쿄, 일본", "JP"],
+    ["런던, 영국", "GB"],
+    ["시드니, 호주", "AU"],
+    ["이스탄불, 터키", "TR"],
+    ["홍콩", "HK"],
+    ["벨파스트, 북아일랜드, 영국", "GB"],
+    ["자카르타, 인도네시아", "ID"],
+    ["원격 (대한민국)", "KR"],
+    // Towns with the name of a country in theirs. 가남 begins with the signs of 가나, Ghana.
+    ["경기도 여주시 가남읍, 한국", "KR"],
+    ["경기도 부천시 중동, 한국", "KR"],
+    ["요코하마, 가나가와, 일본", "JP"],
+    ["가나자와, 일본", "JP"],
+    ["뉴어크, 뉴저지, 미국", "US"],
+    ["앨버커키, 뉴멕시코, 미국", "US"],
+    ["롱아일랜드, 미국", "US"],
+    ["프로비던스, 로드아일랜드, 미국", "US"],
+    ["애틀랜타, 조지아, 미국", "US"],
+  ])("finds the country in the Korean place %j", (place, code) => expect(countryIn(place)).toBe(code));
+
+  it.each([
+    ...["Remote (EU, UK)", "Remote - Europe, UK", "Europe, UK", "EMEA, UK", "Remote (DACH, UK)", "North America, Europe, UK"],
+    ...["Remote - EU, US", "Remote (EMEA, US)", "Remote (LATAM, US)", "Global, US", "Worldwide, USA", "Remote - Eastern Europe, Portugal"],
+    ...["EU/UK", "Europe and the UK", "APAC - Singapore", "EMEA - Germany", "Nordics, Sweden", "Remote in Europe, France", "UK (Europe)"],
+    ...["European Union, Ireland", "Americas, Canada", "Latin America, Mexico", "Asia Pacific, Japan", "Middle East, Israel", "Africa, Kenya"],
+  ])("gives no country beside the region in %j", (place) => expect(countryIn(place)).toBeUndefined());
+
+  it.each([
+    // Short names and codes.
+    ...["GB, US", "Remote (DE, FR, UK)", "DE, UK", "DE, U.K.", "CAN, USA", "KSA, UAE", "ROK, Japan", "PRC, Taiwan", "DRC, Rwanda", "CA, US"],
+    ...["Macedonia, Greece", "Paris, France / DE, UK"],
+    // What a country calls itself, also in its second language.
+    ...["España, Portugal", "Belgique, France", "Brasil, Argentina", "Deutschland, Austria", "Italia, Malta", "Österreich, Germany"],
+    ...["Schweiz, Austria", "Suisse, France", "Polska, Germany", "Sverige, Finland", "Éire, UK", "日本, Taiwan", "香港, China"],
+    ...["Россия, Belarus", "Ελλάδα, Cyprus", "États-Unis, Canada", "Estados Unidos, México"],
+  ])("counts the first name in %j against the second one", (place) => expect(countryIn(place)).toBeUndefined());
+
+  it("lets each further name of the list count against another country", () => {
+    const short = ["CAN", "DPRK", "DRC", "GB", "HK", "KSA", "PRC", "ROK", "Macedonia"];
+    const own = ["Belgien", "Belgique", "Suisse", "Svizzera", "Algérie", "Éire", "Maroc", "Srbija", "Tunisie", "États-Unis", "Estados Unidos"];
+    const others = ["中國", "香港", "澳門", "澳门", "台湾", "조지아", "콩고", "버진아일랜드", "마케도니아"];
+    const regions = [
+      ...["EU", "EEA", "European Union", "Europe", "EMEA", "DACH", "Nordics", "Scandinavia", "Benelux", "Baltics", "Africa", "Middle East"],
+      ...["MENA", "Asia", "APAC", "JAPAC", "ASEAN", "ANZ", "Oceania", "Americas", "North America", "Latin America", "South America"],
+      ...["Central America", "LATAM", "AMER", "Caribbean", "Worldwide", "Global"],
+      ...["유럽", "아프리카", "아시아", "아태", "동남아", "라틴아메리카", "북미", "중남미", "글로벌", "전세계", "전 세계"],
+    ];
+    const all = [...short, ...own, ...others, ...regions];
+    expect(all.filter((name) => countryIn(name) || countryIn(`${name}, Japan`))).toEqual([]);
+    expect(all.filter((name) => leverCountry("JP", `Remote - ${name}`))).toEqual([]);
+    expect(regions.filter((name) => leverCountry("JP", `Tokyo (${name} team)`))).toEqual([]);
+  });
+
+  it("takes no own name of a country for an answer", () => {
+    for (const name of ["Deutschland", "España", "日本", "GB", "CAN", "Macedonia"]) expect([name, countryIn(name)]).toEqual([name, undefined]);
+  });
+
+  it.each([
+    // Beside a town, or where only one part is the code of a country, two letters may be a state.
+    ["Dover, DE, US", "US"],
+    ["San Francisco, CA, US", "US"],
+    ["TX, US", "US"],
+    ["Remote, CA, USA", "US"],
+    // Towns and streets with one of these words.
+    ["Cần Thơ, Vietnam", "VN"],
+    ["Long Island, New York, USA", "US"],
+    ["Bonifacio Global City, Taguig, Philippines", "PH"],
+    ["Avenue of the Americas, New York, USA", "US"],
+    ["Saint-Maurice, France", "FR"],
+    ["Saint-Martin-d'Hères, France", "FR"],
+    ["Níjar, Spain", "ES"],
+    ["Cape Town, South Africa", "ZA"],
+    ["Kralendijk, Caribbean Netherlands", "BQ"],
+    ["Mérida, México", "MX"],
+  ])("still finds the country beside the words of %j", (place, code) => expect(countryIn(place)).toBe(code));
+
   describe("with the list of ISO 3166-1", () => {
     const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
     const taken = letters
@@ -452,6 +560,23 @@ describe("countryIn", () => {
       expect(taken.filter((code) => countryIn(`Remote in ${names.of(code)}, ${beside(code)}`))).toEqual([]);
     });
 
+    it("reads each Korean name, but not that of Georgia, and lets each count against another country", () => {
+      const korean = new Intl.DisplayNames("ko", { type: "region" });
+      expect(taken.filter((code) => countryIn(korean.of(code)) !== code)).toEqual(["GE"]);
+      const beside = (code: string) => (code === "KR" ? "일본" : "한국");
+      expect(taken.filter((code) => countryIn(`${korean.of(code)}, ${beside(code)}`))).toEqual([]);
+    });
+
+    it("lets what a country calls itself count against another one", () => {
+      const own = (code: string) => {
+        const language = new Intl.Locale(`und-${code}`).maximize().baseName;
+        return new Intl.DisplayNames([language, "en"], { type: "region" }).of(code)!;
+      };
+      const beside = (code: string) => (code === "CA" ? "Japan" : "Canada");
+      // Iceland's is the word "island", and the three others are towns.
+      expect(taken.filter((code) => countryIn(`${own(code)}, ${beside(code)}`))).toEqual(["IS", "MF", "MU", "NE"]);
+    });
+
     it("lets the names of ISO count that Intl writes in another way, and older or shorter ones", () => {
       const more = [
         ...["Bonaire", "Bosnia", "Burma", "Cabo Verde", "Congo", "C\u00f4te d'Ivoire", "East Timor", "French Southern Territories"],
@@ -467,7 +592,7 @@ describe("countryIn", () => {
     const names = {
       US: ["USA", "US", "U.S.", "United States of America", "United States"],
       GB: ["UK", "U.K.", "Great Britain", "Britain", "England", "Scotland", "Wales", "Northern Ireland", "United Kingdom"],
-      KR: ["Korea", "Republic of Korea", "South Korea", "\ub300\ud55c\ubbfc\uad6d", "\ud55c\uad6d"],
+      KR: ["Korea", "Republic of Korea", "South Korea", "\ub300\ud55c\ubbfc\uad6d", "\ud55c\uad6d", "남한"],
       CZ: ["Czech Republic", "Czechia"],
       TR: ["Turkey"],
       AE: ["UAE", "United Arab Emirates"],
@@ -481,7 +606,19 @@ describe("countryIn", () => {
       TL: ["East Timor"],
       RU: ["Russian Federation"],
       BA: ["Bosnia"],
+      AU: ["호주"],
+      PS: ["팔레스타인"],
+      SA: ["사우디"],
+      TW: ["타이완"],
+      ZA: ["남아공"],
     };
+    const korean = {
+      GB: ["잉글랜드", "스코틀랜드", "웨일스", "북아일랜드"],
+      HK: ["홍콩"],
+      MO: ["마카오"],
+      TR: ["터키"],
+    };
+    for (const [code, all] of Object.entries(korean)) expect(all.filter((name) => countryIn(name) !== code)).toEqual([]);
     for (const [code, all] of Object.entries(names)) for (const name of all) expect([name, countryIn(name)]).toEqual([name, code]);
     for (const word of ["constructor", "__proto__", "ZZ", "European Union"]) expect(countryIn(word)).toBeUndefined();
     // Two countries share the name, or it is a part of a country or a code.
@@ -490,13 +627,24 @@ describe("countryIn", () => {
     }
   });
 
-  describe("on a Node that gives a code back as its own name", () => {
+  describe("on another Node", () => {
     afterEach(() => {
       vi.restoreAllMocks();
       vi.resetModules();
     });
 
-    it("does not take the code for a name", async () => {
+    it("takes English names for a language that is not there, and not those of the Mac's own language", async () => {
+      const Real = Intl.DisplayNames;
+      vi.spyOn(Intl, "DisplayNames").mockImplementation(
+        (locales, options) => new Real([locales].flat().includes("en") ? "en" : "es", options),
+      );
+      vi.resetModules();
+      const small = await import("../../helper/read.mjs");
+      expect(small.countryIn("Granada, Spain")).toBe("ES"); // Granada is Grenada in Spanish.
+      expect(small.countryIn("Deutschland, Austria")).toBe("AT"); // It does not know the other languages.
+    });
+
+    it("does not take a code for a name when it stands for one that is missing", async () => {
       const Real = Intl.DisplayNames;
       vi.spyOn(Intl, "DisplayNames").mockImplementation((locales, options) => {
         const real = new Real(locales, options);
@@ -647,7 +795,8 @@ describe("the text of a stranger", () => {
     },
   );
 
-  it.each([" ", ",", ";", " - ", " or ", " and ", " & ", "/", " / ", "UK,", "UK;", "UK ", "u.", "south ", "\u0344", "(", "a "])(
+  const inPlaces = [" ", ",", ";", " - ", " or ", " and ", " & ", "/", " / ", "UK,", "UK;", "UK ", "u.", "south ", "\u0344", "(", "a "];
+  it.each([...inPlaces, "de,", "eu,", "가나", "남", "日"])(
     "is quick with a title and a place of 300,000 characters of %j",
     (piece) => {
       const text = `${piece.repeat(300_000 / piece.length)}x`;

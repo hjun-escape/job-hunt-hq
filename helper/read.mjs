@@ -355,54 +355,107 @@ const COUNTRIES = new Set(
 );
 
 /**
- * More names beside Intl's own: ISO writes some countries in another way, some have an older or a shorter name.
+ * More names beside those of Intl in English and Korean: ISO writes some countries in another way, some have an older
+ * or a shorter name.
  * @type {Record<string, string[]>}
  */
 const MORE_NAMES = {
   AE: ["uae"],
+  AU: ["호주"],
   BA: ["bosnia"],
   CI: ["ivory coast"],
   CV: ["cabo verde"],
   CZ: ["czech republic"],
-  GB: ["uk", "britain", "great britain", "england", "scotland", "wales", "northern ireland"],
-  HK: ["hong kong", "hongkong"],
-  KR: ["korea", "republic of korea", "\ub300\ud55c\ubbfc\uad6d", "\ud55c\uad6d"],
+  GB: [
+    ...["uk", "britain", "great britain", "england", "scotland", "wales", "northern ireland"],
+    ...["잉글랜드", "스코틀랜드", "웨일스", "북아일랜드"],
+  ],
+  HK: ["hong kong", "hongkong", "홍콩"],
+  KR: ["korea", "republic of korea", "한국", "남한"],
   MM: ["myanmar", "burma"],
-  MO: ["macau", "macao"],
+  MO: ["macau", "macao", "마카오"],
   NL: ["holland"],
   PN: ["pitcairn"],
-  PS: ["palestine"],
+  PS: ["palestine", "팔레스타인"],
   RU: ["russian federation"],
+  SA: ["사우디"],
   SK: ["slovak republic"],
   SY: ["syrian arab republic"],
   SZ: ["swaziland"],
   TF: ["french southern territories"],
   TL: ["east timor"],
-  TR: ["turkey"],
+  TR: ["turkey", "터키"],
+  TW: ["타이완"],
   US: ["usa", "us", "united states of america"],
   VA: ["holy see"],
   VN: ["vietnam", "viet nam"],
+  ZA: ["남아공"],
 };
 
 /**
  * Names that are no answer but count against every country except these: one that two countries have, a part of a
- * country or of its name, a code. Georgia is a state too, and Kosovo has no code of ISO.
+ * country or of its name, a code. Georgia is a state too, and Kosovo has no code of ISO. What a country calls itself
+ * belongs here as well: `ownName` knows one language of each, and here are names in a second one.
  */
 const NO_ANSWERS = Object.entries({
   georgia: ["GE", "US"],
+  조지아: ["GE", "US"],
   congo: ["CD", "CG"],
+  콩고: ["CD", "CG"],
   "virgin islands": ["VG", "VI"],
+  버진아일랜드: ["VG", "VI"],
   bonaire: ["BQ"],
-  hk: ["HK"],
   kosovo: ["XK"],
   lao: ["LA"],
+  macedonia: ["MK"],
+  마케도니아: ["MK"],
   "st. vincent": ["VC"],
+  can: ["CA"],
+  dprk: ["KP"],
+  drc: ["CD"],
+  gb: ["GB"],
+  hk: ["HK"],
+  ksa: ["SA"],
+  prc: ["CN"],
+  rok: ["KR"],
+  belgien: ["BE"],
+  belgique: ["BE"],
+  suisse: ["CH"],
+  svizzera: ["CH"],
+  中國: ["CN"],
+  algérie: ["DZ"],
+  香港: ["HK"],
+  éire: ["IE"],
+  maroc: ["MA"],
+  澳門: ["MO"],
+  澳门: ["MO"],
+  srbija: ["RS"],
+  tunisie: ["TN"],
+  台湾: ["TW"],
+  // Not its own names, but those of its two neighbours.
+  "états-unis": ["US"],
+  "estados unidos": ["US"],
 });
 
-/** Places with the name of a country that lies elsewhere. They count as no country. */
+/** Parts of the world. A job there may lie in any of their countries, so they count against each one. */
+const REGIONS = (
+  "eu|eea|european union|europe|emea|dach|nordics|scandinavia|benelux|baltics|africa|middle east|mena|asia|apac|japac|asean|" +
+  "anz|oceania|americas|north america|latin america|south america|central america|latam|amer|caribbean|worldwide|global|" +
+  "유럽|아프리카|아시아|아태|동남아|아메리카|북미|남미|글로벌|전세계|전 세계"
+).split("|");
+
+/** Stands for a region where the code of a country would stand. No country has it. */
+const REGION = "ZZ\0";
+
+/**
+ * Places with the name of a country or a region that lies elsewhere, or with a word that is one in another language, as
+ * "island" is Iceland. They count as no country.
+ */
 const NO_COUNTRIES = (
   "new mexico|new jersey|jersey city|new england|new south wales|panama city|south jordan|west jordan|" +
-  "port of spain|fort-de-france|inner mongolia|benin city|niger state|jamaica plain|new holland|new britain"
+  "port of spain|fort-de-france|inner mongolia|benin city|niger state|jamaica plain|new holland|new britain|" +
+  "can tho|global city|avenue of the americas|island|maurice|saint-martin|nijar|" +
+  "뉴멕시코|뉴저지|로드아일랜드|롱아일랜드|가나가와|가나자와"
 ).split("|");
 
 /** Each way to write the "and" within a name: "Trinidad & Tobago", "Saint Vincent and the Grenadines". */
@@ -419,21 +472,36 @@ function countryNames() {
   const names = new Map();
   /** @param {string | undefined} name @param {string} written */
   const add = (name, written) => name && names.set(searchable(name).replace(AND, " and "), written);
-  // Without "none" some versions of Node give the code itself, and "Toronto, CA" would lie in Canada.
-  const intl = new Intl.DisplayNames("en", { type: "region", fallback: "none" });
-  for (const code of COUNTRIES) add(intl.of(code), code);
+  // What comes later counts: "Panamá" is the English name too.
+  for (const code of COUNTRIES) add(ownName(code), `${code}\0`);
+  for (const language of ["en", "ko"]) for (const code of COUNTRIES) add(nameIn(language, code), code);
   for (const [code, more] of Object.entries(MORE_NAMES)) for (const name of more) add(name, code);
   for (const [name, codes] of NO_ANSWERS) add(name, codes.map((code) => `${code}\0`).join(""));
+  for (const name of REGIONS) add(name, REGION);
   for (const name of NO_COUNTRIES) add(name, name);
   return names;
 }
 
-/** Finds a name as words of their own. The longest comes first: Northern Ireland is not Ireland. */
+/** What a country calls itself: "Deutschland", "日本". @param {string} code */
+function ownName(code) {
+  return nameIn(new Intl.Locale(`und-${code}`).maximize().baseName, code);
+}
+
+/** @param {string} language @param {string} code */
+function nameIn(language, code) {
+  // Without "none" some versions of Node give the code itself, and "Toronto, CA" would lie in Canada.
+  return new Intl.DisplayNames([language, "en"], { type: "region", fallback: "none" }).of(code);
+}
+
+/**
+ * Finds a name as words of their own. The longest comes first: Northern Ireland is not Ireland. Korean writes a name and
+ * the next word as one, so there it only has to end with a whole letter: \u11a8 to \u11ff are the last signs of one.
+ */
 const ANY_NAME = new RegExp(
   `(?<![a-z])(?:the )?(${[...NAMES.keys()]
     .sort((a, b) => b.length - a.length)
     .map((name) => name.replace(/[.()]/g, "\\$&").replace(/ and /g, `(?:${AND.source})`))
-    .join("|")})(?![a-z])`,
+    .join("|")})(?![a-z\\u11a8-\\u11ff])`,
   "g",
 );
 
@@ -458,12 +526,33 @@ const WAYS_OF_WORKING = new Set(["remote", "hybrid", "on-site", "onsite", "offic
  * The places of a text, each as the list of its parts. All is in small letters but the countries, which stand there as
  * their codes, and a part that says only how one works is empty: "Toronto, Canada or Remote" is
  * [["toronto", "CA"], [""]].
- * @param {unknown} text
+ * @param {string} written as `readable` gives it
  */
-function placesIn(text) {
-  const lines = visible(textOf(text)).replace(/[\n\u2028\u2029]/g, ";");
-  const written = searchable(lines).replace(ANY_NAME, (_, name) => NAMES.get(name.replace(AND, " and ")) ?? name);
+function placesIn(written) {
+  return split(written.replace(ANY_NAME, (_, name) => NAMES.get(name.replace(AND, " and ")) ?? name));
+}
+
+/** @param {unknown} text */
+function readable(text) {
+  return searchable(visible(textOf(text)).replace(/[\n\u2028\u2029]/g, ";"));
+}
+
+/** @param {string} written */
+function split(written) {
   return written.split(BETWEEN_PLACES).map((place) => place.split(WITHIN_A_PLACE).map(withoutWayOfWorking));
+}
+
+/**
+ * Whether one of the places is only a list of codes, such as "DE, FR, UK". Beside a town a code may be a state, as in
+ * "Dover, DE, US", and in "TX, US" only one of the two is a country.
+ * @param {string} written as `readable` gives it
+ */
+function hasListOfCodes(written) {
+  return split(written).some((parts) => {
+    const said = parts.filter(Boolean);
+    const codes = said.filter((part) => COUNTRIES.has(part.toUpperCase()) || NAMES.has(part));
+    return said.every((part) => part.length === 2) && new Set(codes).size > 1;
+  });
 }
 
 /** @param {string} part */
@@ -479,8 +568,8 @@ function namesIn(part) {
 
 /**
  * The country a place names, or undefined. It must be written out: "CA" is a state and a country at once. A wrong
- * country is worse than none, so there is none when the place names two or when one of several places names none.
- * "Remote" is no place of its own.
+ * country is worse than none, so there is none when the place names two, or a region beside it, or when one of several
+ * places names none. "Remote" is no place of its own.
  * @param {unknown} place
  * @returns {string | undefined}
  */
@@ -490,7 +579,9 @@ export function countryIn(place) {
 
 /** The same, but null when the text says no more than "Remote". @param {unknown} text */
 function countryInWords(text) {
-  const places = placesIn(text)
+  const written = readable(text);
+  if (hasListOfCodes(written)) return undefined;
+  const places = placesIn(written)
     .map((parts) => parts.filter(Boolean))
     .filter((parts) => parts.length);
   if (!places.length) return null;
@@ -501,15 +592,19 @@ function countryInWords(text) {
 }
 
 /**
- * Whether a whole part of a place is the name of another country than the board's own. Only at the very start it may be
- * a town, when no country follows: "Lebanon, PA".
+ * Whether a place names a region, or a whole part of it is the name of another country than the board's own. Only at the
+ * very start a country's name may be a town, when no country follows: "Lebanon, PA".
  * @param {unknown} text
  * @param {string} code
  */
 function namesAnother(text, code) {
-  return placesIn(text).some((parts) => {
+  const written = readable(text);
+  // For these two a list of codes may be one of states: "Remote (CA, NY)".
+  if (code !== "US" && code !== "CA" && hasListOfCodes(written)) return true;
+  return placesIn(written).some((parts) => {
     const next = parts.slice(1).find(Boolean);
     const mayBeTown = next !== undefined && !namesIn(next).length;
-    return parts.some((part, i) => namesIn(part)[0] === part && !part.includes(code) && !(i === 0 && mayBeTown));
+    const isAnother = (/** @type {string} */ part) => namesIn(part)[0] === part && !part.includes(code);
+    return parts.some((part, i) => part.includes(REGION) || (isAnother(part) && !(i === 0 && mayBeTown)));
   });
 }
