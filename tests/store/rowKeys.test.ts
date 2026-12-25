@@ -65,6 +65,42 @@ describe("a document from storage", () => {
     expect(list(back)).toEqual(list(stored));
   });
 
+  it("has the rows of each of several quick saves of this page, which storage shows one by one", () => {
+    let shown = { rows: [row("a"), row("")] };
+    const its = list(shown);
+    const saves = ["1", "2", "3", "4"].map((cell) => {
+      const made = { rows: withKeys([row("a", cell), row("")], its) };
+      const sent = copy(made);
+      sendRows(shown, made, sent);
+      shown = sent;
+      return copy(sent);
+    });
+    for (const save of saves) {
+      adoptDocument(shown, save);
+      expect(list(save)).toEqual(its);
+      shown = save;
+    }
+  });
+
+  it("is not taken for an older save of this page that storage has shown long ago", () => {
+    let shown = { rows: [row("x")] };
+    const save = (rows: object[], its: readonly number[]) => {
+      const made = { rows: withKeys(rows as typeof shown.rows, its) };
+      const sent = copy(made);
+      sendRows(shown, made, sent);
+      const back = copy(sent);
+      adoptDocument(shown, back);
+      shown = back;
+    };
+    const [first] = list(shown);
+    const second = first + 1000;
+    save([row("y")], [first]);
+    save([row("y"), row("x")], [first, second]);
+    const elsewhere = { rows: [row("x")] };
+    adoptDocument(shown, elsewhere);
+    expect(list(elsewhere)).toEqual([second]);
+  });
+
   it("may hold anything else besides rows", () => {
     const doc = { name: "x", none: null, ids: ["a", "b"], numbers: [1, null], rows: [row("a")] };
     adoptDocument(null, doc);

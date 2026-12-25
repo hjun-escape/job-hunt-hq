@@ -44,13 +44,14 @@ function listOf(doc: object | null, name: string): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-/** The document this page sent to storage last, and the one that was to replace. */
+/** The documents this page sent to storage, each with the one it was to replace, newest first: the last one,
+ * and those that a slow storage has not shown yet. */
 let sent: object[] = [];
 
 /** Says that `copy`, which goes to storage in place of `stored`, has the rows of `made`. */
 export function sendRows(stored: object | null, made: object, copy: object): void {
   for (const name of Object.keys(copy)) withKeys(listOf(copy, name), rowKeys(listOf(made, name)));
-  sent = stored ? [copy, stored] : [copy];
+  sent = [copy, ...(stored ? [stored] : []), ...sent];
 }
 
 /** `adoptRows` for every list of a document that came from storage. Storage shows this page's own save
@@ -61,4 +62,7 @@ export function adoptDocument(before: object | null, now: object): void {
     const known = [before, ...sent].map((doc) => listOf(doc, name));
     adoptRows(known.find((list) => contents(list) === contents(rows)) ?? known[0], rows);
   }
+  // Storage shows the saves in their order, so the ones before this one are done with.
+  const at = sent.findIndex((doc) => Object.keys(now).every((name) => contents(listOf(doc, name)) === contents(listOf(now, name))));
+  if (at >= 0) sent = sent.slice(0, at + 2);
 }
