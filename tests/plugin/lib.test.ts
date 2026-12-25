@@ -1,0 +1,236 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { normalizeName } from "../../pipeline/normalize/names";
+import { CompanyFile, EmployerFile, IndexEntry, Meta, ReverseFile } from "../../pipeline/schema/published";
+import {
+  PLACE_ALIASES,
+  ROLE_ALIASES,
+  metrosIn,
+  normalize,
+  rank,
+  resolveTerm,
+  search,
+  summarize,
+} from "../../plugin/skills/company-lookup/scripts/lib.mjs";
+
+const sample = (name: string): unknown => JSON.parse(readFileSync(new URL(`./samples/${name}`, import.meta.url), "utf8"));
+const index = z.array(IndexEntry).parse(sample("index.json"));
+const meta = Meta.parse(sample("meta.json"));
+const databricks = CompanyFile.parse(sample("databricks.json"));
+const cohere = CompanyFile.parse(sample("cohere.json"));
+const citadel = z.record(z.string(), EmployerFile).parse(sample("citadel.json"));
+const sweUs = ReverseFile.parse(sample("swe-us.json"));
+const sweCa = ReverseFile.parse(sample("swe-ca.json"));
+
+const ids = (matches: { id: string }[]) => matches.map((m) => m.id);
+
+describe("normalize", () => {
+  it("agrees with the pipeline's normalizeName on every sample name", () => {
+    const names = index.flatMap((e) => [e.name, ...(e.also ?? [])]);
+    names.push("Databricks, Inc.", "The A & B Co., L.L.C.", "First Bank, N.A.", "Société Générale", "Ltd");
+    for (const name of names) expect(normalize(name)).toBe(normalizeName(name));
+  });
+});
+
+describe("search", () => {
+  it("puts a domain match first", () => {
+    expect(search(index, "stripe.com")[0]).toMatchObject({ id: "stripe.com", match: "domain" });
+    expect(search(index, "https://www.stripe.com/jobs")[0]).toMatchObject({ id: "stripe.com", match: "domain" });
+  });
+
+  it("returns the public shape of a match", () => {
+    expect(search(index, "databricks")[0]).toEqual({
+      id: "databricks.com", name: "Databricks", also: [], countries: ["CA", "US"], headline: 650, match: "exact",
+    });
+  });
+
+  it("searches other names, and breaks ties by the larger headline", () => {
+    const found = search(index, "tiktok");
+    expect(ids(found)).toEqual(expect.arrayContaining(["us-484e870aad", "us-12701b7055"]));
+    expect(ids(found).slice(0, 2)).toEqual(["us-484e870aad", "us-12701b7055"]);
+    expect(found[2]).toMatchObject({ id: "us-fac5f36a0f", match: "prefix" });
+    expect(ids(search(index, "stripe"))).toEqual(["stripe.com", "ca-42da700760"]);
+  });
+
+  it("finds names in Hangul and with accents", () => {
+    expect(search(index, "비바리퍼블리카")[0].id).toBe("toss.im");
+    expect(search(index, "Société Générale")[0].id).toBe("us-7667024664");
+  });
+
+  it("ranks names that start with the words above names that only contain them", () => {
+    const found = search(index, "citadel");
+    expect(found.length).toBeGreaterThanOrEqual(3);
+    expect(found.map((m) => m.match)).toEqual(["exact", "prefix", "prefix", "prefix", "contains"]);
+    expect(found[0].name).toBe("The Citadel");
+    expect(search(index, "jpmorgan")[0].id).toBe("us-a8660c0c0d");
+    expect(search(index, "citadel", 2)).toHaveLength(2);
+  });
+
+  it("returns nothing for an unknown or empty name", () => {
+    expect(search(index, "zzqx")).toEqual([]);
+    expect(search(index, " ., ")).toEqual([]);
+  });
+});
+
+describe("resolveTerm", () => {
+  it("turns everyday words into known ids", () => {
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "bay area").map((t) => t.id)).toEqual(["cbsa:41860", "cbsa:41940"]);
+    expect(resolveTerm(meta.roles, ROLE_ALIASES, "backend")[0].id).toBe("software-engineer");
+    expect(resolveTerm(meta.roles, ROLE_ALIASES, "Software Engineer")[0].id).toBe("software-engineer");
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "California")).toEqual([{ id: "US-CA", label: "California" }]);
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "montreal")[0].id).toBe("cma:462");
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "seattle")[0].id).toBe("cbsa:42660");
+  });
+
+  it("returns nothing for an unknown word", () => {
+    expect(resolveTerm(meta.roles, ROLE_ALIASES, "astronaut")).toEqual([]);
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "")).toEqual([]);
+  });
+
+  it("only offers ids the labels hold", () => {
+    expect(resolveTerm({}, PLACE_ALIASES, "bay area")).toEqual([]);
+  });
+});
+
+describe("summarize", () => {
+  it("reports the latest complete year with its published figures", () => {
+    const lca = summarize(databricks, meta, {}).programs.lca!.latestComplete;
+    expect(lca).toMatchObject({ year: 2026, headline: 650, pay: { median: 164000 } });
+    expect(lca.positionsOnFilings).toEqual({ workers: 15995, newHires: 3934, changeEmployer: 4210, continuing: 7854 });
+    expect(lca.filtered).toBeUndefined();
+  });
+
+  it("sums breakdown rows into at-least figures for the top roles and places", () => {
+    const lca = summarize(databricks, meta, {}).programs.lca!.latestComplete;
+    expect(lca.topRoles).toHaveLength(5);
+    expect(lca.topRoles[0]).toEqual({ id: "software-engineer", label: "Software engineer", atLeast: 337 });
+    expect(lca.topPlaces[0]).toEqual({ id: "cbsa:41860", label: "San Francisco-Oakland-Fremont, CA", atLeast: 170 });
+    expect(lca.topPlaces.find((p) => p.id === "US-CA")).toBeUndefined();
+  });
+
+  it("marks a state entry in the top places as only what the metro areas leave over", () => {
+    const perm = summarize(databricks, meta, {}).programs.perm!.latestComplete;
+    expect(perm.topPlaces.find((p) => p.id === "US-CA")).toEqual({
+      id: "US-CA", label: "California", atLeast: 7, outsideListedAreas: true,
+    });
+  });
+
+  it("filters by role, keeping each row's own pay and combining none", () => {
+    const filtered = summarize(databricks, meta, { role: "software-engineer" }).programs.lca!.latestComplete.filtered!;
+    expect(filtered).toMatchObject({ atLeast: 337 });
+    expect(filtered).not.toHaveProperty("pay");
+    expect(filtered.rows).toHaveLength(4);
+    expect(filtered.rows[0]).toMatchObject({ place: "cbsa:41860", n: 111, pay: { median: 181000 } });
+  });
+
+  it("filters by metro area, and by role and place together", () => {
+    const at = (filter: { role?: string; place?: string }) =>
+      summarize(databricks, meta, filter).programs.lca!.latestComplete.filtered!;
+    expect(at({ place: "cbsa:41860" }).atLeast).toBe(170);
+    expect(at({ role: "software-engineer", place: "cbsa:41940" })).toMatchObject({ atLeast: 103, rows: [{ n: 103 }] });
+  });
+
+  it("counts a state's own metro areas, and shows but does not count one that crosses its border", () => {
+    const at = (place: string) => summarize(databricks, meta, { place }).programs.lca!.latestComplete.filtered!;
+    expect(at("US-CA").atLeast).toBe(15 + 4 + 170 + 135);
+    const newYork = at("US-NY");
+    expect(newYork.atLeast).toBe(5);
+    expect(newYork.rows.find((r) => r.place === "cbsa:35620")).toMatchObject({ partlyOutside: true });
+  });
+
+  it("gives no figure, not zero, when no row matches", () => {
+    const lca = summarize(databricks, meta, { role: "nurse" }).programs.lca!.latestComplete;
+    expect(lca.filtered).toEqual({ rows: [] });
+  });
+
+  it("keeps a part year apart from the latest complete year", () => {
+    const lmia = summarize(cohere, meta, {}).programs.lmia!;
+    expect(lmia).toMatchObject({
+      latestComplete: { year: 2025, headline: 8 }, partial: { year: 2026, headline: 4, through: 2 },
+    });
+    expect(lmia.history).toEqual([
+      { year: 2023, headline: 5 },
+      { year: 2025, headline: 8 },
+      { year: 2026, headline: 4, partial: true },
+    ]);
+  });
+
+  it("says when the latest complete year has no block, without falling back to an older year", () => {
+    const lmia = summarize(databricks, meta, {}).programs.lmia!;
+    expect(lmia.latestComplete).toEqual({ year: 2025, noBlock: true, topRoles: [], topPlaces: [] });
+    expect(lmia.history).toContainEqual({ year: 2023, tooFew: true });
+  });
+
+  it("reports too few filings as too few, with no headline", () => {
+    const tiny: typeof databricks = {
+      ...databricks,
+      sponsorship: { lca: [{ year: 2026, partial: false, tooFew: true }], trends: {} },
+    };
+    const lca = summarize(tiny, meta, { role: "software-engineer" }).programs.lca!;
+    expect(lca.latestComplete).toEqual({ year: 2026, tooFew: true, topRoles: [], topPlaces: [] });
+    expect(lca.history).toEqual([{ year: 2026, tooFew: true }]);
+  });
+
+  it("names a profiled company and passes its trends, profile and caveats on", () => {
+    const summary = summarize(databricks, meta, {});
+    expect(summary).toMatchObject({ id: "databricks.com", name: "Databricks", legalNames: databricks.legalNames });
+    expect(summary.trends).toEqual(databricks.sponsorship.trends);
+    expect(summary.profile?.applicationRules).toEqual(databricks.profile.applicationRules);
+    expect(summary.profile).not.toHaveProperty("entities");
+    expect(summary.caveats).toEqual(meta.caveats);
+  });
+
+  it("summarises an employer without a profile, with only the programs and caveats it has", () => {
+    const file = citadel["us-6c9c431df6"];
+    const summary = summarize(file, meta, {});
+    expect(summary).toMatchObject({ id: "us-6c9c431df6", name: file.name });
+    expect(summary.legalNames).toEqual([file.name, ...(file.also ?? [])]);
+    expect(summary.profile).toBeUndefined();
+    expect(Object.keys(summary.programs)).toEqual(["lca", "perm"].filter((p) => p in file.sponsorship));
+    expect(summary.caveats).not.toHaveProperty("lmia");
+  });
+});
+
+describe("rank", () => {
+  it("lists the published ranking for one place", () => {
+    const ranked = rank(sweUs, meta, "cbsa:35620");
+    expect(ranked.employers[0]).toEqual({ id: "amazon.com", name: "Amazon", n: 617 });
+    expect(ranked).toMatchObject({
+      year: 2026, capped: true, place: { id: "cbsa:35620", label: "New York-Newark-Jersey City, NY-NJ" },
+    });
+    expect(ranked.note).toBeUndefined();
+  });
+
+  it("warns that a region entry is not a total", () => {
+    for (const region of ["CA-QC", "CA"]) expect(rank(sweCa, meta, region).note).toMatch(/not a total/);
+    expect(rank(sweUs, meta, "US-CA").note).toMatch(/not a total/);
+  });
+
+  it("gives an empty list for a place with no entry", () => {
+    expect(rank(sweCa, meta, "cma:999")).toMatchObject({ employers: [], capped: false });
+  });
+});
+
+describe("metrosIn", () => {
+  it("lists up to five metro areas of a state, largest first", () => {
+    expect(metrosIn("US-CA", meta, sweUs)).toEqual(["cbsa:41940", "cbsa:41860", "cbsa:31080", "cbsa:41740", "cbsa:40900"]);
+  });
+
+  it("counts a metro area that crosses a border in both states", () => {
+    expect(metrosIn("US-OR", meta, sweUs)).toEqual(["cbsa:38900"]);
+    expect(metrosIn("US-WA", meta, sweUs)).toContain("cbsa:38900");
+  });
+
+  it("places Canadian metro areas by the first digit of their code", () => {
+    expect(metrosIn("CA-QC", meta, sweCa)).toEqual(["cma:462", "cma:421"]);
+    expect(metrosIn("CA-BC", meta, sweCa)[0]).toBe("cma:933");
+    expect(metrosIn("CA-YT", meta, sweCa)).toEqual([]);
+  });
+
+  it("takes every metro area of a country", () => {
+    expect(metrosIn("CA", meta, sweCa).slice(0, 3)).toEqual(["cma:933", "cma:462", "cma:535"]);
+    expect(metrosIn("US", meta, sweUs)).toHaveLength(5);
+  });
+});

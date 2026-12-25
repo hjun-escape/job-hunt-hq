@@ -1,0 +1,381 @@
+// Search and summaries over the published dataset. Pure functions: no files, no network, no printing.
+// The types are comments only; the plugin ships without the pipeline they point to.
+
+/** @typedef {import("../../../../pipeline/schema/published").IndexEntry} IndexEntry */
+/** @typedef {import("../../../../pipeline/schema/published").Meta} Meta */
+/** @typedef {import("../../../../pipeline/schema/published").CompanyFile} CompanyFile */
+/** @typedef {import("../../../../pipeline/schema/published").EmployerFile} EmployerFile */
+/** @typedef {import("../../../../pipeline/schema/published").ReverseFile} ReverseFile */
+/** @typedef {import("../../../../pipeline/schema/published").YearBlockUs} YearBlockUs */
+/** @typedef {import("../../../../pipeline/schema/published").YearBlockCa} YearBlockCa */
+/** @typedef {import("../../../../pipeline/schema/published").UsCell} UsCell */
+/** @typedef {import("../../../../pipeline/schema/published").CaCell} CaCell */
+/** @typedef {import("../../../../pipeline/schema/published").PayStats} PayStats */
+
+/** @typedef {"lca" | "perm" | "lmia"} Program */
+/** @typedef {{ id: string, label: string }} Term */
+
+// A copy of normalizeName and its word list in pipeline/normalize/names.ts; a test keeps the two in step.
+const CORPORATE_TOKENS = new Set([
+  "INC", "INCORPORATED", "LLC", "LTD", "LIMITED", "LTEE", "CORP", "CORPORATION",
+  "CO", "COMPANY", "LP", "LLP", "PLLC", "PC", "PA", "GMBH", "SA", "ULC",
+  "NA", "PBC", "FSB", "PLC", "NV", "BV", "AG", "SE", "SPA", "SAS", "SARL", "KK", "PTY", "PTE",
+  "AB", "OY", "SRL", "LTDA", "LLLP", "LC",
+]);
+
+/** @param {string} raw */
+export function normalize(raw) {
+  const text = raw
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toUpperCase()
+    .replace(/&/g, " AND ")
+    .replace(/[.,'"]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ");
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (tokens[0] === "THE" && tokens.length > 1) tokens.shift();
+  while (tokens.length > 1) {
+    const n = tokens.length;
+    if (n > 3 && tokens[n - 3] === "L" && tokens[n - 2] === "L" && tokens[n - 1] === "C") {
+      tokens.length = n - 3;
+    } else if (n > 2 && tokens[n - 2] === "N" && tokens[n - 1] === "A") {
+      tokens.length = n - 2;
+    } else if (CORPORATE_TOKENS.has(tokens[n - 1])) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+  return tokens.join(" ");
+}
+
+const MATCHES = /** @type {const} */ (["domain", "exact", "prefix", "contains"]);
+
+/** The host of a text that looks like a web address, else null. @param {string} text */
+function domainOf(text) {
+  const host = text.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0].replace(/^www\./, "");
+  return /^[^\s.]+(\.[^\s.]+)+$/.test(host) ? host : null;
+}
+
+/**
+ * Index entries matching a name or domain: best kind of match first, then the larger headline.
+ * @param {IndexEntry[]} entries
+ * @param {string} query
+ */
+export function search(entries, query, limit = 10) {
+  const wanted = normalize(query);
+  if (!wanted) return [];
+  const domain = domainOf(query);
+  const found = [];
+  for (const entry of entries) {
+    let tier = MATCHES.length;
+    if (domain && (entry.id === domain || entry.p === domain)) tier = 0;
+    else {
+      for (const name of [entry.name, ...(entry.also ?? [])]) {
+        const known = normalize(name);
+        if (known === wanted) tier = Math.min(tier, 1);
+        else if (known.startsWith(`${wanted} `)) tier = Math.min(tier, 2);
+        else if (known.includes(wanted)) tier = Math.min(tier, 3);
+      }
+    }
+    if (tier < MATCHES.length) found.push({ entry, tier });
+  }
+  found.sort((a, b) => a.tier - b.tier || b.entry.h - a.entry.h);
+  return found.slice(0, limit).map(({ entry, tier }) => ({
+    id: entry.id,
+    name: entry.name,
+    also: entry.also ?? [],
+    countries: entry.c,
+    headline: entry.h,
+    match: MATCHES[tier],
+  }));
+}
+
+/** Everyday words for role ids. @type {Record<string, string[]>} */
+export const ROLE_ALIASES = {
+  ...Object.fromEntries(
+    ["swe", "sde", "software developer", "developer", "backend", "back end", "fullstack", "full stack"]
+      .map((word) => [word, ["software-engineer"]]),
+  ),
+  frontend: ["frontend-engineer"],
+  "front end": ["frontend-engineer"],
+  devops: ["devops-sre"],
+  sre: ["devops-sre"],
+  ml: ["ml-engineer"],
+  "ai engineer": ["ml-engineer"],
+  ios: ["mobile-engineer"],
+  android: ["mobile-engineer"],
+  qa: ["qa-engineer"],
+  pm: ["product-manager"],
+  tpm: ["program-manager"],
+};
+
+/** Everyday words for place ids. @type {Record<string, string[]>} */
+export const PLACE_ALIASES = {
+  "bay area": ["cbsa:41860", "cbsa:41940"],
+  "sf bay area": ["cbsa:41860", "cbsa:41940"],
+  "silicon valley": ["cbsa:41860", "cbsa:41940"],
+  sf: ["cbsa:41860"],
+  nyc: ["cbsa:35620"],
+  "new york city": ["cbsa:35620"],
+  la: ["cbsa:31080"],
+  dc: ["cbsa:47900"],
+  "washington dc": ["cbsa:47900"],
+  gta: ["cma:535"],
+  usa: ["US"],
+  america: ["US"],
+};
+
+/** @param {string} text */
+const fold = (text) =>
+  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * The known ids a role or place word can mean: an alias, else the id or label itself, else every label
+ * holding a word that starts with it.
+ * @param {Record<string, string>} labels
+ * @param {Record<string, string[]>} aliases
+ * @param {string} text
+ * @returns {Term[]}
+ */
+export function resolveTerm(labels, aliases, text) {
+  const wanted = fold(text);
+  if (!wanted) return [];
+  const term = (/** @type {string} */ id) => ({ id, label: labels[id] });
+  const aliased = (aliases[wanted] ?? []).filter((id) => Object.hasOwn(labels, id));
+  if (aliased.length) return aliased.map(term);
+  const ids = Object.keys(labels);
+  const same = ids.filter((id) => fold(id) === wanted || fold(labels[id]) === wanted);
+  if (same.length) return same.map(term);
+  return ids.filter((id) => ` ${fold(labels[id])}`.includes(` ${wanted}`)).map(term);
+}
+
+// Census agglomerations and metro areas on a provincial border: Hawkesbury, Campbellton, Ottawa-Gatineau
+// and Lloydminster. Their code gives only one of the two provinces.
+const BORDER_CMAS = new Set(["cma:330", "cma:502", "cma:505", "cma:840"]);
+const PROVINCE_BY_DIGIT = ["NL", "PE", "NS", "NB", "QC", "ON", "MB", "SK", "AB", "BC"];
+const REGION_ID = /^(US|CA)(-[A-Z]{2})?$/;
+
+/**
+ * The states or provinces a metro area belongs to, as region ids.
+ * @param {string} id
+ * @param {string} label
+ */
+function regionsOfMetro(id, label) {
+  if (id.startsWith("cma:")) return [`CA-${PROVINCE_BY_DIGIT[Number(id[4])]}`];
+  const states = /, ([A-Z]{2}(?:-[A-Z]{2})*)$/.exec(label)?.[1].split("-") ?? [];
+  return states.map((state) => `US-${state}`);
+}
+
+/**
+ * Where a breakdown row's place lies against the place asked for: inside it, partly inside, or not at all.
+ * @param {string} place
+ * @param {string} wanted
+ * @param {Meta} meta
+ * @returns {"inside" | "partly" | null}
+ */
+function within(place, wanted, meta) {
+  if (place === wanted) return "inside";
+  if (!REGION_ID.test(wanted)) return null;
+  const country = place.startsWith("cbsa:") ? "US" : place.startsWith("cma:") ? "CA" : place.slice(0, 2);
+  if (wanted === country) return "inside";
+  if (!/^(cbsa|cma):/.test(place)) return null;
+  const regions = regionsOfMetro(place, meta.places[place] ?? "");
+  if (!regions.includes(wanted)) return null;
+  return regions.length > 1 || BORDER_CMAS.has(place) ? "partly" : "inside";
+}
+
+/** The headline figure of a row or total: filings in the US, approved positions in Canada. @param {UsCell | CaCell} c */
+const countOf = (c) => ("filings" in c ? c.filings : c.positions);
+
+/**
+ * The largest sums of rows by role or by place.
+ * @param {(UsCell | CaCell)[]} cells
+ * @param {"role" | "place"} key
+ * @param {Record<string, string>} labels
+ */
+function top(cells, key, labels) {
+  /** @type {Map<string, number>} */
+  const sums = new Map();
+  for (const c of cells) {
+    // Rows under "all" are the roles left over, not a role.
+    if (key === "role" && c.role === "all") continue;
+    sums.set(c[key], (sums.get(c[key]) ?? 0) + countOf(c));
+  }
+  return [...sums]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([id, atLeast]) => ({
+      id,
+      label: labels[id] ?? id,
+      atLeast,
+      // A state or province row holds only the worksites that no metro area row does.
+      ...(key === "place" && REGION_ID.test(id) ? { outsideListedAreas: true } : {}),
+    }));
+}
+
+/**
+ * The rows for a role, a place or both. `atLeast` adds the rows wholly inside the place: up to 2 filings are
+ * left out of a breakdown, and a metro area that crosses a border is shown but not counted.
+ * @param {(UsCell | CaCell)[]} cells
+ * @param {{ role?: string, place?: string }} want
+ * @param {Meta} meta
+ */
+function filterRows(cells, { role, place }, meta) {
+  const rows = [];
+  let atLeast = 0;
+  for (const c of cells) {
+    if (role && c.role !== role) continue;
+    const where = place ? within(c.place, place, meta) : "inside";
+    if (!where) continue;
+    if (where === "inside") atLeast += countOf(c);
+    rows.push({
+      role: c.role,
+      roleLabel: c.role === "all" ? "Other roles" : (meta.roles[c.role] ?? c.role),
+      place: c.place,
+      placeLabel: meta.places[c.place] ?? c.place,
+      n: countOf(c),
+      ...("pay" in c && c.pay ? { pay: c.pay } : {}),
+      ...(where === "partly" ? { partlyOutside: true } : {}),
+    });
+  }
+  rows.sort((a, b) => b.n - a.n);
+  // No figure rather than 0: a row too small to publish is not the same as no filings.
+  return atLeast ? { atLeast, rows } : { rows };
+}
+
+/** Worker positions listed on US filings. These are not people hired. @param {UsCell} total */
+function positionsOf({ workers, newHires, changeEmployer, continuing }) {
+  if (workers === undefined) return undefined;
+  return {
+    workers,
+    ...(newHires === undefined ? {} : { newHires }),
+    ...(changeEmployer === undefined ? {} : { changeEmployer }),
+    ...(continuing === undefined ? {} : { continuing }),
+  };
+}
+
+/**
+ * @typedef {object} LatestYear
+ * @property {number} year
+ * @property {number} [headline]
+ * @property {true} [tooFew] fewer than 3 filings
+ * @property {true} [noBlock] the dataset has nothing for this employer in that year
+ * @property {ReturnType<typeof positionsOf>} [positionsOnFilings]
+ * @property {PayStats} [pay]
+ * @property {ReturnType<typeof top>} topRoles
+ * @property {ReturnType<typeof top>} topPlaces
+ * @property {ReturnType<typeof filterRows>} [filtered]
+ */
+
+/**
+ * @param {YearBlockUs | YearBlockCa | undefined} block
+ * @param {number} year
+ * @param {{ role?: string, place?: string }} want
+ * @param {Meta} meta
+ * @returns {LatestYear}
+ */
+function latestYear(block, year, want, meta) {
+  if (!block) return { year, noBlock: true, topRoles: [], topPlaces: [] };
+  if ("tooFew" in block) return { year, tooFew: true, topRoles: [], topPlaces: [] };
+  const total = block.total;
+  const positions = "filings" in total ? positionsOf(total) : undefined;
+  return {
+    year,
+    headline: countOf(total),
+    ...(positions ? { positionsOnFilings: positions } : {}),
+    ...("pay" in total && total.pay ? { pay: total.pay } : {}),
+    topRoles: top(block.cells, "role", meta.roles),
+    topPlaces: top(block.cells, "place", meta.places),
+    ...(want.role || want.place ? { filtered: filterRows(block.cells, want, meta) } : {}),
+  };
+}
+
+/**
+ * @param {(YearBlockUs | YearBlockCa)[]} blocks
+ * @param {Meta["years"][Program]} years
+ * @param {{ role?: string, place?: string }} want
+ * @param {Meta} meta
+ */
+function program(blocks, years, want, meta) {
+  const latest = Math.max(...years.complete);
+  const part = blocks.find((b) => b.year === years.partial?.year);
+  return {
+    latestComplete: latestYear(blocks.find((b) => b.year === latest), latest, want, meta),
+    ...(part
+      ? {
+          partial: {
+            year: part.year,
+            ...("tooFew" in part ? { tooFew: true } : { headline: countOf(part.total) }),
+            through: part.through,
+          },
+        }
+      : {}),
+    history: blocks.map((b) => ({
+      year: b.year,
+      ...("tooFew" in b ? { tooFew: true } : { headline: countOf(b.total) }),
+      ...(b.partial ? { partial: true } : {}),
+    })),
+  };
+}
+
+/**
+ * One employer, from a company file (profiled) or an entry of an employer file.
+ * @param {CompanyFile | EmployerFile} file
+ * @param {Meta} meta
+ * @param {{ role?: string, place?: string }} want role and place ids
+ */
+export function summarize(file, meta, want) {
+  /** @type {Partial<Record<Program, ReturnType<typeof program>>>} */
+  const programs = {};
+  /** @type {{ general: string, lca?: string, perm?: string, lmia?: string }} */
+  const caveats = { general: meta.caveats.general };
+  for (const p of /** @type {const} */ (["lca", "perm", "lmia"])) {
+    const blocks = file.sponsorship[p];
+    if (!blocks) continue;
+    programs[p] = program(blocks, meta.years[p], want, meta);
+    caveats[p] = meta.caveats[p];
+  }
+  const shared = { programs, trends: file.sponsorship.trends, caveats };
+  if ("profile" in file) {
+    // The entities list is how filings are matched to the company, not something to tell an applicant.
+    const { entities, ...profile } = file.profile;
+    return { id: profile.id, name: profile.name, legalNames: file.legalNames, profile, ...shared };
+  }
+  return { id: file.id, name: file.name, legalNames: [file.name, ...(file.also ?? [])], profile: undefined, ...shared };
+}
+
+/**
+ * The published ranking of employers for one role in one place.
+ * @param {ReverseFile} reverseFile
+ * @param {Meta} meta
+ * @param {string} placeId
+ */
+export function rank(reverseFile, meta, placeId) {
+  const employers = reverseFile.places[placeId] ?? [];
+  const label = meta.places[placeId] ?? placeId;
+  return {
+    year: reverseFile.year,
+    place: { id: placeId, label },
+    // The files stop at 50 employers a place.
+    capped: employers.length >= 50,
+    employers,
+    ...(REGION_ID.test(placeId)
+      ? { note: `This covers only worksites outside the listed metro areas. It is not a total for ${label}.` }
+      : {}),
+  };
+}
+
+/**
+ * Up to 5 metro areas of a region that the ranking has entries for, the largest listed numbers first.
+ * @param {string} regionId a state, province or country id
+ * @param {Meta} meta
+ * @param {ReverseFile} reverseFile
+ */
+export function metrosIn(regionId, meta, reverseFile) {
+  const listed = (/** @type {string} */ id) => reverseFile.places[id].reduce((sum, e) => sum + e.n, 0);
+  return Object.keys(reverseFile.places)
+    .filter((id) => /^(cbsa|cma):/.test(id) && listed(id) > 0 && within(id, regionId, meta) !== null)
+    .sort((a, b) => listed(b) - listed(a))
+    .slice(0, 5);
+}
