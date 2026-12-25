@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
+import { formatDay, rawDate } from "../../domain/dates";
 import { allPatterns, filterPrep, type PrepFilter } from "../../domain/prep";
 import type { PrepItem } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -32,8 +33,8 @@ export function PrepPage({ parts }: PageProps) {
     { key: "difficulty", header: "Difficulty", render: (p) => p.difficulty ?? <span className="muted">—</span>, sortValue: (p) => p.difficulty ? { easy: 1, medium: 2, hard: 3 }[p.difficulty] : null },
     { key: "confidence", header: "Confidence", align: "right", render: (p) => (p.confidence == null ? <span className="muted">—</span> : `${p.confidence}/5`), sortValue: (p) => p.confidence },
     { key: "attempts", header: "Attempts", align: "right", render: (p) => p.attempts, sortValue: (p) => p.attempts },
-    { key: "last", header: "Last attempted", render: (p) => p.lastAttemptedAt ?? <span className="muted">never</span>, sortValue: (p) => p.lastAttemptedAt ?? null },
-    { key: "updated", header: "Updated", render: (p) => p.updatedAt.slice(0, 10), sortValue: (p) => p.updatedAt },
+    { key: "last", header: "Last attempted", render: (p) => rawDate(p.lastAttemptedAt) || <span className="muted">never</span>, sortValue: (p) => p.lastAttemptedAt ?? null },
+    { key: "updated", header: "Updated", render: (p) => formatDay(p.updatedAt), sortValue: (p) => p.updatedAt },
   ];
   const create = () => {
     const title = newTitle.trim();

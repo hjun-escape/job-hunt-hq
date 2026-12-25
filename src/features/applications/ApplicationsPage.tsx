@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
-import { DateTime } from "luxon";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { allTags, emptyFilter, filterApplications, type AppFilter, type SponsorshipFilter } from "../../domain/applicationFilters";
-import { daysUntil, formatForHome, isPastDate, urgency, type Urgency } from "../../domain/dates";
+import { daysUntil, formatDay, formatForHome, isPastDate, rawDate, urgency, type Urgency } from "../../domain/dates";
 import { priorityScore } from "../../domain/scoring";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -64,8 +63,8 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     {
       key: "deadline", header: "Deadline",
       render: (a) => {
-        if (!a.deadline) return <span className="muted">—</span>;
-        const f = formatForHome(a.deadline, tz);
+        const f = a.deadline ? formatForHome(a.deadline, tz) : null;
+        if (!a.deadline || !f?.home) return <span className="muted">—</span>;
         const u = urgency(daysUntil(a.deadline.at, tz));
         return <Chip color={URGENCY_COLOR[u]} title={f.source ?? undefined}>{f.home}</Chip>;
       },
@@ -74,12 +73,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     {
       key: "next", header: "Next action",
       render: (a) => a.nextAction ? (
-        <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {a.nextActionDue}</span> : null}</>
+        <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {rawDate(a.nextActionDue)}</span> : null}</>
       ) : <span className="muted">—</span>,
       sortValue: (a) => a.nextActionDue ?? null,
     },
     { key: "channel", header: "Channel", render: (a) => <PickChip list={pl.channels} id={a.channelId} />, sortValue: (a) => a.channelId },
-    { key: "updated", header: "Updated", render: (a) => DateTime.fromISO(a.updatedAt).setZone(tz).toFormat("yyyy-MM-dd"), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt, tz), sortValue: (a) => a.updatedAt },
   ];
   const shownColumns = columns.filter((c) => visible.includes(c.key));
 

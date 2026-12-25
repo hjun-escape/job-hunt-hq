@@ -1,4 +1,5 @@
 import { assetsOfKind } from "../../domain/assets";
+import { formatDay } from "../../domain/dates";
 import { formatNormalizedRange } from "../../domain/money";
 import type { Application, Comp, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -116,7 +117,7 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
         <div className="section">
           <h3>Closed</h3>
           <SelectField label="Closed reason" value={app.closedReasonId ?? ""} options={pl.closedReasons} onChange={(v) => patch({ closedReasonId: opt(v) })} />
-          <p className="muted">Closed on {app.closedAt?.slice(0, 10) ?? "—"}</p>
+          <p className="muted">Closed on {formatDay(app.closedAt)}</p>
         </div>
       ) : null}
 

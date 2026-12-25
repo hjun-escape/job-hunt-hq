@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { answerUsage, filterAnswers, type AnswerFilter } from "../../domain/answers";
+import { formatDay } from "../../domain/dates";
 import type { Answer } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
@@ -31,7 +32,7 @@ export function AnswersPage({ parts }: PageProps) {
     { key: "themes", header: "Themes", render: (a) => <span className="row">{a.themeIds.map((t) => <Chip key={t}>{pl.answerThemes.find((x) => x.id === t)?.label ?? t}</Chip>)}</span> },
     { key: "lang", header: "Language", render: (a) => a.language, sortValue: (a) => a.language },
     { key: "used", header: "Used by", align: "right", render: (a) => answerUsage(a.id, apps).length, sortValue: (a) => answerUsage(a.id, apps).length },
-    { key: "updated", header: "Updated", render: (a) => a.updatedAt.slice(0, 10), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
   ];
   const create = () => {
     const title = newTitle.trim();

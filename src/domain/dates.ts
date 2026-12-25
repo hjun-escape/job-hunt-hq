@@ -5,6 +5,24 @@ export function isValidZone(tz: string): boolean {
   return DateTime.utc().setZone(tz).isValid;
 }
 
+/** Reads a stored date. Imports and Claude write records too, so a date field can hold anything:
+ * the answer is null for whatever is not a readable ISO date. That includes numbers, though Luxon
+ * would take 20261220 for a day. */
+export function readDate(value: unknown, zone = "utc"): DateTime | null {
+  if (typeof value !== "string") return null;
+  const dt = DateTime.fromISO(value, { zone });
+  return dt.isValid ? dt : null;
+}
+
+/** A stored date as text, whatever it holds, for showing one that cannot be read. */
+export function rawDate(value: unknown): string {
+  if (value == null) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+/** Orders stored dates by their text, for sorts that must survive a date that is not text. */
+export const compareDates = (a: unknown, b: unknown): number => rawDate(a).localeCompare(rawDate(b));
+
 function parseLocal(value: string, tz: string): DateTime {
   const dt = DateTime.fromISO(value, { zone: tz });
   if (!dt.isValid) throw new Error(`Invalid date "${value}" for zone ${tz}: ${dt.invalidReason}`);
@@ -25,12 +43,19 @@ export function makeZoned(value: string, tz: string): ZonedInstant {
 }
 
 export function formatInstant(iso: string, tz: string, opts: { dateOnly?: boolean } = {}): string {
-  const dt = DateTime.fromISO(iso, { zone: "utc" }).setZone(tz);
-  if (!dt.isValid) return iso;
+  const dt = readDate(iso)?.setZone(tz);
+  if (!dt?.isValid) return rawDate(iso);
   return opts.dateOnly ? dt.toFormat("yyyy-MM-dd (ccc)") : dt.toFormat("yyyy-MM-dd (ccc) HH:mm ZZZZ");
 }
 
+/** The day alone, for "Updated" columns and the like; an unreadable date shows as it is stored. */
+export function formatDay(value: unknown, tz = "utc"): string {
+  const dt = readDate(value)?.setZone(tz);
+  return dt?.isValid ? dt.toFormat("yyyy-MM-dd") : rawDate(value) || "—";
+}
+
 export function formatForHome(z: ZonedInstant & { dateOnly?: boolean }, homeTz: string): { home: string; source: string | null } {
+  if (!readDate(z.at)) return { home: rawDate(z.at), source: null };
   if (z.dateOnly) return { home: formatInstant(z.at, z.tz, { dateOnly: true }), source: null };
   const home = formatInstant(z.at, homeTz);
   const source = z.tz !== homeTz ? formatInstant(z.at, z.tz) : null;
@@ -38,8 +63,8 @@ export function formatForHome(z: ZonedInstant & { dateOnly?: boolean }, homeTz: 
 }
 
 export function toLocalInputValue(iso: string, tz: string, dateOnly: boolean): string {
-  const dt = DateTime.fromISO(iso, { zone: "utc" }).setZone(tz);
-  if (!dt.isValid) return "";
+  const dt = readDate(iso)?.setZone(tz);
+  if (!dt?.isValid) return "";
   return dateOnly ? dt.toFormat("yyyy-MM-dd") : dt.toFormat("yyyy-MM-dd'T'HH:mm");
 }
 
@@ -47,14 +72,17 @@ export function todayIso(homeTz: string, now: DateTime = DateTime.utc()): string
   return now.setZone(homeTz).toISODate() as string;
 }
 
+/** Infinity for a date that cannot be read, so it never counts as urgent. */
 export function daysUntil(iso: string, homeTz: string, now: DateTime = DateTime.utc()): number {
-  const target = DateTime.fromISO(iso, { zone: "utc" }).setZone(homeTz).startOf("day");
+  const target = readDate(iso)?.setZone(homeTz).startOf("day");
+  if (!target) return Infinity;
   const today = now.setZone(homeTz).startOf("day");
   return Math.round(target.diff(today, "days").days);
 }
 
 export function isPastDate(isoDate: string, homeTz: string, now: DateTime = DateTime.utc()): boolean {
-  return isoDate < todayIso(homeTz, now);
+  const day = readDate(isoDate, homeTz);
+  return !!day && day < now.setZone(homeTz).startOf("day");
 }
 
 export type Urgency = "overdue" | "urgent" | "soon" | "later";

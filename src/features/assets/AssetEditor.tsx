@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { downloadFileName, saveStoredFile, uploadDocument, validateDocument } from "../../capabilities/files";
 import { assetUsage, formatBytes, isAssetReferenced } from "../../domain/assets";
+import { formatDay } from "../../domain/dates";
 import { openStages, screenRate } from "../../domain/funnel";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -107,7 +108,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
         <h3>File</h3>
         {asset.file ? (
           <div className="row">
-            <span>{asset.file.fileName} <span className="muted">· {formatBytes(asset.file.sizeBytes)} · uploaded {asset.file.uploadedAt.slice(0, 10)}</span></span>
+            <span>{asset.file.fileName} <span className="muted">· {formatBytes(asset.file.sizeBytes)} · uploaded {formatDay(asset.file.uploadedAt)}</span></span>
             {downloads ? (
               <button type="button" className="btn" disabled={saving} onClick={() => void download()}>Download file</button>
             ) : downloads === null ? (

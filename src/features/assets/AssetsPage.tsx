@@ -2,6 +2,7 @@ import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { formatBytes } from "../../domain/assets";
+import { formatDay } from "../../domain/dates";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
@@ -30,7 +31,7 @@ export function AssetsPage({ parts }: PageProps) {
     { key: "targets", header: "Targets", render: (a) => <span className="row">{a.targetCountryIds.map((c) => <Chip key={c}>{countryLabel(c)}</Chip>)}</span> },
     { key: "file", header: "File", render: (a) => (a.file ? <span>{a.file.fileName} <span className="muted">({formatBytes(a.file.sizeBytes)})</span></span> : <span className="muted">no file</span>), sortValue: (a) => a.file?.fileName ?? null },
     { key: "used", header: "Used by", align: "right", render: (a) => usedBy(a.id), sortValue: (a) => usedBy(a.id) },
-    { key: "updated", header: "Updated", render: (a) => a.updatedAt.slice(0, 10), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
   ];
   const create = () => {
     const name = newName.trim();

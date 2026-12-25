@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { todayIso } from "../../domain/dates";
+import { rawDate, todayIso } from "../../domain/dates";
 import { allPatterns, logAttempt } from "../../domain/prep";
 import type { PrepItem, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -44,7 +44,7 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
         <RatingField label="Confidence" value={item.confidence} onChange={(v) => void patch({ confidence: v as Rating | null })} disabled={ro} />
         <div className="field">
           <span className="field-label">Attempts</span>
-          <span>{item.attempts}{item.lastAttemptedAt ? <span className="muted"> · last {item.lastAttemptedAt}</span> : null}</span>
+          <span>{item.attempts}{item.lastAttemptedAt ? <span className="muted"> · last {rawDate(item.lastAttemptedAt)}</span> : null}</span>
         </div>
         <button type="button" className="btn" disabled={ro} onClick={() => void patch(logAttempt(item, todayIso(settings.homeTz)))}>Log attempt</button>
       </div>

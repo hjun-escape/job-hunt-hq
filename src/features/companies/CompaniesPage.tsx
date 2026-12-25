@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
+import { formatDay } from "../../domain/dates";
 import type { Company } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
@@ -39,7 +40,7 @@ export function CompaniesPage({ parts }: PageProps) {
         </span>
       ),
     },
-    { key: "updated", header: "Updated", render: (c) => c.updatedAt.slice(0, 10), sortValue: (c) => c.updatedAt },
+    { key: "updated", header: "Updated", render: (c) => formatDay(c.updatedAt), sortValue: (c) => c.updatedAt },
   ];
 
   const onSort = (key: string) => {

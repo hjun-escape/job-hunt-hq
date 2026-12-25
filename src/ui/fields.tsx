@@ -138,13 +138,16 @@ interface DateProps {
   onCommit: (value: string) => CommitOutcome;
   disabled?: boolean;
 }
+/** The only text a date input accepts. Given any other, React would write it again on every render
+ * and wipe a half-typed date. */
+const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
 /** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
   const { draft, edit, commit } = useDraft({ stored: value, save: (date) => onCommit(date) });
   return (
     <Field label={label} htmlFor={id}>
-      <input id={id} type="date" value={draft} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />
+      <input id={id} type="date" value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />
     </Field>
   );
 }
