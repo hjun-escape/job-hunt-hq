@@ -284,7 +284,9 @@ describe("countryIn", () => {
     });
 
     it("reads Intl's own name of each, but for those that our signs take apart and for Georgia", () => {
-      expect(taken.filter((code) => countryIn(names.of(code)) !== code)).toEqual(["CC", "CD", "CG", "GE", "MM", "SH"]);
+      // Which names hold a sign depends on the Node: St. Helena has a comma since ICU 79. So no list of codes here.
+      const signs = /[,/()[\]]|\s[-\u2013\u2014]\s/;
+      expect(taken.filter((code) => !signs.test(names.of(code)!) && countryIn(names.of(code)) !== code)).toEqual(["GE"]);
     });
 
     it("lets each of them count against another country", () => {
