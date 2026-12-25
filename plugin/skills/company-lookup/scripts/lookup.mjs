@@ -21,6 +21,10 @@ const MAX_METROS = 5;
 // Each of several ranked lists is cut to this, to keep the output short.
 const MAX_PER_LIST = 15;
 
+const PROFILE_LEFT_OUT =
+  "The profile is left out when several companies are looked up. Look this company up alone for its interview " +
+  "process, application rules and reapply waits.";
+
 const NOT_SPONSOR =
   "This does not mean the company does not sponsor: it may file under another legal name, have too few filings, " +
   "or use a route the data does not cover. Many Canadian work permits need no LMIA.";
@@ -182,10 +186,10 @@ function rowOut({ n, pay, ...row }, unit) {
 
 const atLeastOut = (unit) => (unit === "filings" ? "atLeastFilings" : "atLeastPositions");
 
-function filteredOut(lib, meta, { atLeast, rows }, want, program) {
+function filteredOut(lib, meta, { atLeast, rows }, want, program, maxRows) {
   const unit = program === "lmia" ? "positions" : "filings";
   const covers = PROGRAM_COUNTRY[program];
-  const shown = rows.slice(0, MAX_ROWS).map((row) => ({ ...rowOut(row, unit), ...lib.partialPlace(row.place) }));
+  const shown = rows.slice(0, maxRows).map((row) => ({ ...rowOut(row, unit), ...lib.partialPlace(row.place) }));
   const notes = [];
   const placeTooLow = want.place && lib.countsTooLow(want.place.id, meta);
   if (want.place && countryOf(want.place.id) !== covers) {
@@ -228,7 +232,7 @@ function filteredOut(lib, meta, { atLeast, rows }, want, program) {
     ...(want.place ? { place: want.place } : {}),
     ...(atLeast === undefined ? {} : { [atLeastOut(unit)]: atLeast }),
     rows: shown,
-    moreRows: Math.max(0, rows.length - MAX_ROWS),
+    moreRows: rows.length - shown.length,
     ...(notes.length ? { note: notes.join(" ") } : {}),
   };
 }
@@ -293,14 +297,20 @@ function trendOut(trend, unit, latest) {
   };
 }
 
-/** One employer, summarised once for each place asked for, with every count named by its unit. */
-function companyOut(lib, meta, file, role, places) {
+/**
+ * One employer, summarised once for each place asked for, with every count named by its unit. `among` is how many
+ * companies were asked for: with several, each gets fewer rows and no profile, because Claude Code shows only a
+ * short preview of an output over about 30,000 characters.
+ */
+function companyOut(lib, meta, file, role, places, among) {
+  const share = among * Math.max(1, places.length);
+  const maxRows = among > 1 ? Math.max(1, Math.floor(MAX_ROWS / share)) : MAX_ROWS;
   const wants = places.length ? places.map((place) => ({ role, place })) : role ? [{ role }] : [];
   const summarize = (want) =>
     lib.summarize(file, meta, { role: want.role && want.role.id, place: want.place && want.place.id });
   const summaries = wants.map(summarize);
   // Everything but the filtered rows is the same whatever was asked for.
-  const { programs, trends, caveats, ...about } = summaries[0] || summarize({});
+  const { programs, trends, caveats, profile, ...about } = summaries[0] || summarize({});
 
   const programsOut = {};
   const trendsOut = {};
@@ -308,7 +318,7 @@ function companyOut(lib, meta, file, role, places) {
     const unit = name === "lmia" ? "positions" : "filings";
     const filtered = summaries.flatMap((summary, i) => {
       const found = summary.programs[name].latestComplete.filtered;
-      return found ? [filteredOut(lib, meta, found, wants[i], name)] : [];
+      return found ? [filteredOut(lib, meta, found, wants[i], name, maxRows)] : [];
     });
     programsOut[name] = {
       latestComplete: latestOut(lib, meta, program.latestComplete, filtered, unit, wants.length > 0),
@@ -322,6 +332,7 @@ function companyOut(lib, meta, file, role, places) {
 
   return {
     ...about,
+    ...(profile ? (among > 1 ? { profileNote: PROFILE_LEFT_OUT } : { profile }) : {}),
     programs: programsOut,
     trends: trendsOut,
     ...(Object.keys(programsOut).length ? {} : { note: `No filings were found for this employer. ${NOT_SPONSOR}` }),
@@ -353,7 +364,7 @@ async function company(context, { ids, role, place }) {
       missing.push(id);
       continue;
     }
-    const summary = companyOut(lib, meta, file, wantedRole, wantedPlaces);
+    const summary = companyOut(lib, meta, file, wantedRole, wantedPlaces, ids.length);
     programs.push(...Object.keys(summary.programs));
     companies.push(summary);
   }

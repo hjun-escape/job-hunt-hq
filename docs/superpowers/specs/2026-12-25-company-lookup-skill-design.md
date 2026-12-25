@@ -55,7 +55,7 @@ The plugin sits in its own folder so users do not install the app or pipeline. L
 Plain JavaScript for Node 18 or later, with no packages and no build step. Every command prints compact JSON.
 
 - `find <name or domain>`: up to 10 matches, best first, with id, name, other names, countries and headline count.
-- `company <id> [<id>...] [--role <role>] [--place <place>]`: a summary of one or more employers. Several ids are shown side by side and never added together.
+- `company <id> [<id>...] [--role <role>] [--place <place>]`: a summary of one or more employers. Several ids are shown side by side and never added together. Claude Code cuts an output over about 30,000 characters to a short preview, so a comparison leaves out each `profile` and shows fewer rows per place, and says both. Every year, total and name stays.
 - `who --role <role> --place <place>`: ranked employers.
 - `terms [<text>]`: role and place names the data knows, for turning "Bay Area" or "backend" into a valid choice.
 

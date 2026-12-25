@@ -356,6 +356,77 @@ describe("company", () => {
   });
 });
 
+describe("a comparison of several companies", () => {
+  // Claude Code shows a longer output only as a short preview.
+  const TOO_LONG = 30_000;
+  const PLACES = ["cbsa:41860", "cbsa:41940"];
+  const companyIds = ["a", "b", "c", "d", "e"].map((name) => `${name}.example`);
+
+  /** Five profiled companies, each with 11 names, three programs and a row for every role in both metro areas. */
+  function fiveLarge() {
+    const file = sample("databricks.json");
+    const pay = { n: 1000, p25: 151000, median: 181000, p75: 211000 };
+    file.legalNames = Array.from({ length: 11 }, (_, i) => `Example Development Center Number ${i}, Inc.`);
+    for (const program of ["lca", "perm"]) {
+      const block = file.sponsorship[program].find((b: any) => b.year === 2026);
+      block.cells = Object.keys(META.roles).flatMap((role, i) =>
+        PLACES.map((place) => ({ role, place, filings: 1000 + i, pay })),
+      );
+    }
+    for (const id of companyIds) files.set(`companies/${id}.json`, { ...file, profile: { ...file.profile, id } });
+    return file;
+  }
+
+  it("stays short enough to be shown whole, and says what it left out", async () => {
+    const file = fiveLarge();
+    const { out, text } = await lookup(["company", ...companyIds, "--place", "bay area"]);
+    expect(text.length).toBeLessThan(TOO_LONG);
+    expect(ids(out.companies)).toEqual(companyIds);
+    for (const company of out.companies) {
+      expect(company.legalNames).toEqual(file.legalNames);
+      expect(Object.keys(company.programs)).toEqual(["lca", "perm", "lmia"]);
+      for (const program of ["lca", "perm"]) {
+        const { latestComplete, history } = company.programs[program];
+        const blocks = file.sponsorship[program];
+        const block = blocks.find((b: any) => b.year === 2026);
+        expect(history.map((h: any) => [h.year, h.filings])).toEqual(blocks.map((b: any) => [b.year, b.total.filings]));
+        expect(latestComplete.filings).toBe(block.total.filings);
+        expect(latestComplete.filtered.map((f: any) => f.place.id)).toEqual(PLACES);
+        for (const { place, atLeastFilings, rows, moreRows } of latestComplete.filtered) {
+          const all = block.cells.filter((c: any) => c.place === place.id);
+          expect(rows.length).toBeGreaterThan(0);
+          expect(rows.length + moreRows).toBe(all.length);
+          expect(atLeastFilings).toBe(all.reduce((sum: number, c: any) => sum + c.filings, 0));
+        }
+      }
+    }
+  });
+
+  it("leaves out each profile, and says to look that company up alone", async () => {
+    const { companies } = await ok("company", "databricks.com", "cohere.com", "us-6c9c431df6");
+    for (const company of companies) expect(company).not.toHaveProperty("profile");
+    for (const company of companies.slice(0, 2)) {
+      expect(company.profileNote).toMatch(/left out.*Look this company up alone.*interview process.*application rules/);
+    }
+    expect(companies[2]).not.toHaveProperty("profileNote");
+  });
+
+  it("shows more rows the fewer companies there are, and up to 20 for one", async () => {
+    fiveLarge();
+    const shown = async (n: number) => {
+      const { companies } = await ok("company", ...companyIds.slice(0, n), "--place", "San Jose");
+      return companies[0].programs.lca.latestComplete.filtered[0].rows.length;
+    };
+    expect([await shown(1), await shown(2), await shown(5)]).toEqual([20, 10, 4]);
+  });
+
+  it("gives one company its profile, also when its id is given twice", async () => {
+    const [company] = (await ok("company", "databricks.com", "databricks.com")).companies;
+    expect(company.profile.id).toBe("databricks.com");
+    expect(company).not.toHaveProperty("profileNote");
+  });
+});
+
 describe("metro areas in Connecticut", () => {
   const TOO_LOW = /metro areas in Connecticut are too low.*only at state level.*cannot be compared between years/;
   const BRIDGEPORT = "cbsa:14860";
