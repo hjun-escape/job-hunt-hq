@@ -20,6 +20,22 @@ export function feinTokens(text: string): string[] {
   return [...text.matchAll(FEIN_TOKEN)].map((m) => m[0].replace(/\D/g, ""));
 }
 
+/**
+ * True for nine digits some filers type when they do not give a FEIN: one digit nine times, 123456789 or
+ * 987654321. Read as a FEIN, such a number merges unrelated employers into one. The list is exact on purpose:
+ * many universities, school districts and agencies rightly share one FEIN under very different names, and real
+ * employers hold numbers with only two different digits or an unusual prefix, so any guess would split them.
+ */
+export function isPlaceholderFein(digits: string): boolean {
+  return /^(\d)\1{8}$/.test(digits) || digits === "123456789" || digits === "987654321";
+}
+
+/** A FEIN field as exactly nine digits, or null when it is blank, malformed or a placeholder. */
+export function cleanFein(raw: string | undefined): string | null {
+  const digits = (raw ?? "").replace(/\D/g, "");
+  return digits.length === 9 && !isPlaceholderFein(digits) ? digits : null;
+}
+
 /** Separators a removed number leaves at either end of a name. A trailing full stop ("INC.") is kept. */
 const EDGES = /^[\s,;:/#|_\-\u2013\u2014.]+|[\s,;:/#|_\-\u2013\u2014]+$/g;
 /** A separator left standing alone between spaces, as in "ACME - - INC" or "ACME ." */

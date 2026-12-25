@@ -26,6 +26,12 @@ async function open(hash: string, seed?: (db: Db) => Promise<void>, heading = "A
   return { db, assets };
 }
 
+/** File storage connects after the panel opens, and its controls stay disabled until then. fireEvent ignores "disabled", so wait as a person must. */
+async function usable(find: () => HTMLElement): Promise<HTMLElement> {
+  await waitFor(() => expect((find() as HTMLInputElement | HTMLButtonElement).disabled).toBe(false));
+  return find();
+}
+
 describe("Assets", () => {
   it("creates an asset record and opens it", async () => {
     const { db } = await open("#/assets");
@@ -43,7 +49,7 @@ describe("Assets", () => {
     });
     await screen.findByRole("dialog");
     const file = new File([new Uint8Array(20)], "Backend_Resume.pdf", { type: "application/pdf" });
-    fireEvent.change(screen.getByLabelText("Upload file"), { target: { files: [file] } });
+    fireEvent.change(await usable(() => screen.getByLabelText("Upload file")), { target: { files: [file] } });
     await waitFor(async () => {
       const a = (await db.doc("assets/as_1").get()).data() as unknown as AssetDoc;
       expect(a.file).toMatchObject({ fileName: "Backend_Resume.pdf", sizeBytes: 20, contentType: "application/pdf" });
@@ -63,7 +69,7 @@ describe("Assets", () => {
     });
     await screen.findByRole("dialog");
     const docx = new File([new Uint8Array(5)], "cv.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
-    fireEvent.change(screen.getByLabelText("Upload file"), { target: { files: [docx] } });
+    fireEvent.change(await usable(() => screen.getByLabelText("Upload file")), { target: { files: [docx] } });
     expect(await screen.findByText(/Word files are not accepted/)).toBeTruthy();
     expect((await assets.list()).usage.files).toBe(0);
   });
@@ -156,7 +162,7 @@ describe("Assets", () => {
     const realDelete = assets.delete.bind(assets);
     assets.delete = async (id: string) => { recordGoneFirst = !(await db.doc("assets/as_1").get()).exists; return realDelete(id); };
     await screen.findByRole("dialog");
-    fireEvent.click(screen.getByRole("button", { name: "Delete asset" }));
+    fireEvent.click(await usable(() => screen.getByRole("button", { name: "Delete asset" })));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(recordGoneFirst).toBe(true));
   });

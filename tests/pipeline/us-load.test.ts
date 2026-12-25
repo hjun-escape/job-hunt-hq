@@ -36,13 +36,13 @@ const lcaRow: Record<string, string> = {
   CASE_STATUS: "Certified", DECISION_DATE: "2026-03-15", VISA_CLASS: "H-1B", JOB_TITLE: "Software Engineer",
   SOC_CODE: "15-1252", TOTAL_WORKER_POSITIONS: "1", NEW_EMPLOYMENT: "1", CONTINUED_EMPLOYMENT: "0",
   CHANGE_PREVIOUS_EMPLOYMENT: "0", NEW_CONCURRENT_EMPLOYMENT: "0", CHANGE_EMPLOYER: "0", AMENDED_PETITION: "0",
-  EMPLOYER_NAME: "Acme Software Inc", TRADE_NAME_DBA: "", EMPLOYER_STATE: "WA", EMPLOYER_FEIN: "98-7654321",
+  EMPLOYER_NAME: "Acme Software Inc", TRADE_NAME_DBA: "", EMPLOYER_STATE: "WA", EMPLOYER_FEIN: "00-7654321",
   WORKSITE_COUNTY: "KING", WORKSITE_STATE: "WA", WORKSITE_POSTAL_CODE: "98101", WAGE_RATE_OF_PAY_FROM: "150000",
   WAGE_UNIT_OF_PAY: "Year", PW_WAGE_LEVEL: "II",
 };
 const permRow: Record<string, string> = {
   CASE_STATUS: "Certified", DECISION_DATE: "2025-11-20", EMP_BUSINESS_NAME: "Acme Software Inc",
-  EMP_TRADE_NAME: "", EMP_FEIN: "987654321", EMP_STATE: "WA", JOB_TITLE: "Software Engineer",
+  EMP_TRADE_NAME: "", EMP_FEIN: "007654321", EMP_STATE: "WA", JOB_TITLE: "Software Engineer",
   PWD_SOC_CODE: "15-1252", JOB_OPP_WAGE_FROM: "70", JOB_OPP_WAGE_PER: "Hour", PRIMARY_WORKSITE_COUNTY: "KING",
   PRIMARY_WORKSITE_STATE: "WA", PRIMARY_WORKSITE_POSTAL_CODE: "98101",
 };
@@ -51,9 +51,9 @@ describe("mapLcaRow", () => {
   it("maps counts, pay, fiscal date, status and FEIN", () => {
     const f = mapLcaRow({ ...lcaRow, TOTAL_WORKER_POSITIONS: "3", NEW_EMPLOYMENT: "2", CHANGE_EMPLOYER: "1",
       CONTINUED_EMPLOYMENT: "0", WAGE_RATE_OF_PAY_FROM: "60", WAGE_UNIT_OF_PAY: "Hour", DECISION_DATE: "2026-03-15",
-      EMPLOYER_FEIN: "12-3456789" }, ctx)!;
+      EMPLOYER_FEIN: "00-1234567" }, ctx)!;
     expect(f).toMatchObject({ program: "lca", year: 2026, month: 6, status: "certified", annualPay: 124800,
-      employer: { fein: "123456789", name: "Acme Software Inc", tradeName: null, state: "WA" },
+      employer: { fein: "001234567", name: "Acme Software Inc", tradeName: null, state: "WA" },
       lca: { workers: 3, newHires: 2, changeEmployer: 1, continuing: 0, level: "II", visaClass: "H-1B" } });
   });
 
@@ -134,6 +134,26 @@ describe("mapLcaRow", () => {
   });
 });
 
+describe("placeholder FEINs", () => {
+  it("reads a placeholder in the FEIN field as no FEIN and keeps the rest of the row, in LCA and PERM", () => {
+    const repeated = [..."0123456789"].map((d) => d.repeat(9));
+    const noLcaFein = mapLcaRow({ ...lcaRow, EMPLOYER_FEIN: "" }, ctx);
+    const noPermFein = mapPermRow({ ...permRow, EMP_FEIN: "" }, ctx);
+    for (const fein of [...repeated, "11-1111111", "123456789", "12-3456789", " 12-3456789 ", "987654321", "98-7654321"]) {
+      expect(mapLcaRow({ ...lcaRow, EMPLOYER_FEIN: fein }, ctx), `lca ${fein}`).toEqual(noLcaFein);
+      expect(mapPermRow({ ...permRow, EMP_FEIN: fein }, ctx), `perm ${fein}`).toEqual(noPermFein);
+    }
+  });
+
+  it("keeps every other FEIN, however odd: only two different digits, a run of digits or an unusual prefix", () => {
+    for (const fein of ["00-0000001", "07-0707070", "00-7777777", "09-8765432", "00-1234567"]) {
+      const digits = fein.replace("-", "");
+      expect(mapLcaRow({ ...lcaRow, EMPLOYER_FEIN: fein }, ctx)!.employer.fein, `lca ${fein}`).toBe(digits);
+      expect(mapPermRow({ ...permRow, EMP_FEIN: digits }, ctx)!.employer.fein, `perm ${fein}`).toBe(digits);
+    }
+  });
+});
+
 describe("filed-name cleaning (R34 emails, R35 FEIN-shaped numbers)", () => {
   it("blanks a trade name holding an email", () => {
     expect(mapLcaRow({ ...lcaRow, TRADE_NAME_DBA: "hr@acme.example" }, ctx)!.employer.tradeName).toBeNull();
@@ -148,7 +168,7 @@ describe("filed-name cleaning (R34 emails, R35 FEIN-shaped numbers)", () => {
   it("removes FEIN-shaped numbers from the employer name and trims what is left, keeping the FEIN field", () => {
     const f = mapLcaRow({ ...lcaRow, EMPLOYER_NAME: "ACME INC 12-3456789" }, ctx)!;
     expect(f.employer.name).toBe("ACME INC");
-    expect(f.employer.fein).toBe("987654321");
+    expect(f.employer.fein).toBe("007654321");
     expect(mapLcaRow({ ...lcaRow, EMPLOYER_NAME: "ACME INC - 12-3456789" }, ctx)!.employer.name).toBe("ACME INC");
     expect(mapLcaRow({ ...lcaRow, EMPLOYER_NAME: "123456789 ACME INC" }, ctx)!.employer.name).toBe("ACME INC");
     expect(mapLcaRow({ ...lcaRow, EMPLOYER_NAME: "ACME (12-3456789) INC" }, ctx)!.employer.name).toBe("ACME INC");
@@ -238,7 +258,7 @@ describe("mapPermRow", () => {
   it("maps a PERM row without an lca block", () => {
     const f = mapPermRow(permRow, ctx)!;
     expect(f).toMatchObject({ program: "perm", status: "certified", year: 2026, month: 2, annualPay: 145600,
-      employer: { fein: "987654321" }, place: { metro: "cbsa:42660", region: "US-WA" } });
+      employer: { fein: "007654321" }, place: { metro: "cbsa:42660", region: "US-WA" } });
     expect(f.lca).toBeUndefined();
   });
 

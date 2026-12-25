@@ -103,7 +103,7 @@ The tables in `data/reference/*.csv` are committed and refreshed by hand, rarely
 | `npm run dataset:build -- --out site --live <meta url>` | Build `site/`, write summaries, write `build-problems.md` and exit 1 on any failure. Leave out `--live` for a first build. |
 | `npm run dataset:validate` | Check the hand-written profiles. |
 | `npm run dataset:recheck -- --store <copy of data/fingerprints.json> --issue-body <file>` | Dry-run the weekly re-check: reads and writes the copy, never the committed store, and writes the issue body to `<file>`. |
-| `npm run dataset:find -- "<name>"` | Look up how a company name appears in the filings. |
+| `npm run dataset:find -- "<name>"` | Look up how a company name appears in the filings. A blank FEIN means the filer gave none or typed a placeholder (one digit nine times, 123456789 or 987654321); the build treats both as no FEIN, so only `usNames` can match those filings to a profile. |
 | `npm run dataset:reference` | Rebuild reference tables from downloaded sources. |
 
 ## Time

@@ -1,10 +1,12 @@
 // @vitest-environment node
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnerResult } from "../../pipeline/aggregate/accumulate";
 import { buildEntityMap, ownerForCa, ownerForUs } from "../../pipeline/match/entities";
 import { buildReport } from "../../pipeline/match/report";
 import { aggregateCa, aggregateUs, formatCaTable, formatUsTable } from "../../pipeline/cli/find";
 import { caEmployerId, normalizeName, usEmployerId } from "../../pipeline/normalize/names";
+import { loadProfiles } from "../../pipeline/profiles/load";
 import { ProfileSchema, type Profile } from "../../pipeline/schema/profile";
 import type { Sponsorship } from "../../pipeline/schema/published";
 
@@ -66,6 +68,18 @@ describe("entity map", () => {
     expect(ownerForCa(c, map)).toBe(caEmployerId(normalizeName(c.name), "BC"));
     expect(ownerForUs(us({ name: "Google LLC" }), map)).toBe("google.com");
     expect(ownerForCa({ name: "Shopify Inc.", province: "ON" }, map)).toBe("shopify.com");
+  });
+});
+
+describe("the committed profiles", () => {
+  it("Stripe owns both of its Canadian names in Ontario, and no other company with Stripe in its name", async () => {
+    const { profiles } = await loadProfiles(path.join(__dirname, "..", "..", "data", "companies"));
+    const real = buildEntityMap(profiles);
+    expect(real.ca({ name: "Stripe Payments, Canada Ltd.", province: "ON" })).toBe("stripe.com");
+    expect(real.ca({ name: "Stripe Studios Inc.", province: "ON" })).toBeUndefined();
+    expect(real.ca({ name: "Black Stripe Enterprises Ltd.", province: "BC" })).toBeUndefined();
+    expect(real.ca({ name: "Stripe", province: "BC" })).toBeUndefined();
+    expect(real.ca({ name: "Stripe", province: "ON" })).toBe("stripe.com");
   });
 });
 
@@ -148,24 +162,32 @@ describe("buildReport", () => {
 describe("find tables", () => {
   it("aggregates US rows by name, fein and state, certified only", () => {
     const rows = [
-      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "12-3456789", EMPLOYER_STATE: "NY", CASE_STATUS: "Certified" },
-      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "12-3456789", EMPLOYER_STATE: "NY", CASE_STATUS: "Certified - Withdrawn" },
-      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "12-3456789", EMPLOYER_STATE: "NY", CASE_STATUS: "Denied" },
+      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "00-1234567", EMPLOYER_STATE: "NY", CASE_STATUS: "Certified" },
+      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "00-1234567", EMPLOYER_STATE: "NY", CASE_STATUS: "Certified - Withdrawn" },
+      { EMPLOYER_NAME: "Shopify (USA) Inc.", EMPLOYER_FEIN: "00-1234567", EMPLOYER_STATE: "NY", CASE_STATUS: "Denied" },
       { EMPLOYER_NAME: "Shopify Holdings LLC", EMPLOYER_FEIN: "", EMPLOYER_STATE: "CA", CASE_STATUS: "Certified" },
       { EMPLOYER_NAME: "Other Inc", EMPLOYER_FEIN: "", EMPLOYER_STATE: "CA", CASE_STATUS: "Certified" },
     ];
     const t = aggregateUs(rows, "lca", normalizeName("shopify"));
     expect(t).toEqual([
-      { name: "Shopify (USA) Inc.", fein: "123456789", state: "NY", certified: 2 },
+      { name: "Shopify (USA) Inc.", fein: "001234567", state: "NY", certified: 2 },
       { name: "Shopify Holdings LLC", fein: "", state: "CA", certified: 1 },
     ]);
     expect(formatUsTable(t, 1)).not.toContain("Holdings");
   });
   it("aggregates PERM rows with its own columns", () => {
-    const rows = [{ EMP_BUSINESS_NAME: "Shopify Inc", EMP_FEIN: "111111111", EMP_STATE: "TX", CASE_STATUS: "Certified" }];
+    const rows = [{ EMP_BUSINESS_NAME: "Shopify Inc", EMP_FEIN: "001111111", EMP_STATE: "TX", CASE_STATUS: "Certified" }];
     expect(aggregateUs(rows, "perm", "SHOPIFY")).toEqual([
-      { name: "Shopify Inc", fein: "111111111", state: "TX", certified: 1 },
+      { name: "Shopify Inc", fein: "001111111", state: "TX", certified: 1 },
     ]);
+  });
+  it("shows a placeholder FEIN as blank, as the build reads it, so nobody copies one into a profile", () => {
+    const lca = ["12-3456789", "999999999", ""].map((fein) => (
+      { EMPLOYER_NAME: "Shopify Inc", EMPLOYER_FEIN: fein, EMPLOYER_STATE: "TX", CASE_STATUS: "Certified" }
+    ));
+    expect(aggregateUs(lca, "lca", "SHOPIFY")).toEqual([{ name: "Shopify Inc", fein: "", state: "TX", certified: 3 }]);
+    const perm = [{ EMP_BUSINESS_NAME: "Shopify Inc", EMP_FEIN: "987654321", EMP_STATE: "TX", CASE_STATUS: "Certified" }];
+    expect(aggregateUs(perm, "perm", "SHOPIFY")).toEqual([{ name: "Shopify Inc", fein: "", state: "TX", certified: 1 }]);
   });
   it("aggregates Canadian rows by province and stream, never printing the address", () => {
     const rows = [
