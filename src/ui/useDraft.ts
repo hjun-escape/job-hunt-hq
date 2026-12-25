@@ -206,8 +206,11 @@ export function useDraft<T>({ label, draftName = label, stored, save, same = Obj
     return () => latest.current();
   }, []);
 
-  /** The draft by now, which a handler that has just changed it does not have in `draft` yet. */
-  const current = () => state.current.draft;
+  /** The draft by now, for a handler that changes a part of it. `draft` is from the last render. */
+  const current = (): T => {
+    hasTyping();
+    return state.current.draft;
+  };
 
   return { draft, unsaved, current, edit, commit, finish, replace };
 }

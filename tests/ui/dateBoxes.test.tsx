@@ -269,6 +269,18 @@ describe("the other parts of a deadline and an interview time while the date is 
     expect(onTime.mock.calls).toEqual([[makeZoned("2027-02-03T10:00", "America/Vancouver")]]);
   });
 
+  it("a zone picked after the date was erased removes the date, and does not ask to finish it", async () => {
+    const onCommit = vi.fn();
+    render(<DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={onCommit} />);
+    const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
+    box.half("2027-");
+    await box.blur();
+    box.empty();
+    fireEvent.change(zoneBox("Deadline timezone"), { target: { value: "America/Vancouver" } });
+    expect(onCommit.mock.calls).toEqual([[undefined]]);
+    expect(screen.queryByText(FINISH)).toBeNull();
+  });
+
   it("Clear empties the box, which a browser does only when it is told to", () => {
     render(<DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={vi.fn()} />);
     const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
