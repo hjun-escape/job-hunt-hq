@@ -225,7 +225,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
 - It can look up public pages and open a Claude session for jobs you chose. It cannot send an application.
-- It answers only in the Claude app on this Mac, when the tracker is open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
+- It works in the Claude app on the computer where it is installed. We have seen it work with the tracker open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
 - We do not promise that a tracker with the helper can be shared by a link that anyone can open.
 - It cannot tell which page is calling. Any page that names it may use the lookups without a question.
 - Claude in your other sessions can see its tools too. The one that starts a session is marked so that Claude Code asks every time before it uses it. An ordinary chat may not ask. Either way a start only opens a session that waits for you.
@@ -234,7 +234,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 - Whoever you let **edit** the tracker can change the page itself, and so use the helper as you. Give edit rights only to someone you would trust with that.
 - Each filled form uses your Claude plan. Lookups do not.
 
-`start_fill` carries the marker that makes Claude Code ask every time, for the fourth point.
+`start_fill` carries the marker that makes Claude Code ask every time, for the point about your other sessions.
 
 ### Removing it
 
@@ -308,7 +308,7 @@ Anthropic's public page still says that a published page cannot call local serve
 
 1. **The test.** Done on 2026-12-25.
 2. **Without the helper:** the line for recurring jobs with the text that makes a job write its record, and "Copy for Claude" once the form filling skill can take a list.
-3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. Its first step settles the two points the test left open: whether it answers from the Artifacts list, and whether the page may ask `status` by itself when it opens. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
+3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. Its first step settles two points the test left open: whether it answers from the Artifacts list, and whether the page may ask `status` by itself when it opens. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
 4. **Helper 2:** `start_fill` and the way back, after the form filling skill has passed a small real batch. Everyone installs the new file and publishes the tracker again.
 
 Buttons go in after the dashboard's new look and the lost-typing fix, since both change the same pages.
