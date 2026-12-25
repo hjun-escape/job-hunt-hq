@@ -110,6 +110,36 @@ describe("ApplicationDetail", () => {
     }
   });
 
+  it("takes no text once storage has become unavailable, on any of its tabs", async () => {
+    const db = createFakeDb();
+    await db.doc("settings/main").set(defaultSettings("America/Toronto", NOW) as unknown as Record<string, unknown>);
+    await db.doc("applications/app_1").set(
+      buildApplication({ companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "rejected" }, "app_1", NOW) as unknown as Record<string, unknown>,
+    );
+    let end: (e: DbError) => void = () => {};
+    const ending = {
+      ...db,
+      collection: (path: string) => {
+        const real = db.collection(path);
+        return { ...real, onSnapshot: (next: (s: QuerySnapshot) => void, error?: (e: DbError) => void) => { if (path === "contacts" && error) end = error; return real.onSnapshot(next, error); } };
+      },
+    } as unknown as DB;
+    window.location.hash = "#/applications/app_1";
+    render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(ending) }} />);
+    await screen.findByRole("dialog");
+    const panel = () => document.querySelector("[role=tabpanel]") as HTMLElement;
+    const open = () => [...panel().querySelectorAll<HTMLInputElement>("input, textarea, select, .rating-dot")].filter((box) => !box.disabled).map((box) => box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"));
+    expect(open()).toContain("Team");
+    // Twice: the app subscribes once more before it gives up.
+    act(() => { end({ code: "revoked", message: "gone" }); end({ code: "revoked", message: "gone" }); });
+    expect(open()).toEqual([]);
+    for (const tab of ["Activity", "Notes"]) {
+      fireEvent.click(screen.getByText(tab, { selector: "[role=tab]" }));
+      expect(panel().querySelectorAll("input, textarea")).toHaveLength(1);
+      expect(open()).toEqual([]);
+    }
+  });
+
   it("wires tabs to panels and moves between them with arrow keys", async () => {
     await open(); // the file's existing helper: seeds an application and opens its detail on the Overview tab
     const overview = screen.getByRole("tab", { name: "Overview" });

@@ -1,13 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { DateTime } from "luxon";
 import {
-  isValidZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
+  completeYear, isValidZone, usableZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
 } from "../../src/domain/dates";
 
 describe("zones and conversion", () => {
   it("validates IANA zones", () => {
     expect(isValidZone("Asia/Seoul")).toBe(true);
     expect(isValidZone("Mars/Olympus")).toBe(false);
+  });
+  it("uses the home zone for one Luxon does not know, and the browser's for an unknown home zone", () => {
+    expect(usableZone("Asia/Seoul", "America/Toronto")).toBe("Asia/Seoul");
+    expect(usableZone("PST", "America/Toronto")).toBe("PST");
+    for (const unknown of ["KST", "", undefined, null, 9, {}]) expect(usableZone(unknown, "America/Toronto")).toBe("America/Toronto");
+    expect(usableZone("KST", "Home")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
   it("converts a Seoul local time to UTC", () => {
     expect(localToUtcIso("2026-09-20T14:00", "Asia/Seoul")).toBe("2026-09-20T05:00:00.000Z");
@@ -40,11 +46,22 @@ describe("formatForHome", () => {
     const r = formatForHome({ at: "2026-09-20T05:00:00.000Z", tz: "Asia/Seoul" }, "Asia/Seoul");
     expect(r.source).toBeNull();
   });
+  it("shows a time stored with an unknown zone in the home zone", () => {
+    expect(formatForHome({ at: "2026-09-20T05:00:00.000Z", tz: "KST" }, "America/Toronto")).toEqual({ home: "2026-09-20 (Sun) 01:00 EDT", source: null });
+    expect(formatForHome({ at: "2026-09-20T14:59:59.999Z", tz: "KST", dateOnly: true }, "America/Toronto")).toEqual({ home: "2026-09-20 (Sun)", source: null });
+  });
   it("never shifts a date-only deadline", () => {
     const r = formatForHome({ at: "2026-09-20T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }, "America/Toronto");
     expect(r.home).toContain("2026-09-20");
     expect(r.home).not.toMatch(/\d{2}:\d{2}/);
     expect(r.source).toBeNull();
+  });
+});
+
+describe("completeYear", () => {
+  it("takes a year of two digits for one of this century, and leaves every other text alone", () => {
+    expect(["0010-01-02", "0027-02-03T10:00", "0099-12-31"].map(completeYear)).toEqual(["2010-01-02", "2027-02-03T10:00", "2099-12-31"]);
+    for (const text of ["", "0001-01-02", "0009-01-02", "0100-01-02", "0999-01-02", "2027-02-03", "12/20/2026"]) expect(completeYear(text)).toBe(text);
   });
 });
 

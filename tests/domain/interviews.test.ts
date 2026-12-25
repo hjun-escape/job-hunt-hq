@@ -18,6 +18,13 @@ describe("bucketFor", () => {
     expect(bucketFor(z("2026-10-01T15:00:00.000Z"), "America/Toronto", now)).toBe("later");
     expect(bucketFor(undefined, "America/Toronto", now)).toBe("unscheduled");
   });
+
+  it("still tells past from coming when the home time zone is unknown", () => {
+    // Weeks apart, so that the browser's own zone, which stands in, cannot change the answer.
+    expect(bucketFor(z("2026-08-01T15:00:00.000Z"), "KST", now)).toBe("past");
+    expect(bucketFor(z("2026-10-01T15:00:00.000Z"), "KST", now)).toBe("later");
+    expect(bucketFor(z("2026-09-15T15:00:00.000Z"), "KST", now)).toBe("nextWeek");
+  });
 });
 
 describe("groupInterviews / roundsFor / formatSlot", () => {
@@ -37,6 +44,9 @@ describe("groupInterviews / roundsFor / formatSlot", () => {
   it("lists an application's rounds scheduled first, then unscheduled", () => {
     expect(roundsFor("app_1", ivs).map((i) => i.id)).toEqual(["iv_past", "iv_today", "iv_next"]);
     expect(roundsFor("app_2", ivs).map((i) => i.id)).toEqual(["iv_none"]);
+    const later = buildInterview({ applicationId: "app_1", roundTypeId: "oa" }, "iv_later", "2026-09-13T00:00:00.000Z");
+    const unread = buildInterview({ applicationId: "app_1", roundTypeId: "oa", scheduledAt: z("TBD") }, "iv_unread", "2026-09-12T00:00:00.000Z");
+    expect(roundsFor("app_1", [later, unread, ...ivs]).map((i) => i.id)).toEqual(["iv_past", "iv_today", "iv_next", "iv_unread", "iv_later"]);
   });
   it("formats a slot in the home zone with the source zone when different", () => {
     expect(formatSlot(z("2026-09-15T05:00:00.000Z", "Asia/Seoul"), "America/Toronto")).toMatch(/2026-09-15 .*01:00.*14:00.*there/);

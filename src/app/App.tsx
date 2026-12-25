@@ -8,11 +8,13 @@ import { createStore } from "../store/store";
 import { startSync, type SyncHandle } from "../store/sync";
 import { ConfirmProvider } from "../ui/Confirm";
 import { ToastProvider } from "../ui/Toast";
+import { createUnsent, UnsentContext } from "../ui/useUnsent";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Shell } from "./Shell";
 
 export function App({ capabilities }: { capabilities: Capabilities }) {
   const [services, setServices] = useState<AppServices | null>(null);
+  const [unsent] = useState(createUnsent);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,9 +45,11 @@ export function App({ capabilities }: { capabilities: Capabilities }) {
     <AppContext.Provider value={services}>
       <ToastProvider>
         <ConfirmProvider>
-          <ErrorBoundary>
-            <Shell />
-          </ErrorBoundary>
+          <UnsentContext value={unsent}>
+            <ErrorBoundary>
+              <Shell />
+            </ErrorBoundary>
+          </UnsentContext>
         </ConfirmProvider>
       </ToastProvider>
     </AppContext.Provider>

@@ -33,7 +33,7 @@ export function WorkAuthSection({ countryId, countryLabel, save }: Props) {
       <div className="grid-3">
         <TextField label={`${countryLabel} work status`} value={auth.status} onCommit={(v) => patch({ status: v.trim() })} placeholder="Citizen, PR, PGWP, H-1B, F-4…" disabled={ro} />
         <TextField label={`${countryLabel} permit type`} value={auth.permitType ?? ""} onCommit={(v) => patch({ permitType: opt(v) })} disabled={ro} />
-        <DateField label={`${countryLabel} permit expires`} value={auth.expiresAt ?? ""} onCommit={(v) => void patch({ expiresAt: opt(v) })} disabled={ro} />
+        <DateField label={`${countryLabel} permit expires`} value={auth.expiresAt ?? ""} onCommit={(v) => patch({ expiresAt: opt(v) })} disabled={ro} />
       </div>
       <TriStateField label={`${countryLabel} sponsorship needed`} value={auth.needsSponsorship} onChange={(v) => void patch({ needsSponsorship: v })} disabled={ro} />
       <TextArea label={`${countryLabel} form sentence`} rows={2} value={auth.formSentence} onCommit={(v) => patch({ formSentence: v.trim() })} placeholder="The one sentence you paste into application forms about your authorization" disabled={ro} />

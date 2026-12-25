@@ -17,7 +17,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const iv = state.interviews[id];
   if (!iv) return <Drawer open title="Round not found" onClose={onClose}><p className="muted">This interview round no longer exists.</p></Drawer>;
@@ -34,7 +34,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
   const roundLabel = pl.roundTypes.find((r) => r.id === iv.roundTypeId)?.label ?? iv.roundTypeId;
   const remove = async () => {
     const ok = await confirm({ title: `Delete this ${roundLabel} round?`, message: "Its notes and checklist are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("interviews", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("interviews", id)))) onClose();
   };
   return (
     <Drawer open wide onClose={onClose}
@@ -44,7 +44,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
         <SelectField label="Round type" value={iv.roundTypeId} options={pl.roundTypes} onChange={(v) => { if (v) void patch({ roundTypeId: v }); }} allowEmpty={false} disabled={ro} />
         <SelectField label="Format" value={iv.format} options={FORMATS} onChange={(v) => { if (v) void patch({ format: v as Interview["format"] }); }} allowEmpty={false} disabled={ro} />
       </div>
-      <ZonedTimeField label="Scheduled" value={iv.scheduledAt} homeTz={settings.homeTz} onCommit={(v) => void patch({ scheduledAt: v })} disabled={ro} />
+      <ZonedTimeField label="Scheduled" value={iv.scheduledAt} homeTz={settings.homeTz} onCommit={(v) => patch({ scheduledAt: v })} disabled={ro} />
       <p className="muted">{formatSlot(iv.scheduledAt, settings.homeTz)}</p>
       <div className="grid-3">
         <NumberField label="Duration (minutes)" value={iv.durationMin ?? null} min={5} step={5} onCommit={(v) => patch({ durationMin: v ?? undefined })} disabled={ro} />
@@ -53,7 +53,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
       </div>
       <MultiPick label="Interviewers" options={contacts} value={iv.interviewerContactIds} onChange={(fn) => void patch((cur) => ({ interviewerContactIds: fn(cur.interviewerContactIds) }))} disabled={ro} />
       <TextField label="Other interviewer names" value={iv.interviewerNames ?? ""} onCommit={(v) => patch({ interviewerNames: opt(v) })} placeholder="Names not in Contacts" disabled={ro} />
-      <ChecklistEditor items={iv.prepChecklist} onChange={(fn) => void patch((cur) => ({ prepChecklist: fn(cur.prepChecklist) }))} disabled={ro} />
+      <ChecklistEditor items={iv.prepChecklist} onChange={(fn) => patch((cur) => ({ prepChecklist: fn(cur.prepChecklist) }))} disabled={ro} />
 
       <div className="section">
         <h3>Afterwards</h3>
@@ -61,7 +61,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
         <div className="grid-3">
           <RatingField label="Self rating" value={iv.selfRating} onChange={(v) => void patch({ selfRating: v as Rating | null })} disabled={ro} />
           <SelectField label="Outcome" value={iv.outcome} options={OUTCOMES} onChange={(v) => { if (v) void patch({ outcome: v as Interview["outcome"] }); }} allowEmpty={false} disabled={ro} />
-          <DateField label="Thank-you sent on" value={iv.thankYouSentAt ?? ""} onCommit={(v) => void patch({ thankYouSentAt: opt(v) })} disabled={ro} />
+          <DateField label="Thank-you sent on" value={iv.thankYouSentAt ?? ""} onCommit={(v) => patch({ thankYouSentAt: opt(v) })} disabled={ro} />
         </div>
       </div>
       <TextArea label="Notes" rows={5} value={iv.notes} onCommit={(v) => patch({ notes: v })} disabled={ro} />

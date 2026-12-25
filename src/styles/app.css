@@ -16,7 +16,7 @@ a { color: var(--accent); }
 .main { padding: 20px 24px; min-width: 0; }
 .boot { padding: 40px; color: var(--text-muted); }
 .empty { padding: 40px; color: var(--text-muted); text-align: center; }
-.banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; }
+.banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; overflow-wrap: anywhere; }
 .banner-warn { background: var(--chip-amber); color: var(--chip-amber-text); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
@@ -24,6 +24,8 @@ a { color: var(--accent); }
 .card-value { font-size: 24px; font-weight: 600; }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
 .toast { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius); padding: 10px 14px; max-width: 360px; }
+.toast p { margin: 0; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; } /* it may give back a long text */
+.toast .row { margin-top: 8px; }
 .toast-error { border-color: var(--danger); }
 .toast-success { border-color: var(--ok); }
 /* controls */
@@ -36,9 +38,12 @@ textarea { resize: vertical; }
 .btn.danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
 .field-label { font-size: 12px; color: var(--text-muted); }
 .field-hint { font-size: 12px; color: var(--text-muted); }
+/* Stands in the margin under its field and takes no room: its height and margins make up for each other and the gap,
+   and a width of 0 widens no column. */
+.field-note { width: 0; min-width: 100%; height: 16px; margin: -3px 0 -17px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 16px; }
 .muted { color: var(--text-muted); }
@@ -65,6 +70,8 @@ textarea { resize: vertical; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .table { width: 100%; border-collapse: collapse; }
 .table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table .field { margin-bottom: 8px; }
+.table input[type="number"] { width: 70px; }
 .table th { font-size: 12px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
 .th-sort { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; }
 .table tr.clickable { cursor: pointer; }
@@ -108,8 +115,10 @@ textarea { resize: vertical; }
 .checklist .done { text-decoration: line-through; color: var(--text-muted); }
 .rows-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .rows-row .btn { margin-top: 20px; }
+.rows > .banner { margin: 8px 0; }
 .zoned-row > input { flex: 2 1 180px; }
 .zoned-row > select { flex: 2 1 170px; }
+.zoned-row + .field-hint { min-height: 1.45em; } /* there also when empty, so that nothing moves when it fills */
 /* dashboard */
 .dashboard-grid { gap: 14px; align-items: start; }
 .agenda { list-style: none; padding: 0; margin: 0; }
@@ -145,7 +154,7 @@ textarea { resize: vertical; }
 .ai-panel legend { padding: 0 4px; }
 .ai-panel h4 { margin: 10px 0 4px; }
 .url-field { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
-.url-open { margin-bottom: 12px; }
+.url-open { margin-bottom: 16px; }
 /* Mobile: the bottom nav is fixed at z-index 40; drawers must sit above it and leave room for it. Kept last so it wins the cascade. */
 @media (max-width: 720px) {
   .shell { grid-template-columns: 1fr; }
@@ -155,6 +164,8 @@ textarea { resize: vertical; }
   .main { padding: 14px; padding-bottom: 72px; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .drawer-backdrop { z-index: 45; }
+  .toasts { bottom: 72px; } /* one that stays must not cover the nav */
+  .zoned-row + .field-hint { min-height: 2.9em; } /* a time in two zones takes two lines */
   .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .slot { grid-template-columns: 1fr; }
   .funnel-row { grid-template-columns: 1fr; gap: 2px; }

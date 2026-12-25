@@ -1,3 +1,4 @@
+import { compareDates } from "./dates";
 import { priorityScore } from "./scoring";
 import type { Application, Settings, StatusEntry } from "./types";
 
@@ -17,6 +18,6 @@ export function kanbanColumns(apps: Application[], settings: Settings, includeCl
   const rank = (a: Application) => priorityScore(a, settings.priorityWeights) ?? -1;
   return statuses.map((status) => ({
     status,
-    apps: apps.filter((a) => a.statusId === status.id).sort((x, y) => rank(y) - rank(x) || y.updatedAt.localeCompare(x.updatedAt)),
+    apps: apps.filter((a) => a.statusId === status.id).sort((x, y) => rank(y) - rank(x) || compareDates(y.updatedAt, x.updatedAt)),
   }));
 }

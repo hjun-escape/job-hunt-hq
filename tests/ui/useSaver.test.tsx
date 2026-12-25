@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import { ToastProvider } from "../../src/ui/Toast";
-import { useSaver } from "../../src/ui/useSaver";
+import { NothingSaved, useSaver } from "../../src/ui/useSaver";
 
 let latestRun: ((fn: () => Promise<unknown>) => Promise<boolean>) | null = null;
 
@@ -26,6 +26,15 @@ describe("useSaver", () => {
     expect(screen.getByTestId("status").textContent).toBe("failed");
     await act(async () => { vi.advanceTimersByTime(2000); });
     expect(screen.getByTestId("status").textContent).toBe("failed");
+  });
+
+  it("shows neither a success nor a failure when nothing was left to save", async () => {
+    const { container } = render(<ToastProvider><Harness /></ToastProvider>);
+    let saved = true;
+    await act(async () => { saved = await latestRun!(async () => { throw new NothingSaved(); }); });
+    expect(saved).toBe(false);
+    expect(screen.getByTestId("status").textContent).toBe("idle");
+    expect(container.querySelector(".toast")).toBeNull();
   });
 
   it("returns to idle after a success", async () => {

@@ -1,13 +1,14 @@
-import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { formatBytes } from "../../domain/assets";
+import { formatDay } from "../../domain/dates";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { AssetEditor } from "./AssetEditor";
 
@@ -19,8 +20,8 @@ export function AssetsPage({ parts }: PageProps) {
   const sort = useSort("updated", "desc");
   const kinds = settings.pickLists.assetKinds;
   const openKinds = kinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useState(openKinds[0]?.id ?? "");
-  const [newName, setNewName] = useState("");
+  const [newName, setNewName, sendNewName] = useUnsent("new asset name", "");
+  const [newKind, setNewKind] = useUnsentChoice("new asset kind", newName, openKinds);
   const all = Object.values(state.assets);
   const usedBy = (id: string) => Object.values(state.applications).filter((a) => a.resumeAssetId === id || a.coverLetterAssetId === id).length;
   const countryLabel = (id: string) => settings.pickLists.countries.find((c) => c.id === id)?.label ?? id;
@@ -30,16 +31,14 @@ export function AssetsPage({ parts }: PageProps) {
     { key: "targets", header: "Targets", render: (a) => <span className="row">{a.targetCountryIds.map((c) => <Chip key={c}>{countryLabel(c)}</Chip>)}</span> },
     { key: "file", header: "File", render: (a) => (a.file ? <span>{a.file.fileName} <span className="muted">({formatBytes(a.file.sizeBytes)})</span></span> : <span className="muted">no file</span>), sortValue: (a) => a.file?.fileName ?? null },
     { key: "used", header: "Used by", align: "right", render: (a) => usedBy(a.id), sortValue: (a) => usedBy(a.id) },
-    { key: "updated", header: "Updated", render: (a) => a.updatedAt.slice(0, 10), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
   ];
   const create = () => {
-    const name = newName.trim();
-    if (!name || !newKind) return;
-    void run(async () => {
-      const a = await repo.createAsset({ kindId: newKind, name });
-      setNewName("");
+    if (!newName.trim() || !newKind) return;
+    sendNewName((name) => run(async () => {
+      const a = await repo.createAsset({ kindId: newKind, name: name.trim() });
       navigate(`/assets/${a.id}`);
-    });
+    }));
   };
   const groups = kinds.filter((k) => all.some((a) => a.kindId === k.id));
   const orphans = all.filter((a) => !kinds.some((k) => k.id === a.kindId));
@@ -50,7 +49,7 @@ export function AssetsPage({ parts }: PageProps) {
         <label className="field"><span className="field-label">New asset kind</span>
           <select value={newKind} onChange={(e) => setNewKind(e.target.value)}>{openKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
         </label>
-        <label className="field"><span className="field-label">New asset name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Backend resume, Korean 이력서, …" onKeyDown={(e) => { if (e.key === "Enter") create(); }} /></label>
+        <label className="field"><span className="field-label">New asset name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Backend resume, Korean 이력서, …" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add asset</button>
       </div>
       {all.length === 0 ? <p className="empty">No assets yet. Add a resume version to get started; upload its PDF from the editor.</p> : null}
@@ -61,7 +60,7 @@ export function AssetsPage({ parts }: PageProps) {
         </div>
       ))}
       {orphans.length ? <div className="section"><h2>Other</h2><Table rows={orphans} columns={columns} onRowClick={(a) => navigate(`/assets/${a.id}`)} selectedId={parts[0]} /></div> : null}
-      {parts[0] ? <AssetEditor id={parts[0]} onClose={() => navigate("/assets")} /> : null}
+      {parts[0] ? <AssetEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/assets")} /> : null}
     </section>
   );
 }

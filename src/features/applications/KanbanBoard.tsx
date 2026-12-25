@@ -65,7 +65,7 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
                   <div>{a.title}</div>
                   <div className="row" style={{ marginTop: 4 }}>
                     {a.tier ? <Chip color="blue">{a.tier}</Chip> : null}
-                    {a.deadline && deadline ? <Chip color={URGENCY_COLOR[urgency(daysUntil(a.deadline.at, settings.homeTz))]} title={deadline.source ?? undefined}>{deadline.home}</Chip> : null}
+                    {a.deadline && deadline?.home ? <Chip color={URGENCY_COLOR[urgency(daysUntil(a.deadline.at, settings.homeTz))]} title={deadline.source ?? undefined}>{deadline.home}</Chip> : null}
                   </div>
                   <select className="kanban-move" aria-label={`Move ${label(a)} to`} value={a.statusId} disabled={repo.readOnly}
                     onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => move(a.id, e.target.value)}>

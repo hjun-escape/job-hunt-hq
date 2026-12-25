@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { profileSummary } from "../../src/capabilities/ai";
 import { defaultProfile } from "../../src/domain/defaults";
 import { profileSectionText } from "../../src/domain/profile";
 
@@ -14,5 +15,11 @@ describe("profileSectionText", () => {
     expect(profileSectionText(p, "education")).toBe("UofT — BSc, CS (2019-09 – 2023-05), GPA 3.8");
     expect(profileSectionText(p, "employment")).toBe("Analytical Engines — Founder (2023-06 – present)\nBuilt the platform.");
     expect(profileSectionText(p, "links")).toBe("GitHub: https://github.com/x");
+  });
+  it("leaves out what is no row", () => {
+    const odd = ["text", 1, null] as never[];
+    const mixed = { ...p, phones: [...odd, ...p.phones], links: [...odd, ...p.links], education: [...odd, ...p.education], employment: [...odd, ...p.employment] };
+    for (const section of ["identity", "education", "employment", "links"] as const) expect(profileSectionText(mixed, section)).toBe(profileSectionText(p, section));
+    expect(profileSummary(mixed)).toBe(profileSummary(p));
   });
 });

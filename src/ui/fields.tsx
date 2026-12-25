@@ -1,72 +1,57 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { rawDate } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
+import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
+import { boxDate, useDateDraft } from "./useDateDraft";
+import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
+import { isEnter, useUnsentHere } from "./useUnsent";
 
-/** What a field's `onCommit` may return: nothing/`true` means "saved, keep the draft",
- * `false` (or a rejected promise) means "the save failed, revert to the last committed value"
- * so Enter/blur is not a no-op the next time the caller tries the same edit. */
-type CommitOutcome = void | boolean | Promise<boolean | void>;
+/** A hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
+export const Note = ({ text }: { text?: string }) => (text ? <span className="field-hint field-note" title={text}>{text}</span> : null);
 
-function isPromiseLike(v: unknown): v is Promise<boolean | void> {
-  return !!v && typeof (v as { then?: unknown }).then === "function";
-}
-
-/** Calls `revert` when `outcome` is (or resolves/rejects to) a failure. */
-function afterCommit(outcome: CommitOutcome, revert: () => void): void {
-  if (isPromiseLike(outcome)) {
-    outcome.then((ok) => {
-      if (ok === false) revert();
-    }, revert);
-    return;
-  }
-  if (outcome === false) revert();
-}
-
-export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
+/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. */
+export function Field({ label, children, hint, note, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; note?: string; htmlFor?: string; inTable?: boolean }) {
   return (
     <div className="field">
-      <label className="field-label" htmlFor={htmlFor}>{label}</label>
+      {inTable ? null : <label className="field-label" htmlFor={htmlFor}>{label}</label>}
       {children}
       {hint ? <span className="field-hint">{hint}</span> : null}
+      <Note text={note} />
     </div>
   );
 }
 
+/** Says what is stored when the box shows something else, which is then nothing. */
+const storedAs = (stored: string, shown: string) => (stored === shown ? undefined : `Stored as "${stored}", which this box cannot show.`);
+
 interface TextProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: string;
   onCommit: (value: string) => CommitOutcome;
   placeholder?: string;
   type?: "text" | "url" | "email";
   disabled?: boolean;
+  /** See `Field`. */
+  inTable?: boolean;
 }
-export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
+export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled, inTable }: TextProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  const last = useRef(value); // last committed value: Enter then blur commits once
-  useEffect(() => {
-    setDraft(value);
-    last.current = value;
-  }, [value]);
-  const commit = () => {
-    if (draft === last.current) return;
-    last.current = draft;
-    afterCommit(onCommit(draft), () => {
-      last.current = value;
-      setDraft(value);
-    });
-  };
+  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
       <input
         id={id}
+        aria-label={inTable ? label : undefined}
         type={type}
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
+        onChange={(e) => edit(e.target.value)}
+        onBlur={finish}
         onKeyDown={(e) => {
-          if (e.key === "Enter") commit();
+          if (e.key === "Enter") finish();
         }}
       />
     </Field>
@@ -75,11 +60,12 @@ export function TextField({ label, value, onCommit, placeholder, type = "text", 
 
 const SAFE_URL = /^https?:\/\//i;
 /** A url TextField plus an "Open <label>" link, shown only for http(s) values. */
-export function UrlField({ label, value, onCommit, placeholder, disabled }: Omit<TextProps, "type">) {
+export function UrlField(props: Omit<TextProps, "type">) {
+  const { label, value } = props;
   const safe = SAFE_URL.test(value.trim());
   return (
     <div className="url-field">
-      <TextField label={label} value={value} onCommit={onCommit} placeholder={placeholder} type="url" disabled={disabled} />
+      <TextField {...props} type="url" />
       {safe ? <a className="btn ghost url-open" href={value.trim()} target="_blank" rel="noreferrer" aria-label={`Open ${label}`}>Open</a> : null}
     </div>
   );
@@ -95,29 +81,17 @@ interface TextAreaProps {
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  const last = useRef(value);
-  useEffect(() => {
-    setDraft(value);
-    last.current = value;
-  }, [value]);
+  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined}>
       <textarea
         id={id}
         rows={rows}
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          if (draft === last.current) return;
-          last.current = draft;
-          afterCommit(onCommit(draft), () => {
-            last.current = value;
-            setDraft(value);
-          });
-        }}
+        onChange={(e) => edit(e.target.value)}
+        onBlur={finish}
       />
     </Field>
   );
@@ -131,31 +105,33 @@ interface NumberProps {
   max?: number;
   step?: number;
   disabled?: boolean;
+  /** See `Field`. */
+  inTable?: boolean;
 }
-export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
+/** NaN for a half-typed number. */
+const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
+/** `text` if a number box can show it, else "". An import can have stored "30 days" there. As for a date, the
+ * field then takes "" for stored, so that an empty box is no change and only a new number is one. */
+const boxNumber = (text: string): string => (/^-?(\d+|\d*\.\d+)(e[-+]?\d+)?$/i.test(text) && Number.isFinite(Number(text)) ? text : "");
+export function NumberField({ label, value, onCommit, min, max, step, disabled, inTable }: NumberProps) {
   const id = useId();
-  const [draft, setDraft] = useState(value == null ? "" : String(value));
-  const last = useRef<number | null>(value);
-  useEffect(() => {
-    setDraft(value == null ? "" : String(value));
-    last.current = value;
-  }, [value]);
-  const commit = () => {
-    const trimmed = draft.trim();
-    const next = trimmed === "" ? null : Number(trimmed);
-    if (next !== null && Number.isNaN(next)) return;
-    if (next === last.current) return;
-    last.current = next;
-    afterCommit(onCommit(next), () => {
-      last.current = value;
-      setDraft(value == null ? "" : String(value));
-    });
-  };
+  const box = useRef<HTMLInputElement>(null);
+  const stored = rawDate(value);
+  const shown = boxNumber(stored);
+  const { draft, unsaved, edit, finish } = useDraft({
+    label,
+    stored: shown,
+    onScreen: (last) => lookAgain(box.current, last),
+    same: (a, b) => Object.is(toNumber(a), toNumber(b)),
+    // An empty box is no reason to remove what it cannot show, also when that was stored only just now.
+    isUnfinished: (text) => Number.isNaN(toNumber(text)) || (text === "" && stored !== shown),
+    save: (text) => onCommit(toNumber(text)),
+  });
   return (
-    <Field label={label} htmlFor={id}>
-      <input id={id} type="number" inputMode="decimal" value={draft} min={min} max={max} step={step} disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-        onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+    <Field label={label} htmlFor={id} note={!unsaved ? storedAs(stored, shown) : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
+      <input ref={box} id={id} aria-label={inTable ? label : undefined} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
+        onChange={(e) => edit(readBox(e.target))} onBlur={finish}
+        onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
     </Field>
   );
 }
@@ -186,15 +162,19 @@ export function SelectField({ label, value, options, onChange, allowEmpty = true
 
 interface DateProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: string;
-  onCommit: (value: string) => void;
+  onCommit: (value: string) => CommitOutcome;
   disabled?: boolean;
 }
-export function DateField({ label, value, onCommit, disabled }: DateProps) {
+export function DateField({ label, draftName, value, onCommit, disabled }: DateProps) {
   const id = useId();
+  const [stored, shown] = [rawDate(value), boxDate(rawDate(value), false)];
+  const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: shown }, save: ({ date }) => onCommit(date) });
   return (
-    <Field label={label} htmlFor={id}>
-      <input id={id} type="date" value={value} disabled={disabled} onChange={(e) => onCommit(e.target.value)} />
+    <Field label={label} htmlFor={id} note={hint ?? storedAs(stored, shown)}>
+      <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );
 }
@@ -226,7 +206,8 @@ export function RatingField({ label, value, onChange, disabled }: RatingProps) {
 interface TagProps {
   label: string;
   value: string[];
-  onChange: (update: (current: string[]) => string[]) => void;
+  /** Return the save's promise, so that a tag that could not be saved is put back in the box. */
+  onChange: (update: (current: string[]) => string[]) => CommitOutcome;
   placeholder?: string;
   suggestions?: string[];
   disabled?: boolean;
@@ -234,16 +215,24 @@ interface TagProps {
 export function TagInput({ label, value, onChange, placeholder = "Add and press Enter", suggestions, disabled }: TagProps) {
   const id = useId();
   const listId = useId();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft, sendDraft] = useUnsentHere(label, "");
+  /** The person has typed since this box came on screen or last sent a tag. */
+  const typed = useRef(false);
   const add = () => {
     if (disabled) return;
-    const tag = draft.trim();
-    setDraft("");
-    if (!tag) return;
-    // Re-checked against `current` at write time, so a tag a concurrent write already added
-    // is never duplicated.
-    onChange((current) => (current.includes(tag) ? current : [...current, tag]));
+    typed.current = false;
+    if (!draft.trim()) return setDraft("");
+    sendDraft((text) => {
+      const tag = text.trim();
+      // Re-checked against `current` at write time, so a tag a concurrent write already added
+      // is never duplicated.
+      return onChange((current) => (current.includes(tag) ? current : [...current, tag]));
+    });
   };
+  // Leaving the box adds the tag, also when a page change takes the box away with the cursor still in it.
+  const leave = useRef(() => {});
+  useLayoutEffect(() => { leave.current = () => { if (typed.current) add(); }; });
+  useLayoutEffect(() => () => leave.current(), []);
   return (
     <Field label={label} htmlFor={id}>
       <div className="tags">
@@ -255,9 +244,9 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
         ))}
         <input id={id} value={draft} placeholder={placeholder} list={suggestions ? listId : undefined}
           disabled={disabled}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); }
+            if (isEnter(e) || e.key === ",") { e.preventDefault(); add(); }
             else if (e.key === "Backspace" && draft === "" && value.length && !disabled) onChange((current) => current.slice(0, -1));
           }}
           onBlur={add} />

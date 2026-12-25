@@ -4,6 +4,7 @@ import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, 
 import { ID_PREFIX, newId, nowIso } from "../domain/ids";
 import { appendActivity, applyStatusChange, findStatus } from "../domain/status";
 import type { ActivityEntry, Answer, Application, AssetDoc, CollectionName, Company, Contact, EntityMap, Interview, PrepItem, Profile, Settings } from "../domain/types";
+import { sendRows } from "./rowKeys";
 import type { Store, StoreState } from "./store";
 import { PROFILE_PATH, SETTINGS_PATH } from "./sync";
 
@@ -155,11 +156,15 @@ export class Repository {
 
   async saveProfile(profile: Profile): Promise<void> {
     const db = this.requireDb();
-    await this.serialize(PROFILE_PATH, async () => {
-      const next = stripUndefined({ ...profile, updatedAt: this.now() });
-      await this.guard(() => db.doc(PROFILE_PATH).set(next as unknown as Record<string, unknown>));
-      this.store.setState({ profile: next });
-    });
+    await this.serialize(PROFILE_PATH, () => this.writeProfile(db, profile));
+  }
+
+  private async writeProfile(db: DbLike, profile: Profile): Promise<Profile> {
+    const next = stripUndefined({ ...profile, updatedAt: this.now() });
+    sendRows(this.store.getState().profile, profile, next);
+    await this.guard(() => db.doc(PROFILE_PATH).set(next as unknown as Record<string, unknown>));
+    this.store.setState({ profile: next });
+    return next;
   }
 
   /** Read-modify-write the singleton inside its own write chain -- like `modify`, but for the
@@ -171,10 +176,7 @@ export class Repository {
     return this.serialize(PROFILE_PATH, async () => {
       const current = this.store.getState().profile;
       if (!current) throw new RepoError("not_ready", "Profile is not loaded yet.");
-      const next = stripUndefined({ ...current, ...fn(current), updatedAt: this.now() });
-      await this.guard(() => db.doc(PROFILE_PATH).set(next as unknown as Record<string, unknown>));
-      this.store.setState({ profile: next });
-      return next;
+      return this.writeProfile(db, { ...current, ...fn(current) });
     });
   }
 

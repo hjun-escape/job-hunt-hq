@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usableZone } from "../../domain/dates";
 import { defaultSettings } from "../../domain/defaults";
 import { nowIso } from "../../domain/ids";
 import type { Settings } from "../../domain/types";
@@ -6,8 +7,9 @@ import { useApp, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
 import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
-import { allTimeZones } from "../../ui/timeZones";
 import { useSaver } from "../../ui/useSaver";
+import { useUnsentHere } from "../../ui/useUnsent";
+import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
 import { PickListEditor } from "./PickListEditor";
 import { StorageMeter } from "./StorageMeter";
@@ -15,10 +17,9 @@ import { StorageMeter } from "./StorageMeter";
 export function SettingsPage() {
   const { repo } = useApp();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
-  const [fxCurrency, setFxCurrency] = useState("");
-  const [fxRate, setFxRate] = useState("");
+  const [fx, setFx, sendFx] = useUnsentHere("new exchange rate", { currency: "", rate: "" });
   const [fxError, setFxError] = useState<string | null>(null);
   const w = settings.priorityWeights;
 
@@ -26,16 +27,14 @@ export function SettingsPage() {
   const save = (p: SettingsPatch) => run(() => repo.modifySettings((cur) => (typeof p === "function" ? p(cur) : p)));
   const setWeight = (key: keyof Settings["priorityWeights"], v: number | null) => save((cur) => ({ priorityWeights: { ...cur.priorityWeights, [key]: v ?? 0 } }));
   const addFx = () => {
-    const code = fxCurrency.trim().toUpperCase();
-    const rate = Number(fxRate);
+    const code = fx.currency.trim().toUpperCase();
+    const rate = Number(fx.rate);
     if (!code || !(rate > 0)) {
       setFxError("Enter a 3-letter currency code and a rate above 0.");
       return;
     }
     setFxError(null);
-    void save((cur) => ({ fxRates: { ...cur.fxRates, [code]: rate } }));
-    setFxCurrency("");
-    setFxRate("");
+    sendFx(() => save((cur) => ({ fxRates: { ...cur.fxRates, [code]: rate } })));
   };
   const removeFx = (code: string) =>
     void save((cur) => {
@@ -45,7 +44,7 @@ export function SettingsPage() {
     });
   const reset = async () => {
     const ok = await confirm({ title: "Reset settings?", message: "Pick lists, weights, rates and cadence return to defaults. Your records are untouched.", confirmLabel: "Reset", typed: "RESET" });
-    if (ok) void run(() => repo.saveSettings(defaultSettings(settings.homeTz, nowIso())));
+    if (ok) void erase(() => repo.saveSettings(defaultSettings(settings.homeTz, nowIso())));
   };
 
   return (
@@ -59,9 +58,7 @@ export function SettingsPage() {
         <h2>General</h2>
         <div className="grid-2">
           <Field label="Home timezone" htmlFor="home-tz">
-            <select id="home-tz" value={settings.homeTz} onChange={(e) => void save({ homeTz: e.target.value })}>
-              {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
-            </select>
+            <ZoneSelect id="home-tz" value={usableZone(settings.homeTz)} onChange={(e) => void save({ homeTz: e.target.value })} />
           </Field>
           <TextField label="Display currency" value={settings.displayCurrency} onCommit={(v) => save({ displayCurrency: v.trim().toUpperCase() || "CAD" })} />
           <NumberField label="Follow-up cadence (days)" value={settings.followUpCadenceDays} min={1} onCommit={(v) => save({ followUpCadenceDays: v ?? 7 })} />
@@ -90,8 +87,8 @@ export function SettingsPage() {
           </table>
         ) : null}
         <div className="row" style={{ marginTop: 8 }}>
-          <input aria-label="Currency code" placeholder="USD" value={fxCurrency} onChange={(e) => setFxCurrency(e.target.value)} style={{ width: 100 }} />
-          <input aria-label="Rate" placeholder="1.36" value={fxRate} onChange={(e) => setFxRate(e.target.value)} style={{ width: 120 }} />
+          <input aria-label="Currency code" placeholder="USD" value={fx.currency} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
+          <input aria-label="Rate" placeholder="1.36" value={fx.rate} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
           <button type="button" className="btn" onClick={addFx} disabled={repo.readOnly}>Add rate</button>
         </div>
         {fxError ? <p className="field-hint danger-text" role="alert" aria-label="Exchange rate problem">{fxError}</p> : null}

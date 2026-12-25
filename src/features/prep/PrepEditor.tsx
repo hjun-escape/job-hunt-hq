@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { todayIso } from "../../domain/dates";
+import { rawDate, todayIso } from "../../domain/dates";
 import { allPatterns, logAttempt } from "../../domain/prep";
 import type { PrepItem, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -16,7 +16,7 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const { status, run } = useSaver();
+  const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const [preview, setPreview] = useState(false);
   const item = state.prep[id];
@@ -27,7 +27,7 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const patch = (p: PrepPatch) => run(() => (typeof p === "function" ? repo.modify("prep", id, p) : repo.update("prep", id, p)));
   const remove = async () => {
     const ok = await confirm({ title: `Delete "${item.title}"?`, message: "Its notes are removed. This cannot be undone.", confirmLabel: "Delete" });
-    if (ok && (await run(() => repo.remove("prep", id)))) onClose();
+    if (ok && (await erase(() => repo.remove("prep", id)))) onClose();
   };
   return (
     <Drawer open title={item.title} onClose={onClose}
@@ -38,13 +38,13 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
         <UrlField label="Source URL" value={item.sourceUrl ?? ""} onCommit={(v) => patch({ sourceUrl: opt(v) })} placeholder="https://leetcode.com/problems/…" disabled={ro} />
         <SelectField label="Difficulty" value={item.difficulty ?? ""} options={DIFFICULTIES} onChange={(v) => void patch({ difficulty: (v || null) as PrepItem["difficulty"] })} disabled={ro} />
       </div>
-      <TagInput label="Patterns" value={item.patterns} onChange={(fn) => void patch((cur) => ({ patterns: fn(cur.patterns) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
-      <TagInput label="Company tags" value={item.companyTags} onChange={(fn) => void patch((cur) => ({ companyTags: fn(cur.companyTags) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
+      <TagInput label="Patterns" value={item.patterns} onChange={(fn) => patch((cur) => ({ patterns: fn(cur.patterns) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
+      <TagInput label="Company tags" value={item.companyTags} onChange={(fn) => patch((cur) => ({ companyTags: fn(cur.companyTags) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
       <div className="row" style={{ alignItems: "end" }}>
         <RatingField label="Confidence" value={item.confidence} onChange={(v) => void patch({ confidence: v as Rating | null })} disabled={ro} />
         <div className="field">
           <span className="field-label">Attempts</span>
-          <span>{item.attempts}{item.lastAttemptedAt ? <span className="muted"> · last {item.lastAttemptedAt}</span> : null}</span>
+          <span>{item.attempts}{item.lastAttemptedAt ? <span className="muted"> · last {rawDate(item.lastAttemptedAt)}</span> : null}</span>
         </div>
         <button type="button" className="btn" disabled={ro} onClick={() => void patch(logAttempt(item, todayIso(settings.homeTz)))}>Log attempt</button>
       </div>
