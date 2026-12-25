@@ -735,6 +735,9 @@ describe("mistakes in the command", () => {
   it.each([
     ["CA", ["Canada", "California"]],
     ["la", ["Los Angeles-Long Beach-Anaheim, CA", "Louisiana"]],
+    ["CA.", ["Canada", "California"]],
+    [" CA ", ["Canada", "California"]],
+    ["LA.", ["Los Angeles-Long Beach-Anaheim, CA", "Louisiana"]],
   ])("asks which place is meant by %s", async (code, choices) => {
     for (const args of [["who", "--role", "swe"], ["company", "databricks.com"]]) {
       const { code: exit, out } = await lookup([...args, "--place", code]);

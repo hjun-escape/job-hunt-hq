@@ -170,6 +170,11 @@ describe("resolveTerm", () => {
     expect(["CA", " la ", "NY", "bay area", "constructor"].map(hasTwoMeanings)).toEqual([true, true, false, false, false]);
   });
 
+  it.each([["CA.", "CA"], ["ca", "CA"], [" CA ", "CA"], ["LA.", "LA"]])("sees two meanings in %j, as in %j", (text, code) => {
+    expect(resolveTerm(meta.places, PLACE_ALIASES, text)).toEqual(resolveTerm(meta.places, PLACE_ALIASES, code));
+    expect(hasTwoMeanings(text)).toBe(true);
+  });
+
   it("returns nothing for an unknown word", () => {
     expect(resolveTerm(meta.roles, ROLE_ALIASES, "astronaut")).toEqual([]);
     expect(resolveTerm(meta.places, PLACE_ALIASES, "")).toEqual([]);

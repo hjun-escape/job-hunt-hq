@@ -55,7 +55,7 @@ The plugin sits in its own folder so users do not install the app or pipeline. L
 Plain JavaScript for Node 18 or later, with no packages and no build step. Every command prints compact JSON.
 
 - `find <name or domain>`: up to 10 matches, best first, with id, name, other names, countries and headline count.
-- `company <id> [<id>...] [--role <role>] [--place <place>]`: a summary of one or more employers. Several ids are shown side by side and never added together. Claude Code cuts an output over about 30,000 characters to a short preview, so a comparison leaves out each `profile` and shows fewer rows per place, and says both. Every year, total and name stays. A profiled company's names are its `legalNames`, whose filings its figures combine. Another employer's are `namesOnFilings`, because they include trade names and typing errors.
+- `company <id> [<id>...] [--role <role>] [--place <place>]`: a summary of one or more employers. Several ids are shown side by side and never added together. Claude Code cuts an output over about 30,000 characters to a short preview, so a comparison leaves out each `profile` and shows fewer rows per place, and says both. Every year, total and name stays. The names a profiled company filed under are its `legalNames`, typing errors included, 11 at most, and its figures combine them all. The names an employer without a profile filed under are its `namesOnFilings`, trade names and typing errors included.
 - `who --role <role> --place <place>`: ranked employers.
 - `terms [<text>]`: role and place names the data knows, for turning "Bay Area" or "backend" into a valid choice.
 
@@ -67,6 +67,7 @@ Plain JavaScript for Node 18 or later, with no packages and no build step. Every
 
 ## Answer rules (in SKILL.md)
 
+- Claude says one sentence with its first lookup, because sessions that stayed silent sometimes ended without an answer.
 - Lead with a plain answer, then the numbers, then one line of caveat. Give the year and build date.
 - Use filings (US) and approved positions (Canada) as the headline. The worker split on US filings counts positions, not hires. Example: Databricks' 650 filings in fiscal 2026 list 3,934 "new hire" positions.
 - No match means "I found no filings under that name", with likely reasons: another legal name, too few filings, or a route the data does not cover. For Canada, add that many work permits need no LMIA, so a low count says little.

@@ -17,6 +17,8 @@ The data covers only the United States and Canada, and has no job openings. For 
 
 ## Run the script
 
+In the same message as the first command, tell the user in one short sentence what you are looking up. After the last command, write the whole answer: a message that only says you are writing it ends the turn without one.
+
 ```
 node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs" find 'Databricks'
 ```
@@ -44,8 +46,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs" find 'Data
 
 | Field | Meaning |
 | --- | --- |
-| `legalNames` | The names a profiled company filed under, 11 at most. Its figures combine them all. |
-| `namesOnFilings` | Another employer's names, including trade names and typing errors. |
+| `legalNames` | The names a profiled company filed under, typing errors included, 11 at most. Its figures combine them all. |
+| `namesOnFilings` | The names an employer without a profile filed under, trade names and typing errors included. |
 | `programs` | `lca`: a US step before an H-1B, H-1B1 or E-3 visa. `perm`: a US step toward a green card. `lmia`: a Canadian approval to hire a foreign worker. A missing one means no filings were found, which is not a "no". |
 | `filings`, `positions` | The number to lead with: certified filings in the US, approved positions in Canada. Never compare the two. |
 | `positionsOnFilings` | Positions written on the US filings, often many times the number of filings. Never people hired, not even `newHires`. Show only if asked, as "positions on filings". |
@@ -56,7 +58,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs" find 'Data
 | `tooFew` | Say "fewer than 3 filings", in those words. |
 | `noBlock` | The data has nothing for that year, which is not zero. Look in `partial` and `history` too. |
 | `pay` | The yearly rate offered on US filings, or the lower end of a range (`payNote`). Say so beside any median. There is no Canadian pay. |
-| `partial` | The year so far, also in `history`. Never compare it with a full year. `throughFiscalMonth` counts fiscal months, `throughQuarter` calendar quarters. `years.<program>.partial.through` is always quarters. |
+| `partial` | The year so far, also in `history`. Never compare it with a full year. `throughFiscalMonth` counts fiscal months (3 is October to December), `throughQuarter` calendar quarters. `years.<program>.partial.through` is always quarters. |
 | `trends` | The only source for "rising" or "falling". `full` compares two complete years, `ytd` the year so far with the same period a year earlier. If `to` is before the latest complete year, pass on the `note`. If null, say the periods cannot be compared, and do not use `history` instead. |
 | `stale`, `savedAt` | If `stale` is true, the site was unreachable and an old copy was used: say so, with its age from `savedAt`. |
 

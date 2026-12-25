@@ -85,6 +85,16 @@ describe("SKILL.md", () => {
     expect(skill().body).toContain('node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs"');
   });
 
+  it("asks for a line with the first command and the whole answer after the last", () => {
+    const { body } = skill();
+    const run = body.slice(body.indexOf("\n## Run the script\n"));
+    expect(run.slice(0, run.indexOf("```"))).toContain(
+      "\n\nIn the same message as the first command, tell the user in one short sentence what you are looking up. " +
+        "After the last command, write the whole answer: a message that only says you are writing it ends the turn " +
+        "without one.\n\n",
+    );
+  });
+
   it("shows the commands and options that lookup.mjs has, and no others", () => {
     const { body } = skill();
     const real = [...usage().matchAll(/^lookup\.mjs (\w+)/gm)].map((match) => match[1]);

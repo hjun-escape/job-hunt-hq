@@ -143,7 +143,7 @@ const TWO_MEANINGS = {
 };
 
 /** @param {string} text */
-export const hasTwoMeanings = (text) => Object.hasOwn(TWO_MEANINGS, text.trim().toLowerCase());
+export const hasTwoMeanings = (text) => Object.hasOwn(TWO_MEANINGS, fold(text));
 
 /** Everyday words for place ids. @type {Record<string, string[]>} */
 export const PLACE_ALIASES = {
