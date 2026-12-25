@@ -361,10 +361,20 @@ async function company(context, { ids, role, place }) {
   };
 }
 
+/** A heading for a list that holds only part of its place, whose name alone would read as the whole of it. */
+function headingOf(lib, { id, label }, country) {
+  const { leftoverOnly, noRegionGiven } = lib.partialPlace(id);
+  if (leftoverOnly) {
+    return `${label}: left over (outside the metro areas, not matched to one, or too small to list under one)`;
+  }
+  return noRegionGiven ? `${label}: no ${country === "US" ? "state" : "province"} given` : undefined;
+}
+
 /** The ranked list of one place, with its count named. A metro area listed for a region says which: `within`. */
 function rankedOut(lib, meta, reverseFile, country, place, within) {
   const { employers, note, ...list } = lib.rank(reverseFile, meta, place.id);
   const unit = country === "US" ? "filings" : "positions";
+  const heading = headingOf(lib, list.place, country);
   const notes = note ? [note] : [];
   if (place.partlyOutside) {
     notes.push(
@@ -376,6 +386,7 @@ function rankedOut(lib, meta, reverseFile, country, place, within) {
     notes.push("No employers are listed for this place. This does not mean that no one sponsors there.");
   }
   return {
+    ...(heading ? { heading } : {}),
     country,
     ...list,
     ...(within ? { within } : {}),

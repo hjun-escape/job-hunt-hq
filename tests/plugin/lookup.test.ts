@@ -391,6 +391,26 @@ describe("who", () => {
     expect(metros.map((l: any) => l.place.id)).toEqual(expect.arrayContaining(["cbsa:41860", "cbsa:41940"]));
   });
 
+  it("heads a list that is only part of its place with words that say so, and leaves the label alone", async () => {
+    const file = sample("swe-us.json");
+    file.places.US = [{ id: "amazon.com", name: "Amazon", n: 5 }];
+    files.set("reverse/us/software-engineer.json", file);
+
+    for (const [place, id, label, heading] of [
+      [
+        "California", "US-CA", "California",
+        "California: left over (outside the metro areas, not matched to one, or too small to list under one)",
+      ],
+      ["canada", "CA", "Canada", "Canada: no province given"],
+      ["usa", "US", "United States", "United States: no state given"],
+    ]) {
+      const [own, ...metros] = (await ok("who", "--role", "swe", "--place", place)).lists;
+      expect(own).toMatchObject({ place: { id, label }, heading });
+      expect(metros).toHaveLength(5);
+      for (const metro of metros) expect(metro).not.toHaveProperty("heading");
+    }
+  });
+
   it("shortens each list when there are several, and says how many were left out", async () => {
     const out = await ok("who", "--role", "swe", "--place", "California");
     const published = sample("swe-us.json").places;

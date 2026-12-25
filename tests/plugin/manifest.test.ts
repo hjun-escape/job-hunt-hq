@@ -121,6 +121,20 @@ describe("SKILL.md", () => {
     }
   });
 
+  it("keeps ranked lists whole, heads partial ones, and has a rule for green cards", () => {
+    const { body } = skill();
+    const lists = body.slice(body.indexOf("Ranked lists from `who`"), body.indexOf("## Write the answer"));
+    expect(fieldsIn(lists)).toEqual(expect.arrayContaining(["employers", "moreEmployers", "heading", "perm"]));
+    expect(lists).toMatch(/Keep the order and skip no one/);
+    expect(lists).toMatch(/no green card ranking.*first five.*only those five.*Do not write scripts/);
+  });
+
+  it("says what positions on filings are, and why names go in quotes", () => {
+    const { body } = skill();
+    expect(body).toMatch(/^\| `positionsOnFilings` \| Positions written on the US filings, often many times the number of filings\./m);
+    expect(body).toMatch(/without the quotes the shell could run it/);
+  });
+
   it("says what to do for every error the script can print", () => {
     const { body } = skill();
     const script = read(`${SCRIPTS}lookup.mjs`);
@@ -161,6 +175,15 @@ describe("README", () => {
     // data.mjs reuses a copy for a day and never deletes one.
     expect(text).toMatch(/temporary folder and reused for a day/);
     expect(text).toMatch(/does not delete/);
+  });
+
+  it("does not say that Connecticut has no metro areas", () => {
+    const line = section("Data").split("\n").find((text) => text.startsWith("- Connecticut"));
+    // The county reference file lists Connecticut by planning region, and the ZIP file has no Connecticut rows.
+    expect(read("data/reference/us-counties-cbsa.csv")).toMatch(/^CT,Capitol Planning Region,25540,/m);
+    expect(read("data/reference/us-zip-cbsa.csv")).not.toMatch(/^06(?!390)\d{3},/m);
+    expect(line).toMatch(/planning region/);
+    expect(line).not.toMatch(/state level only/);
   });
 
   it("keeps US and Canadian caveats apart in both examples, and says what the pay figure is", () => {
