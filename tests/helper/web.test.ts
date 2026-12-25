@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { getEventListeners } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createWeb, HOSTS, NotAllowed, readJson, TooBig, type Web } from "../../helper/web.mjs";
 
@@ -133,6 +134,12 @@ describe("the turns at a job board", () => {
     expect(starts).toEqual({ a: 0, b: 1000, c: 5000 });
   });
 
+  it.each([0, 0.75])("needs only a clock that runs, and takes one that starts at %s", async (start) => {
+    shift = start;
+    await Promise.all([lever("a"), lever("b")]);
+    expect(starts).toEqual({ a: 0, b: 1000 });
+  });
+
   it("counts from start to start, whether a request fails or is never answered", async () => {
     answers.a = () => Promise.reject(new TypeError("fetch failed"));
     answers.b = () => new Promise(() => {});
@@ -158,6 +165,15 @@ describe("the turns at a job board", () => {
     }
     await lever("b");
     expect(starts).toEqual({ b: 0 });
+  });
+
+  it("refuses a caller who had given up before without a wait, however long the line is", async () => {
+    const reason = new Error("enough");
+    const line = [lever("a"), lever("b"), lever("c")];
+    await expect(lever("d", AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(time).toBe(0);
+    await Promise.all(line);
+    expect(starts).toEqual({ a: 0, b: 1000, c: 2000 });
   });
 
   it.each([
@@ -231,22 +247,25 @@ describe("the turns at a job board", () => {
 describe("with the real clock", () => {
   it("counts a request's time from its start and not from its place in the queue", async () => {
     const left: number[] = [];
+    let clock = 0;
     const real = createWeb({
       version: "0.1.0",
-      now: Date.now,
+      now: () => (clock = performance.now()),
       fetch: async (_url, init) => {
-        left.push(Date.now());
+        left.push(clock); // what it showed when the request left
         init.signal!.throwIfAborted();
         return new Response("{}");
       },
     });
     const both = ["a", "b"].map((name) => real(`https://api.lever.co/v0/postings/${name}`, { timeoutMs: 500 }));
     expect(await Promise.all(both)).toHaveLength(2); // the second one starts after 1,000
-    expect(left[1] - left[0]).toBeGreaterThanOrEqual(1000);
+    // Node's timers drop what is less than a millisecond, so a part of one can be missing here.
+    expect(left[1] - left[0]).toBeGreaterThan(999);
   });
 
   it("lets the next in line go at once, with the caller's own reason", async () => {
-    const real = createWeb({ version: "0.1.0", now: Date.now, fetch: async () => new Response("{}") });
+    const now = () => performance.now();
+    const real = createWeb({ version: "0.1.0", now, fetch: async () => new Response("{}") });
     const stop = new AbortController();
     const reason = new Error("enough");
     await real("https://api.lever.co/a");
@@ -262,7 +281,7 @@ describe("with the real clock", () => {
     const program = `
       import { createWeb } from ${JSON.stringify(new URL("../../helper/web.mjs", import.meta.url).href)};
       const fetch = async (url) => (console.log(url), new Response("{}"));
-      const web = createWeb({ version: "0.1.0", now: Date.now, fetch });
+      const web = createWeb({ version: "0.1.0", now: () => performance.now(), fetch });
       for (const word of ["a", "b"]) web("https://api.lever.co/" + word, { timeoutMs: 60_000 });
     `;
     const args = ["--input-type=module", "--eval", program];
@@ -281,7 +300,7 @@ describe("with real requests", () => {
   });
   const real = createWeb({
     version: "0.1.0",
-    now: Date.now,
+    now: () => performance.now(),
     fetch: (url, init) =>
       fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${new URL(url).pathname}`, init),
   });
@@ -316,8 +335,8 @@ describe("with real requests", () => {
 });
 
 describe("readJson", () => {
-  /** A body without an end, in pieces of 100 bytes. */
-  function endless(headers: Record<string, string>) {
+  /** A body without an end, in pieces of 100 bytes. `end` is what its source does when nobody wants more. */
+  function endless(headers: Record<string, string>, end = async () => {}) {
     let pulled = 0;
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
@@ -325,7 +344,10 @@ describe("readJson", () => {
         controller.enqueue(new Uint8Array(100).fill(0x20));
         pulled += 100;
       },
-      cancel: () => void (cancelled = true),
+      cancel() {
+        cancelled = true;
+        return end();
+      },
     });
     return { response: new Response(body, { headers }), pulled: () => pulled, cancelled: () => cancelled };
   }
@@ -335,6 +357,23 @@ describe("readJson", () => {
     await expect(readJson(response, 1_000)).rejects.toBeInstanceOf(TooBig);
     expect(pulled()).toBeLessThan(5_000);
     expect(cancelled()).toBe(true); // or the connection would stay open
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("the connection is gone"))],
+    ["never ends", () => new Promise<void>(() => {})],
+  ])("says that a body is too long, also when stopping it %s", async (_, end) => {
+    const { response, cancelled } = endless({}, end);
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", note);
+    const late = new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"));
+    const outcome = await Promise.race([readJson(response, 1_000).catch((error) => error), late]);
+    await new Promise(setImmediate); // By now Node has told of every promise that nobody handles.
+    process.off("unhandledRejection", note);
+    expect(outcome).toBeInstanceOf(TooBig);
+    expect(cancelled()).toBe(true);
+    expect(unhandled).toEqual([]);
   });
 
   it("holds the limit to the byte", async () => {
@@ -353,9 +392,25 @@ describe("readJson", () => {
     expect(await readJson(new Response(body), 1_000)).toEqual({ a: "서울\u2028" });
   });
 
+  it.each([
+    ["a mark at its start (BOM)", Buffer.from('\ufeff{"a":"b"}'), { a: "b" }],
+    ["a broken byte", Buffer.from('{"a":"caf\xe9"}', "latin1"), { a: "caf\ufffd" }],
+  ])("reads a body with %s as response.json() does", async (_, bytes, value) => {
+    expect(await new Response(bytes).json()).toEqual(value);
+    expect(await readJson(new Response(bytes), 1_000)).toEqual(value);
+  });
+
   it("fails on what is not JSON, as response.json() does", async () => {
     for (const body of ["<html>", '{"a":', "", null]) {
       await expect(readJson(new Response(body), 1_000)).rejects.toBeInstanceOf(SyntaxError);
     }
+  });
+
+  it("never quotes an answer that is not JSON, because errors end up in notes", async () => {
+    const error = await readJson(new Response("Sable Media seeks a lead"), 1_000).catch((error) => error);
+    expect(error).toBeInstanceOf(SyntaxError);
+    expect(error.message).toBe("The answer is not JSON.");
+    // Everything the error holds: its message, its stack, its cause and whatever hangs on it.
+    expect(inspect(error, { depth: null, showHidden: true })).not.toMatch(/\b(Sable|Media|seeks|lead)\b/);
   });
 });

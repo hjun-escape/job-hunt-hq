@@ -10,7 +10,8 @@ const ASHBY = `https://jobs.ashbyhq.com/sablemedia/${U}`;
 const EMBED = "https://boards.greenhouse.io/embed/job_app";
 
 describe("the shared examples", () => {
-  it.each(rows)("reads $link", ({ link, problem, job, page }) => {
+  // Vitest shortens a $link in a name. As text of its own it is printed whole, and %j shows a tab or a line break in it.
+  it.each(rows.map((row) => [row.link, row] as const))("reads %j", (link, { problem, job, page }) => {
     const read = readLink(link);
     if (problem) return expect(read).toEqual({ problem });
     expect(read).toMatchObject({ job, page });

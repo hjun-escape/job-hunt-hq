@@ -34,7 +34,8 @@ export class TooBig extends Error {
  * @param {object} options
  * @param {(url: string, init: RequestInit) => Promise<Response>} options.fetch
  * @param {string} options.version the helper's own, for the name it gives to each host
- * @param {() => number} options.now in milliseconds since 1970
+ * @param {() => number} options.now milliseconds of a clock that only runs forward, such as `() => performance.now()`;
+ *   only differences are used
  * @param {Wait} [options.wait]
  * @returns {Web}
  */
@@ -150,5 +151,10 @@ export async function readJson(response, maxBytes) {
     }
     text += decoder.decode(value, { stream: true });
   }
-  return JSON.parse(text + decoder.decode());
+  try {
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    // The parser's own error quotes the answer, and errors end up in notes.
+    throw new SyntaxError("The answer is not JSON.");
+  }
 }
