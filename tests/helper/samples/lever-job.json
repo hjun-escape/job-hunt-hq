@@ -1,0 +1,14 @@
+{
+  "id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "text": "Platform Engineer",
+  "country": "DE",
+  "categories": { "commitment": "Full time", "location": "Berlin", "team": "Platform", "allLocations": ["Berlin"] },
+  "createdAt": 1796115600000,
+  "hostedUrl": "https://jobs.lever.co/OakLine/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "workplaceType": "hybrid",
+  "description": "<div>The team.</div>",
+  "descriptionPlain": "The team.\n",
+  "lists": [{ "text": "What you bring", "content": "<li>Go</li><li>Patience</li>" }],
+  "additional": "<div>Benefits.</div>",
+  "additionalPlain": "Benefits."
+}

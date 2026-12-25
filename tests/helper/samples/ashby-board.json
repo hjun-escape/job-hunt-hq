@@ -1,0 +1,26 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "title": "Product Manager",
+      "department": "Product",
+      "employmentType": "FullTime",
+      "location": "Toronto",
+      "secondaryLocations": [
+        { "location": "Remote, Canada", "address": { "addressCountry": "Canada" } },
+        {
+          "location": "Toronto",
+          "address": { "postalAddress": { "addressLocality": "Toronto", "addressRegion": "Ontario", "addressCountry": "Canada" } }
+        }
+      ],
+      "publishedAt": "2026-12-01T09:00:00.000+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "address": { "postalAddress": { "addressLocality": "Toronto", "addressRegion": "Ontario", "addressCountry": "Canada" } },
+      "jobUrl": "https://jobs.ashbyhq.com/sablemedia/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "descriptionHtml": "<p>Before</p><img src=\"data:image/png;base64,iVBORw0KGgo=\"><p>after\u2028the picture</p>",
+      "descriptionPlain": "Before\n[data:image/png;base64,iVBORw0KGgo=]\nafter\u2028the picture\n"
+    }
+  ]
+}
