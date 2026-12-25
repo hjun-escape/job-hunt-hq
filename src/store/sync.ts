@@ -75,6 +75,14 @@ function hasContent(snap: DocumentSnapshot): boolean {
   return snap.exists && Object.keys(snap.data() ?? {}).length > 0;
 }
 
+/** A profile written by hand or by a tool may lack parts that the pages count on. What it has in place of a
+ * list becomes the one entry of that list. */
+function completeProfile(empty: Profile, stored: object | undefined): Profile {
+  const profile: Record<string, unknown> = { ...empty, ...stored };
+  for (const [name, part] of Object.entries(empty)) if (Array.isArray(part)) profile[name] = [profile[name] ?? []].flat();
+  return profile as unknown as Profile;
+}
+
 /** Subscribe the store to every collection plus the two singletons; seed defaults once when missing. */
 export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHandle {
   const now = opts.now ?? nowIso;
@@ -190,8 +198,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
             return;
           }
           settleDefinitive("profile");
-          // One written by hand or by a tool may lack parts that the pages count on.
-          const profile: Profile = { ...defaultProfile(now()), ...(snap.data() as unknown as Partial<Profile>) };
+          const profile = completeProfile(defaultProfile(now()), snap.data());
           adoptDocument(store.getState().profile, profile);
           store.setState({ profile });
           markReady("profile");
