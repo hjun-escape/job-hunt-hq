@@ -193,6 +193,11 @@ async function play(kind: Kind, seed: number) {
         box.whole(text);
         [mine, unsent, erased] = [made, unsent || mine.half, same(kind.means(made), last())];
       } else await person(`type "${text}"`, made, false, () => { if (box) box.whole(text); else fireEvent.change(input(), { target: { value: text } }); });
+    } else if (roll < 0.71 && box && kind.atOnce) {
+      log.push(`${at}: another window`);
+      const before = queue.length;
+      await box.leaveWindow();
+      if (queue.length > before) fail("saved as the window was left");
     } else if (roll < 0.85) await person("blur", mine, true, () => { fireEvent.blur(input()); });
     else if (roll < 0.9) { if (!find("textarea")) await person("Enter", mine, true, () => { fireEvent.keyDown(input(), { key: "Enter" }); }); }
     else {

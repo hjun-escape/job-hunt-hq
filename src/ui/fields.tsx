@@ -161,11 +161,10 @@ interface DateProps {
 }
 export function DateField({ label, draftName, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const stored = rawDate(value);
-  const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: stored }, save: ({ date }) => onCommit(date) });
-  const unseen = stored && !boxDate(stored, false) ? `Stored as "${stored}", which this box cannot show.` : undefined;
+  const [stored, shown] = [rawDate(value), boxDate(rawDate(value), false)];
+  const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: shown }, save: ({ date }) => onCommit(date) });
   return (
-    <Field label={label} htmlFor={id} note={hint ?? unseen}>
+    <Field label={label} htmlFor={id} note={hint ?? (stored !== shown ? `Stored as "${stored}", which this box cannot show.` : undefined)}>
       <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );

@@ -6,8 +6,9 @@ export const HALF_TYPED = "half-typed";
 export const readBox = (box: HTMLInputElement): string => box.value || (box.validity.badInput ? HALF_TYPED : "");
 
 /** What the box holds by now, when the field last heard of `draft`. No event tells of a box that goes
- * from empty to half typed or back, so a field looks again before it acts on an empty one. */
-export function lookAgain(box: HTMLInputElement | null, draft: string): string {
+ * from empty to half typed or back, so a field looks again before it acts on an empty one. `begun`: a digit
+ * was typed in it since it was empty. */
+export function lookAgain(box: HTMLInputElement | null, draft: string, begun = false): string {
   if (!box || box.value) return draft;
-  return readBox(box) || (draft === HALF_TYPED ? "" : draft);
+  return begun ? HALF_TYPED : readBox(box) || (draft === HALF_TYPED ? "" : draft);
 }

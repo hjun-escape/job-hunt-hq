@@ -145,6 +145,84 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     expect(f.texts()).toEqual([]);
   });
 
+  it("waits while the person looks at another window, and goes on from there", async () => {
+    const f = mount(stored);
+    f.whole(at("0020-10-01"));
+    await f.leaveWindow();
+    expect(f.shown()).toBe(at("0020-10-01"));
+    f.whole(at("0202-10-01"));
+    await f.leaveWindow();
+    expect(screen.queryByText(FINISH)).toBeNull();
+    f.whole(at("2027-10-01"));
+    expect(f.texts()).toEqual([at("2027-10-01")]);
+    f.half("2027-0");
+    await f.leaveWindow(at("2027-01-01"));
+    expect(f.texts()).toHaveLength(1);
+    expect(f.shown()).toBe(at("2027-01-01"));
+    f.whole(at("2027-05-01"));
+    expect(f.texts()).toEqual([at("2027-10-01"), at("2027-05-01")]);
+  });
+
+  it.each(["blur", "leave"] as const)("saves what waited for another window once the person is done with it, on %s", async (how) => {
+    for (const [typed, saved] of [["0027-10-01", "2027-10-01"], ["2027-10-01", "2027-10-01"]]) {
+      const f = mount(stored);
+      if (typed === saved) f.half("2027-1");
+      else f.whole(at(typed));
+      await f.leaveWindow(typed === saved ? at(typed) : undefined);
+      expect(f.texts()).toEqual([]);
+      await f[how]();
+      expect(f.texts()).toEqual([at(saved)]);
+      document.body.innerHTML = "";
+    }
+  });
+
+  // Chrome then gives an empty value without `badInput`, as for an empty box.
+  it("does not take a box with only a 0 in it for a cleared one", async () => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    fireEvent.keyDown(f.input, { key: "0" });
+    fireEvent.keyDown(f.input, { key: "Meta" }); // on the way to the browser's Back
+    await f.leave();
+    expect(f.texts()).toEqual([]);
+    expect(f.message()).toMatch(/was not saved/);
+  });
+
+  it("takes it for a cleared one when the 0 is erased too, or when the date was removed elsewhere", async () => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    for (const key of ["0", "Backspace"]) fireEvent.keyDown(f.input, { key });
+    await f.blur();
+    expect(f.texts()).toEqual([""]);
+    document.body.innerHTML = "";
+    const g = mount("");
+    fireEvent.keyDown(g.input, { key: "3" });
+    g.whole(stored);
+    await g.land(0);
+    fireEvent.keyDown(g.input, { key: "3" }); // over the same 3, which is no change
+    g.store("");
+    await g.blur();
+    expect(screen.queryByText(FINISH)).toBeNull();
+    expect(g.texts()).toEqual([stored]);
+  });
+
+  /** What takes up room in the field. A `.field-note` does not. */
+  const room = () => [...(screen.getByLabelText(label).closest(".field") as Element).children].filter((el) => !el.classList.contains("field-note")).map((el) => el.className);
+
+  it("leaves everything below it where it is when a hint comes or goes", async () => {
+    const f = mount("");
+    const before = room();
+    f.half("2027-");
+    await f.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    expect(room()).toEqual(before);
+    f.whole(at("2027-02-03"));
+    expect(room()).toEqual(before);
+    await f.land(0);
+    expect(room()).toEqual(before);
+  });
+
   it.each(["0001", "0009", "0100", "0202", "0999"])("does not guess what the year %s was meant to be", async (year) => {
     const f = mount(stored);
     f.whole(at(`${year}-02-03`));
@@ -191,6 +269,54 @@ describe("DateField with a stored date the box cannot show", () => {
     await act(async () => rerender(field("2026-12-20")));
     expect(screen.queryByText(/Stored as|Not saved/)).toBeNull();
     expect(box.shown()).toBe("2026-12-20");
+  });
+
+  function mount(start = "12/20/2026") {
+    const finish: ((ok: boolean) => void)[] = [];
+    const onCommit = vi.fn((_date: string) => new Promise<boolean>((done) => { finish.push(done); }));
+    const field = (value: string) => <DateField label="Date" value={value} onCommit={onCommit} />;
+    const { rerender } = render(field(start));
+    const box = browserBox(screen.getByLabelText("Date") as HTMLInputElement);
+    const answer = (n: number, ok: boolean) => act(async () => { if (ok) rerender(field(onCommit.mock.calls[n][0])); finish[n](ok); });
+    return { box, answer, saved: () => onCommit.mock.calls.map(([date]) => date) };
+  }
+
+  it.each(["12/20/2026", "2026-12-20T10:00:00.000Z"])("keeps %s when the box is empty again, on a later visit too", async (start) => {
+    const { box, saved } = mount(start);
+    box.half("2");
+    await box.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    box.empty();
+    await box.blur();
+    expect(screen.getByText(`Stored as "${start}", which this box cannot show.`)).toBeTruthy();
+    expect(saved()).toEqual([]);
+  });
+
+  it("keeps it when the save of a new date failed and that date is erased again", async () => {
+    const { box, answer, saved } = mount();
+    box.whole("2026-12-21");
+    await answer(0, false);
+    box.empty();
+    await box.blur();
+    expect(saved()).toEqual(["2026-12-21"]);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+
+  it("removes the new date when that is erased, also before its save has landed", async () => {
+    for (const landed of [true, false]) {
+      const { box, answer, saved } = mount();
+      box.whole("2026-12-21");
+      if (landed) await answer(0, true);
+      box.half("2026-");
+      box.empty();
+      await box.blur();
+      expect(saved()).toEqual(["2026-12-21", ""]);
+      if (!landed) await answer(0, true);
+      await answer(1, true);
+      expect(box.shown()).toBe("");
+      expect(screen.queryByText(/Stored as|Not saved/)).toBeNull();
+      document.body.innerHTML = "";
+    }
   });
 
   it("says nothing about a date the box shows, or about none", () => {
@@ -292,11 +418,17 @@ describe("the other parts of a deadline and an interview time while the date is 
     expect(screen.queryByText(FINISH)).toBeNull();
   });
 
-  it("Clear empties the box, which a browser does only when it is told to", () => {
-    render(<DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={vi.fn()} />);
-    const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
-    box.half("2027-");
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(box.shown()).toBe("");
+  it.each([
+    ["Deadline date", <DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={() => {}} />],
+    ["Scheduled date and time", <ZonedTimeField label="Scheduled" value={makeZoned("2026-10-01T10:00", "Asia/Seoul")} homeTz={HOME} onCommit={() => {}} />],
+  ])("Clear empties the box for %s, which a browser does only when it is told to", (name, field) => {
+    for (const safari of [false, true]) {
+      render(field);
+      const box = browserBox(screen.getByLabelText(name) as HTMLInputElement, safari);
+      box.half("2027-");
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      expect(box.shown()).toBe("");
+      document.body.innerHTML = "";
+    }
   });
 });
