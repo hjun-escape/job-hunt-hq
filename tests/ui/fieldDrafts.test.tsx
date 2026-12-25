@@ -266,6 +266,21 @@ describe("a field that leaves the screen and comes back while its save is on its
     expect(f.input().value).toBe("one two");
   });
 
+  // A label can change with the row it is in, such as "Links 2 URL" for what was "Links 3 URL".
+  it.each([["TextField", TextField, "old", "new"], ["DateField", DateField, "2026-09-01", "2026-10-01"]] as const)("%s finds its save by draftName when its label has changed", (_name, Field, old, typed) => {
+    const onCommit = vi.fn(() => new Promise<boolean>(() => {}));
+    const page = (label: string | null, draftName: string) => <DraftPlace value="/a">{label && <Field label={label} draftName={draftName} value={old} onCommit={onCommit} />}</DraftPlace>;
+    const { rerender } = render(page("Links 3 URL", "url"));
+    fireEvent.change(screen.getByLabelText("Links 3 URL"), { target: { value: typed } });
+    fireEvent.blur(screen.getByLabelText("Links 3 URL"));
+    rerender(page(null, "url"));
+    rerender(page("Links 3 URL", "label"));
+    expect((screen.getByLabelText("Links 3 URL") as HTMLInputElement).value).toBe(old);
+    rerender(page(null, "url"));
+    rerender(page("Links 2 URL", "url"));
+    expect((screen.getByLabelText("Links 2 URL") as HTMLInputElement).value).toBe(typed);
+  });
+
   it("starts from storage in another place", async () => {
     const f = mountAt("/a");
     f.send("one");

@@ -39,8 +39,11 @@ function remember(key: string, sent: Sent<unknown>): void {
 }
 
 interface DraftOptions<T> {
-  /** What the person knows the field by. No other field in the same place has it. */
+  /** What the person knows the field by. */
   label: string;
+  /** The name its unfinished saves are remembered under, which no other field in the same place has.
+   * Needed only where the label can change or repeat; otherwise the label does. */
+  draftName?: string;
   /** The stored value, in the form the field edits it. */
   stored: T;
   save: (draft: T) => CommitOutcome | typeof UNFINISHED;
@@ -74,10 +77,10 @@ function isPromiseLike(v: unknown): v is Promise<boolean | void> {
 /** The text (or date, zone and so on) a person is editing, kept apart from the stored value.
  * The stored value is shown only while there is no unsaved typing and no save of this field in
  * flight: a save that lands may carry older or tidied text, and must not replace newer typing. */
-export function useDraft<T>({ label, stored, save, same = Object.is, onScreen = (last) => last, complete = (last) => last }: DraftOptions<T>) {
+export function useDraft<T>({ label, draftName = label, stored, save, same = Object.is, onScreen = (last) => last, complete = (last) => last }: DraftOptions<T>) {
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
-  const key = place === null ? null : `${place} ${label}`;
+  const key = place === null ? null : `${place} ${draftName}`;
   const state = useRef<FieldState<T>>({ draft: stored, settled: stored, saving: [], typed: false, lastStored: stored, unseen: false });
   const [draft, setDraft] = useState(stored);
   /** The person was done with the draft, and it could not be saved. */

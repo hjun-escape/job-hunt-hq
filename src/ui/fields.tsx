@@ -17,15 +17,17 @@ export function Field({ label, children, hint, htmlFor }: { label: string; child
 
 interface TextProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: string;
   onCommit: (value: string) => CommitOutcome;
   placeholder?: string;
   type?: "text" | "url" | "email";
   disabled?: boolean;
 }
-export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
+export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <input
@@ -46,11 +48,12 @@ export function TextField({ label, value, onCommit, placeholder, type = "text", 
 
 const SAFE_URL = /^https?:\/\//i;
 /** A url TextField plus an "Open <label>" link, shown only for http(s) values. */
-export function UrlField({ label, value, onCommit, placeholder, disabled }: Omit<TextProps, "type">) {
+export function UrlField(props: Omit<TextProps, "type">) {
+  const { label, value } = props;
   const safe = SAFE_URL.test(value.trim());
   return (
     <div className="url-field">
-      <TextField label={label} value={value} onCommit={onCommit} placeholder={placeholder} type="url" disabled={disabled} />
+      <TextField {...props} type="url" />
       {safe ? <a className="btn ghost url-open" href={value.trim()} target="_blank" rel="noreferrer" aria-label={`Open ${label}`}>Open</a> : null}
     </div>
   );
@@ -141,14 +144,16 @@ export function SelectField({ label, value, options, onChange, allowEmpty = true
 
 interface DateProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: string;
   onCommit: (value: string) => CommitOutcome;
   disabled?: boolean;
 }
-export function DateField({ label, value, onCommit, disabled }: DateProps) {
+export function DateField({ label, draftName, value, onCommit, disabled }: DateProps) {
   const id = useId();
   const stored = rawDate(value);
-  const { dateBox, hint } = useDateDraft({ label, stored: { date: stored }, save: ({ date }) => onCommit(date) });
+  const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: stored }, save: ({ date }) => onCommit(date) });
   const unseen = stored && !boxDate(stored, false) ? `Stored as "${stored}", which this box cannot show.` : undefined;
   return (
     <Field label={label} htmlFor={id} hint={hint ?? unseen}>

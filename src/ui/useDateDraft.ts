@@ -16,6 +16,8 @@ export function boxDate(date: string, withTime: boolean): string {
 
 interface DateDraftOptions<D> {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   stored: D;
   /** Whether the rest of two drafts with the same date is the same. Without a date there is no rest. */
   sameRest?: (a: D, b: D) => boolean;
@@ -25,10 +27,11 @@ interface DateDraftOptions<D> {
 
 /** A draft with a date box in it, for the fields that have one. It saves on every change, since picking
  * a date with the mouse never blurs the box, but never a date that is not whole. */
-export function useDateDraft<D extends { date: string }>({ label, stored, sameRest = () => true, save }: DateDraftOptions<D>) {
+export function useDateDraft<D extends { date: string }>({ label, draftName, stored, sameRest = () => true, save }: DateDraftOptions<D>) {
   const box = useRef<HTMLInputElement>(null);
   const { draft, unsaved, current, edit, commit, finish, replace } = useDraft<D>({
     label,
+    draftName,
     stored,
     same: (a, b) => a.date === b.date && (!a.date || sameRest(a, b)),
     onScreen: (last) => {
