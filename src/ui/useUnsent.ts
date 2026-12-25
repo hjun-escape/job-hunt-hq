@@ -70,6 +70,17 @@ export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (ne
   return [valueOf(box), set, send];
 }
 
+/** A kept choice from a list, or the first one when it has been archived or deleted since: a select shows
+ * that one too, and what is stored must be what it shows. */
+export const openChoice = (id: string, options: { id: string }[], none = ""): string =>
+  options.some((o) => o.id === id) ? id : (options[0]?.id ?? none);
+
+/** `useUnsent` for a select. */
+export function useUnsentChoice(name: string, options: { id: string }[], none?: string): [id: string, set: (id: string) => void] {
+  const [id, set] = useUnsent(name, "");
+  return [openChoice(id, options, none), set];
+}
+
 /** Whether this key press is an Enter that ends the typing. One that only finishes a syllable of Korean, or
  * a word of Chinese or Japanese, belongs to the input method, and the browser may report it twice. */
 export const isEnter = (e: KeyboardEvent): boolean => e.key === "Enter" && !e.nativeEvent.isComposing;

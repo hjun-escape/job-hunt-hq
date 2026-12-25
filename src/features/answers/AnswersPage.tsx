@@ -9,7 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { AnswerEditor } from "./AnswerEditor";
 
@@ -22,7 +22,7 @@ export function AnswersPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<AnswerFilter>({ text: "", kindId: "", themeId: "", language: "" });
   const openAnswerKinds = pl.answerKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsent("new answer kind", openAnswerKinds[0]?.id ?? "answer");
+  const [newKind, setNewKind] = useUnsentChoice("new answer kind", openAnswerKinds, "answer");
   const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new answer title", "");
   const apps = Object.values(state.applications);
   const rows = useMemo(() => filterAnswers(Object.values(state.answers), filter), [state.answers, filter]);

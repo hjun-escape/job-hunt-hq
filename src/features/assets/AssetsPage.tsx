@@ -8,7 +8,7 @@ import { Chip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { AssetEditor } from "./AssetEditor";
 
@@ -20,7 +20,7 @@ export function AssetsPage({ parts }: PageProps) {
   const sort = useSort("updated", "desc");
   const kinds = settings.pickLists.assetKinds;
   const openKinds = kinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsent("new asset kind", openKinds[0]?.id ?? "");
+  const [newKind, setNewKind] = useUnsentChoice("new asset kind", openKinds);
   const [newName, setNewName, sendNewName] = useUnsent("new asset name", "");
   const all = Object.values(state.assets);
   const usedBy = (id: string) => Object.values(state.applications).filter((a) => a.resumeAssetId === id || a.coverLetterAssetId === id).length;

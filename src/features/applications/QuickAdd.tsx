@@ -3,7 +3,7 @@ import { useApp, useAppState, useSettings } from "../../store/context";
 import { Drawer } from "../../ui/Drawer";
 import { Field } from "../../ui/fields";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, openChoice, useUnsent } from "../../ui/useUnsent";
 
 export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { repo } = useApp();
@@ -13,10 +13,11 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const pl = settings.pickLists;
   const countries = pl.countries.filter((c) => !c.archived);
   const channels = pl.channels.filter((c) => !c.archived);
-  const blank = { title: "", company: "", url: "", countryId: countries[0]?.id ?? "", channelId: channels[0]?.id ?? "", statusId: "saved" };
-  const [form, setForm] = useUnsent("new application", blank);
-  const companies = Object.values(state.companies);
   const openStatuses = pl.statuses.filter((s) => s.group === "open" && !s.archived);
+  const blank = { title: "", company: "", url: "", countryId: "", channelId: "", statusId: "saved" };
+  const [kept, setForm] = useUnsent("new application", blank);
+  const form = { ...kept, countryId: openChoice(kept.countryId, countries), channelId: openChoice(kept.channelId, channels), statusId: openChoice(kept.statusId, openStatuses) };
+  const companies = Object.values(state.companies);
   const canSubmit = openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && status !== "saving";
 
   const submit = () => {
@@ -26,13 +27,12 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
     void run(async () => {
       const existing = companies.find((c) => c.name.toLowerCase() === name.toLowerCase());
       const company = existing ?? (await repo.createCompany({ name }));
-      const statusId = openStatuses.some((s) => s.id === form.statusId) ? form.statusId : (openStatuses[0]?.id ?? "");
       const app = await repo.createApplication({
-        companyId: company.id, title, countryId: form.countryId, channelId: form.channelId, statusId,
+        companyId: company.id, title, countryId: form.countryId, channelId: form.channelId, statusId: form.statusId,
         ...(form.url.trim() ? { url: form.url.trim() } : {}),
       });
       // Not `send`: the form stays filled in until the drawer closes. What was typed meanwhile is kept.
-      setForm((now) => (now === form ? blank : now));
+      setForm((now) => (now === kept ? blank : now));
       onClose();
       navigate(`/applications/${app.id}`);
     });

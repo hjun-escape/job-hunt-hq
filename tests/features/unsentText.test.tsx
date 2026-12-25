@@ -77,6 +77,7 @@ async function open(what: Adding) {
   const show = () => { if (what.tab) fireEvent.click(screen.getByText(what.tab, { selector: "[role=tab]" })); };
   show();
   return {
+    db,
     slow,
     fill: (fields: Record<string, string>) => { for (const [label, text] of Object.entries(fields)) type(label, text); },
     typed: () => Object.fromEntries(Object.keys(what.fields).map((label) => [label, box(label).value])),
@@ -199,6 +200,29 @@ describe("text for something new", () => {
     expect(await stored()).toEqual(["referral"]);
   });
 
+  it("adds a new application with the country and channel its form shows, also when the kept ones have been archived since", async () => {
+    const { db, slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
+    const settings = await read<Settings>(db, "settings/main");
+    const { countries, channels } = settings.pickLists;
+    press("New application");
+    type("Role title", "Platform Engineer");
+    type("Company", "Acme");
+    type("Country", countries[1].id);
+    type("Channel", channels[1].id);
+    await go("#/");
+    const archive = <T extends { id: string }>(list: T[]) => list.map((e) => (e.id === list[1].id ? { ...e, archived: true } : e));
+    await act(() => put(db, "settings/main", { ...settings, pickLists: { ...settings.pickLists, countries: archive(countries), channels: archive(channels) } }));
+    await go("#/applications");
+    press("New application");
+    const shown = [box("Country").value, box("Channel").value];
+    expect(shown).toEqual([countries[0].id, channels[0].id]);
+    press("Create");
+    await act(slow.release);
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/applications\/app_/));
+    const added = await read<{ countryId: string; channelId: string }>(db, window.location.hash.slice(2));
+    expect([added.countryId, added.channelId]).toEqual(shown);
+  });
+
   it("shows a new application's form as it was left, and keeps what is typed while it is being saved", async () => {
     const { slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
     press("New application");
@@ -214,5 +238,30 @@ describe("text for something new", () => {
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/applications\/app_/));
     press("New application");
     expect(box("Posting URL").value).toBe("https://a.example");
+  });
+
+  it.each([
+    ["contact", "#/contacts", "New contact name", "Add contact", "contactRelationships", "contacts", "relationshipId"],
+    ["answer", "#/answers", "New answer title", "Add answer", "answerKinds", "answers", "kindId"],
+    ["prep item", "#/prep", "New prep title", "Add prep item", "prepKinds", "prep", "kindId"],
+    ["asset", "#/assets", "New asset name", "Add asset", "assetKinds", "assets", "kindId"],
+  ] as const)("adds a new %s as what its list shows, also when the kept choice has been archived since", async (_name, hash, label, button, list, collection, key) => {
+    const { db, slow } = await open({ hash, fields: {}, more: {}, stored: async () => [] });
+    const settings = await read<Settings>(db, "settings/main");
+    const [first, chosen] = settings.pickLists[list];
+    const select = () => [...document.querySelectorAll("select")].filter((s) => [...s.options].some((o) => o.value === first.id)).at(-1) as HTMLSelectElement;
+    fireEvent.change(select(), { target: { value: chosen.id } });
+    type(label, "first");
+    await go("#/");
+    await go(hash);
+    expect(select().value).toBe(chosen.id);
+    await go("#/");
+    await act(() => put(db, "settings/main", { ...settings, pickLists: { ...settings.pickLists, [list]: settings.pickLists[list].map((e) => (e.id === chosen.id ? { ...e, archived: true } : e)) } }));
+    await go(hash);
+    const shown = select().value;
+    expect(shown).toBe(first.id);
+    press(button);
+    await act(slow.release);
+    expect(await names(db, collection, key)).toEqual([shown]);
   });
 });

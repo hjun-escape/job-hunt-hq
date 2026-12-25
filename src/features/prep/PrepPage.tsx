@@ -9,7 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { PrepEditor } from "./PrepEditor";
 
@@ -22,7 +22,7 @@ export function PrepPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<PrepFilter>({ text: "", kindId: "", pattern: "", difficulty: "" });
   const openPrepKinds = pl.prepKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsent("new prep kind", openPrepKinds[0]?.id ?? "coding");
+  const [newKind, setNewKind] = useUnsentChoice("new prep kind", openPrepKinds, "coding");
   const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new prep title", "");
   const all = Object.values(state.prep);
   const rows = useMemo(() => filterPrep(all, filter), [all, filter]);

@@ -9,7 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { ContactEditor } from "./ContactEditor";
 import { referralEntry, referralRank } from "./referral";
@@ -25,7 +25,7 @@ export function ContactsPage({ parts }: PageProps) {
   const [onlyDue, setOnlyDue] = useState(false);
   const [newName, setNewName, sendNewName] = useUnsent("new contact name", "");
   const openRelationships = settings.pickLists.contactRelationships.filter((r) => !r.archived);
-  const [newRel, setNewRel] = useUnsent("new contact relationship", openRelationships[0]?.id ?? "");
+  const [newRel, setNewRel] = useUnsentChoice("new contact relationship", openRelationships);
   const apps = Object.values(state.applications);
   const today = todayIso(settings.homeTz);
   const flag = (c: Contact) => followUpDue(c, apps, settings.pickLists.statuses, settings.followUpCadenceDays, today);
