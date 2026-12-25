@@ -285,8 +285,8 @@ The sources disagreed on the base of this design, so a throwaway test came befor
 | Question | What we saw | What follows |
 |---|---|---|
 | Can a page be published with the helper declared, and does a press reach it? | Yes. The answer came back in 0.1 seconds. | The helper can be built. |
-| In which views does it work? | Beside a Code session: yes. In Chrome: no. (From the Artifacts list: still to be tried.) As its own Mac app and on a phone: not tried. | The install text names the views that work. |
-| Can the page ask `status` when it opens, without a question each time? | After a press: yes, a tool marked as reading only was used without a question. (By itself on opening: still to be seen, because the helper was not connected yet when the page opened.) | The page asks when it is opened. If that does not work, only after a press or a visit to Settings. |
+| In which views does it work? | Beside a Code session: yes. In Chrome: no. From the Artifacts list: not confirmed. The maintainer reports that it answered, but neither the page nor the app recorded a press there. As its own Mac app and on a phone: not tried. | The install text names the views that work. |
+| Can the page ask `status` when it opens, without a question each time? | After a press: yes, a tool marked as reading only was used without a question. By itself on opening: not seen, because the helper was not connected yet when the page opened. | The page asks when it is opened. If that does not work, only after a press or a visit to Settings. |
 | Does the session open with the whole text and the right folder? | Yes. All three starts went through. The text, the folder and the wait for Enter were noted once, for the session that was then run. | `start_fill` stays. |
 | Does Enter run the skill with its number, and is Chrome ready? | Yes, once, with a small skill that lay in the test folder itself. The Claude in Chrome tools were listed in the session, and nothing was done with them. The session started in the person's own default permission mode. | See [Starting a session](#starting-a-session). That a skill from the plugin starts the same way in the private folder is tried first when helper 2 is built. |
 | What does the app ask? | Whether the page may start it, all three times. It also asked about the folder, and saved its trust after each start. | As described above. |
@@ -308,7 +308,7 @@ Anthropic's public page still says that a published page cannot call local serve
 
 1. **The test.** Done on 2026-12-25.
 2. **Without the helper:** the line for recurring jobs with the text that makes a job write its record, and "Copy for Claude" once the form filling skill can take a list.
-3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
+3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. Its first step settles the two points the test left open: whether it answers from the Artifacts list, and whether the page may ask `status` by itself when it opens. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
 4. **Helper 2:** `start_fill` and the way back, after the form filling skill has passed a small real batch. Everyone installs the new file and publishes the tracker again.
 
 Buttons go in after the dashboard's new look and the lost-typing fix, since both change the same pages.
