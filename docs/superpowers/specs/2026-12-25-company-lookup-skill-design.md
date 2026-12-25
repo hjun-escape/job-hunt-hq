@@ -61,7 +61,7 @@ Plain JavaScript for Node 18 or later, with no packages and no build step. Every
 
 **Finding a company.** The script downloads the full index (27 files, about 5 MB compressed) and searches it locally, including other names. All 27 files are needed because an employer is filed by the first letter of its main name: "TikTok Inc." is also another name of ByteDance. Download and parsing took 0.3 seconds on the maintainer's connection. A copy is saved in the system's temporary folder and reused for 24 hours. The script does not delete it.
 
-**Matching.** Exact domain, then exact name ignoring case, punctuation and endings such as Inc or Ltd, then names starting with the words, then names containing them. Ties go to the larger headline count. The script never picks for Claude. Near-misses are returned as candidates.
+**Matching.** Exact domain, then exact name ignoring case, punctuation and endings such as Inc or Ltd, then names starting with the words, then names whose first words only are split differently ("Walmart" finds WAL-MART ASSOCIATES, "Open AI" finds OpenAI), then names containing the words. Ties go to the larger headline count, and a name starting with the words but with no headline ranks with the differently split ones. Initials written as one word match only a whole name. The script never picks for Claude. Near-misses are returned as candidates.
 
 **Every result includes** the dataset build date, the years covered, the relevant caveats from `meta.json`, and a source link to the file used.
 

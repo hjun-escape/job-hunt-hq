@@ -69,6 +69,68 @@ describe("search", () => {
     expect(search(index, "citadel", 2)).toHaveLength(2);
   });
 
+  describe("when the words are split differently", () => {
+    const us = (id: string, name: string, h: number, also?: string[]) => ({ id, name, c: ["US" as const], h, also });
+    // Live entries of the data built 2026-12-21.
+    const employers = z.array(IndexEntry).parse([
+      us("us-35ab217e05", "WH AR Dental PLLC", 0, ["Walmart Health"]),
+      us("ca-732a6290f0", "Walmart Canada", 0),
+      us("us-2f211b554a", "WAL-MART ASSOCIATES, INC.", 2788),
+      us("us-79e4875814", "Open Text Inc.", 14),
+      us("openai.com", "OpenAI", 307),
+      us("us-b23d0689eb", "Mobile Hub Inc.", 0, ["Boostmobile"]),
+      us("us-a004200eb2", "T-Mobile USA, Inc.", 453),
+      us("us-4784d5450e", "H-E-B, LP", 44),
+      us("us-aa21d7f356", "The RAND Corporation", 9),
+      us("ca-5223792d37", "R&A Kukielka Farms Ltd.", 128),
+      us("ca-1d697fee1e", "R&L Beauregard inc.", 59),
+      us("us-7ad565e00e", "HP Inc.", 217),
+      us("us-84d2d98a77", "H P WU DESIGN & ASSOCIATES INC", 0),
+    ]);
+    const found = (query: string) => search(employers, query).map((m) => [m.name, m.match]);
+
+    it("joins the first words of a name, and lists it with the names that start with the words", () => {
+      expect(found("Walmart")).toEqual([
+        ["WAL-MART ASSOCIATES, INC.", "prefix"],
+        ["WH AR Dental PLLC", "prefix"],
+        ["Walmart Canada", "prefix"],
+      ]);
+      expect(found("OpenText")).toEqual([["Open Text Inc.", "prefix"]]);
+      expect(found("TMobile")[0]).toEqual(["T-Mobile USA, Inc.", "prefix"]);
+    });
+
+    it("finds a one-word name from a spaced query", () => {
+      expect(found("Open AI")).toEqual([["OpenAI", "prefix"]]);
+    });
+
+    it("keeps a name spelled the same way first", () => {
+      const spaced = us("us-0000000001", "Open AI LLC", 0);
+      expect(search([...employers, spaced], "Open AI").map((m) => [m.name, m.match])).toEqual([
+        ["Open AI LLC", "exact"],
+        ["OpenAI", "prefix"],
+      ]);
+    });
+
+    it("joins initials only when they are the whole name, and never an ampersand", () => {
+      expect(found("HEB")).toEqual([["H-E-B, LP", "prefix"]]);
+      expect(found("HP")).toEqual([["HP Inc.", "exact"]]);
+      expect(found("Rand")).toEqual([["The RAND Corporation", "exact"]]);
+    });
+
+    it("never puts a joined name above one spelled as asked that has filings", () => {
+      const links = [us("us-9558296617", "i-Link Solutions, Inc.", 101), us("us-177925a6b8", "iLink Systems, Inc.", 31)];
+      const empty = us("us-0000000002", "iLink Bakery LLC", 0);
+      expect(search([...links, empty], "iLink").map((m) => m.name)).toEqual([
+        "iLink Systems, Inc.", "i-Link Solutions, Inc.", "iLink Bakery LLC",
+      ]);
+    });
+
+    it.each(["meta", "data", "uber", "land"])("does not join part of a word: %s", (query) => {
+      const others = ["Met Analytics Inc", "Da Tamura LLC", "U Berlin LLC", "La Ndiaye LLC", "L&D Farms Ltd"];
+      expect(search(others.map((name, i) => us(`us-000000000${i}`, name, 5)), query)).toEqual([]);
+    });
+  });
+
   it("returns nothing for an unknown or empty name", () => {
     expect(search(index, "zzqx")).toEqual([]);
     expect(search(index, " ., ")).toEqual([]);

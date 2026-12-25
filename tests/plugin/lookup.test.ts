@@ -142,7 +142,7 @@ describe("find", () => {
   it("does not turn no match into does not sponsor", async () => {
     const out = await ok("find", "zzqxv");
     expect(out.matches).toEqual([]);
-    expect(out.note).toMatch(/does not mean.*does not sponsor/);
+    expect(out.note).toMatch(/^No employer in the data matches this text\. This does not mean.*does not sponsor/);
   });
 
   it("fails when part of the index is missing, rather than report no match", async () => {

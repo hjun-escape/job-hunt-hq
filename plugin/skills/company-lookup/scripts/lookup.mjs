@@ -146,7 +146,7 @@ async function find(context, { words }) {
             "headline adds US filings and Canadian positions of the latest complete years. It is for sorting only: " +
             "do not quote it.",
         }
-      : { note: `No filings were found under this name. ${NOT_SPONSOR}` }),
+      : { note: `No employer in the data matches this text. ${NOT_SPONSOR}` }),
   };
 }
 

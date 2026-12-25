@@ -49,12 +49,34 @@ export function normalize(raw) {
   return tokens.join(" ");
 }
 
-const MATCHES = /** @type {const} */ (["domain", "exact", "prefix", "contains"]);
+// The kinds of match, best first. The second "prefix" is for names whose words are only split differently.
+const MATCHES = /** @type {const} */ (["domain", "exact", "prefix", "prefix", "contains"]);
 
 /** The host of a text that looks like a web address, else null. @param {string} text */
 function domainOf(text) {
   const host = text.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0].replace(/^www\./, "");
   return /^[^\s.]+(\.[^\s.]+)+$/.test(host) ? host : null;
+}
+
+/**
+ * Whether the first words of a known name, written as one, are this text: "WAL MART ASSOCIATES" for "WALMART".
+ * Joined initials are often someone else's name ("H P WU DESIGN" for "HP"), so without a word of 3 letters they
+ * must be the whole name. The AND of an ampersand is no such word: "R AND A FARMS" is not "RANDA".
+ * @param {string} known a normalized name
+ * @param {string} joined a normalized query without its spaces
+ */
+function startsJoined(known, joined) {
+  const words = known.split(" ");
+  let text = "";
+  let hasWord = false;
+  for (const [i, word] of words.entries()) {
+    text += word;
+    hasWord ||= word.length > 2 && word !== "AND";
+    if (text.length >= joined.length) {
+      return text === joined && (hasWord || (i === words.length - 1 && !words.includes("AND")));
+    }
+  }
+  return false;
 }
 
 /**
@@ -65,6 +87,7 @@ function domainOf(text) {
 export function search(entries, query, limit = 10) {
   const wanted = normalize(query);
   if (!wanted) return [];
+  const joined = wanted.replaceAll(" ", "");
   const domain = domainOf(query);
   const found = [];
   for (const entry of entries) {
@@ -75,8 +98,11 @@ export function search(entries, query, limit = 10) {
         const known = normalize(name);
         if (known === wanted) tier = Math.min(tier, 1);
         else if (known.startsWith(`${wanted} `)) tier = Math.min(tier, 2);
-        else if (known.includes(wanted)) tier = Math.min(tier, 3);
+        else if (startsJoined(known, joined)) tier = Math.min(tier, 3);
+        else if (known.includes(wanted)) tier = Math.min(tier, 4);
       }
+      // "Walmart Canada", with no headline, does not go before WAL-MART ASSOCIATES.
+      if (tier === 2 && entry.h === 0) tier = 3;
     }
     if (tier < MATCHES.length) found.push({ entry, tier });
   }
