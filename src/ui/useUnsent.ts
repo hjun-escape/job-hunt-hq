@@ -1,4 +1,4 @@
-import { createContext, useContext, useReducer, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { createContext, useContext, useLayoutEffect, useReducer, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { CommitOutcome } from "./useDraft";
 
 interface Box {
@@ -122,9 +122,12 @@ export function useUnsentHere<T>(name: string, blank: T) {
 export const openChoice = (id: string, options: { id: string }[], none = ""): string =>
   options.some((o) => o.id === id) ? id : (options[0]?.id ?? none);
 
-/** `useUnsent` for a select. */
-export function useUnsentChoice(name: string, options: { id: string }[], none?: string): [id: string, set: (id: string) => void] {
+/** `useUnsent` for a select that belongs to a text, such as the kind of a new record to its name. When it comes
+ * on screen without a text, that one was added or never typed, and the next starts from the first choice. */
+export function useUnsentChoice(name: string, text: string, options: { id: string }[], none?: string): [id: string, set: (id: string) => void] {
   const [id, set] = useUnsent(name, "");
+  // Before the person can choose anything.
+  useLayoutEffect(() => { if (!text) set(""); }, []);
   return [openChoice(id, options, none), set];
 }
 

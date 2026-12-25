@@ -22,8 +22,8 @@ export function PrepPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<PrepFilter>({ text: "", kindId: "", pattern: "", difficulty: "" });
   const openPrepKinds = pl.prepKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsentChoice("new prep kind", openPrepKinds, "coding");
   const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new prep title", "");
+  const [newKind, setNewKind] = useUnsentChoice("new prep kind", newTitle, openPrepKinds, "coding");
   const all = Object.values(state.prep);
   const rows = useMemo(() => filterPrep(all, filter), [all, filter]);
   const set = (p: Partial<PrepFilter>) => setFilter({ ...filter, ...p });

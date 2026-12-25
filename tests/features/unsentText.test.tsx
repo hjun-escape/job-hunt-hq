@@ -263,16 +263,21 @@ describe("text for something new", () => {
     expect((await names(db, "applications", "title")).filter((n) => n === "Platform Engineer")).toHaveLength(1);
   });
 
-  it.each([
+  const WITH_A_KIND = [
     ["contact", "#/contacts", "New contact name", "Add contact", "contactRelationships", "contacts", "relationshipId"],
     ["answer", "#/answers", "New answer title", "Add answer", "answerKinds", "answers", "kindId"],
     ["prep item", "#/prep", "New prep title", "Add prep item", "prepKinds", "prep", "kindId"],
     ["asset", "#/assets", "New asset name", "Add asset", "assetKinds", "assets", "kindId"],
-  ] as const)("adds a new %s as what its list shows, also when the kept choice has been archived since", async (_name, hash, label, button, list, collection, key) => {
+  ] as const;
+
+  /** The page's filter lists the same kinds and comes before it. */
+  const kindSelect = (id: string) => [...document.querySelectorAll("select")].filter((s) => [...s.options].some((o) => o.value === id)).at(-1) as HTMLSelectElement;
+
+  it.each(WITH_A_KIND)("adds a new %s as what its list shows, also when the kept choice has been archived since", async (_name, hash, label, button, list, collection, key) => {
     const { db, slow } = await open({ hash, fields: {}, more: {}, stored: async () => [] });
     const settings = await read<Settings>(db, "settings/main");
     const [first, chosen] = settings.pickLists[list];
-    const select = () => [...document.querySelectorAll("select")].filter((s) => [...s.options].some((o) => o.value === first.id)).at(-1) as HTMLSelectElement;
+    const select = () => kindSelect(first.id);
     fireEvent.change(select(), { target: { value: chosen.id } });
     type(label, "first");
     await go("#/");
@@ -286,5 +291,23 @@ describe("text for something new", () => {
     press(button);
     await act(slow.release);
     expect(await names(db, collection, key)).toEqual([shown]);
+  });
+
+  it.each(WITH_A_KIND)("keeps the choice for a new %s only for as long as its name is not stored", async (_name, hash, label, button, list, collection, key) => {
+    const { db, slow } = await open({ hash, fields: {}, more: {}, stored: async () => [] });
+    const [first, chosen] = (await read<Settings>(db, "settings/main")).pickLists[list];
+    fireEvent.change(kindSelect(first.id), { target: { value: chosen.id } });
+    type(label, "first");
+    press(button);
+    await go("#/");
+    await act(() => slow.release(false));
+    await go(hash);
+    expect([box(label).value, kindSelect(first.id).value]).toEqual(["first", chosen.id]);
+    press(button);
+    await act(slow.release);
+    expect(await names(db, collection, key)).toEqual([chosen.id]);
+    await go("#/");
+    await go(hash);
+    expect(kindSelect(first.id).value).toBe(first.id);
   });
 });

@@ -20,8 +20,8 @@ export function AssetsPage({ parts }: PageProps) {
   const sort = useSort("updated", "desc");
   const kinds = settings.pickLists.assetKinds;
   const openKinds = kinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsentChoice("new asset kind", openKinds);
   const [newName, setNewName, sendNewName] = useUnsent("new asset name", "");
+  const [newKind, setNewKind] = useUnsentChoice("new asset kind", newName, openKinds);
   const all = Object.values(state.assets);
   const usedBy = (id: string) => Object.values(state.applications).filter((a) => a.resumeAssetId === id || a.coverLetterAssetId === id).length;
   const countryLabel = (id: string) => settings.pickLists.countries.find((c) => c.id === id)?.label ?? id;

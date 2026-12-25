@@ -22,8 +22,8 @@ export function AnswersPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<AnswerFilter>({ text: "", kindId: "", themeId: "", language: "" });
   const openAnswerKinds = pl.answerKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useUnsentChoice("new answer kind", openAnswerKinds, "answer");
   const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new answer title", "");
+  const [newKind, setNewKind] = useUnsentChoice("new answer kind", newTitle, openAnswerKinds, "answer");
   const apps = Object.values(state.applications);
   const rows = useMemo(() => filterAnswers(Object.values(state.answers), filter), [state.answers, filter]);
   const set = (p: Partial<AnswerFilter>) => setFilter({ ...filter, ...p });

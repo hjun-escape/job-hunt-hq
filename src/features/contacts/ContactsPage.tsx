@@ -25,7 +25,7 @@ export function ContactsPage({ parts }: PageProps) {
   const [onlyDue, setOnlyDue] = useState(false);
   const [newName, setNewName, sendNewName] = useUnsent("new contact name", "");
   const openRelationships = settings.pickLists.contactRelationships.filter((r) => !r.archived);
-  const [newRel, setNewRel] = useUnsentChoice("new contact relationship", openRelationships);
+  const [newRel, setNewRel] = useUnsentChoice("new contact relationship", newName, openRelationships);
   const apps = Object.values(state.applications);
   const today = todayIso(settings.homeTz);
   const flag = (c: Contact) => followUpDue(c, apps, settings.pickLists.statuses, settings.followUpCadenceDays, today);
