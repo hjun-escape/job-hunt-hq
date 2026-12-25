@@ -68,8 +68,10 @@ export function retryOnce(attach: (onError: (e: DbError) => void) => Unsubscribe
 function hasSchema(snap: DocumentSnapshot): boolean {
   return snap.exists && typeof snap.data()?.schemaVersion === "number";
 }
-function hasUpdatedAt(snap: DocumentSnapshot): boolean {
-  return snap.exists && typeof snap.data()?.updatedAt === "string";
+/** An empty document counts as missing: taking a lease on a missing one may create it. Anything in it is
+ * someone's profile, though, whatever else is wrong with it, and must never be replaced by an empty one. */
+function hasContent(snap: DocumentSnapshot): boolean {
+  return snap.exists && Object.keys(snap.data() ?? {}).length > 0;
 }
 
 /** Subscribe the store to every collection plus the two singletons; seed defaults once when missing. */
@@ -127,7 +129,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
     const lease = await ref.acquire({ holder: `seed-${Math.random().toString(36).slice(2)}`, ttlMs: 5000 });
     if (!lease.acquired) return;
     const snap = await ref.get();
-    const seeded = path === SETTINGS_PATH ? hasSchema(snap) : hasUpdatedAt(snap);
+    const seeded = path === SETTINGS_PATH ? hasSchema(snap) : hasContent(snap);
     if (!seeded) await ref.set(build());
   }
 
@@ -179,7 +181,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
       (onError) =>
         db.doc(PROFILE_PATH).onSnapshot((snap) => {
           if (stopped) return;
-          if (!hasUpdatedAt(snap)) {
+          if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("profile"); return; }
             settleDefinitive("profile");
             if (!canEdit) { store.setState({ profile: defaultProfile(now()) }); markReady("profile"); return; }
@@ -187,7 +189,8 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
             return;
           }
           settleDefinitive("profile");
-          store.setState({ profile: snap.data() as unknown as Profile });
+          // One written by hand or by a tool may lack parts that the pages count on.
+          store.setState({ profile: { ...defaultProfile(now()), ...(snap.data() as unknown as Partial<Profile>) } });
           markReady("profile");
         }, onError),
       { isStopped: () => stopped, fail },

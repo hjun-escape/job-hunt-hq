@@ -57,6 +57,31 @@ describe("startSync", () => {
     expect(store.getState().companies.co_2).toBeUndefined();
   });
 
+  it.each([["a number", 20261220], ["an object", { seconds: 1 }], ["null", null], ["missing", undefined]])("keeps a stored profile whose updatedAt is %s", async (_name, updatedAt) => {
+    // Written by hand or by a tool, so other parts can be missing too.
+    const db = createFakeDb();
+    const written = { name: "Hana Test", phones: [{ label: "CA", value: "1" }], ...(updatedAt === undefined ? {} : { updatedAt }) };
+    await db.doc("profile/main").set(written);
+    const store = createStore();
+    const h = startSync(db, store, { homeTz: "UTC", now: () => NOW });
+    await h.ready;
+    expect(store.getState().profile).toMatchObject({ name: "Hana Test", phones: [{ label: "CA", value: "1" }], links: [], sensitiveNote: "" });
+    expect((await db.doc("profile/main").get()).data()).toEqual(written);
+    h.stop();
+  });
+
+  it("seeds a profile document that has nothing in it", async () => {
+    // Asking for a lease on a missing document may leave an empty one behind.
+    const db = createFakeDb();
+    await db.doc("profile/main").set({});
+    const store = createStore();
+    const h = startSync(db, store, { homeTz: "UTC", now: () => NOW });
+    await h.ready;
+    expect((await db.doc("profile/main").get()).data()).toEqual(store.getState().profile);
+    expect(store.getState().profile).toMatchObject({ name: "", phones: [], updatedAt: NOW });
+    h.stop();
+  });
+
   it("marks the store read-only on a terminal subscription error", async () => {
     const db = createFakeDb();
     const broken = {
