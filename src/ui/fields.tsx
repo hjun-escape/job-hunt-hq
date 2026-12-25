@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { isYearHalfTyped } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
 import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
@@ -145,7 +146,7 @@ const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
 /** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (date) => onCommit(date) });
+  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (date) => (isYearHalfTyped(date) ? UNFINISHED : onCommit(date)) });
   return (
     <Field label={label} htmlFor={id}>
       <input id={id} type="date" value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />

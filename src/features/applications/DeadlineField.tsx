@@ -1,4 +1,4 @@
-import { formatForHome, makeDeadline, toLocalInputValue } from "../../domain/dates";
+import { formatForHome, isYearHalfTyped, makeDeadline, toLocalInputValue } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
 import { allTimeZones } from "../../ui/timeZones";
 import { UNFINISHED, useDraft, type CommitOutcome } from "../../ui/useDraft";
@@ -25,6 +25,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
     afterSave: (stored, sent) => (stored.date ? stored : { ...sent, date: "" }),
     save: ({ date, tz, dateOnly }, previous) => {
       if (!date) return previous.date ? onCommit(undefined) : UNFINISHED;
+      if (isYearHalfTyped(date)) return UNFINISHED;
       let deadline: Deadline;
       try {
         deadline = makeDeadline(date, tz, dateOnly);

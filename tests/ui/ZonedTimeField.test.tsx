@@ -45,6 +45,17 @@ describe("ZonedTimeField", () => {
     expect(onCommit).toHaveBeenLastCalledWith({ at: "2026-10-01T00:00:00.000Z", tz: "Asia/Seoul" });
   });
 
+  it("waits for the whole year before it saves", () => {
+    const onCommit = vi.fn();
+    render(<ZonedTimeField label="Scheduled" value={{ at: "2025-10-01T05:00:00.000Z", tz: "Asia/Seoul" }} homeTz="America/Toronto" onCommit={onCommit} />);
+    const time = screen.getByLabelText("Scheduled date and time") as HTMLInputElement;
+    fireEvent.change(time, { target: { value: "0202-10-01T14:00" } });
+    expect(time.value).toBe("0202-10-01T14:00");
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.change(time, { target: { value: "2026-10-01T14:00" } });
+    expect(onCommit.mock.calls).toEqual([[{ at: "2026-10-01T05:00:00.000Z", tz: "Asia/Seoul" }]]);
+  });
+
   it("follows the home time zone when there is no time, also after the time is removed elsewhere", () => {
     const field = (value: ZonedInstant | undefined, homeTz: string) => <ZonedTimeField label="Scheduled" value={value} homeTz={homeTz} onCommit={() => {}} />;
     const { rerender } = render(field({ at: "2026-10-01T05:00:00.000Z", tz: "Asia/Seoul" }, "America/Toronto"));

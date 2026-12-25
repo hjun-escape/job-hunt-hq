@@ -1,4 +1,4 @@
-import { formatForHome, makeZoned, toLocalInputValue } from "../domain/dates";
+import { formatForHome, isYearHalfTyped, makeZoned, toLocalInputValue } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
 import { allTimeZones } from "./timeZones";
 import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
@@ -21,6 +21,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
     afterSave: (stored, sent) => (stored.time ? stored : { ...sent, time: "" }),
     save: ({ time, tz }, previous) => {
       if (!time) return previous.time ? onCommit(undefined) : UNFINISHED;
+      if (isYearHalfTyped(time)) return UNFINISHED;
       let zoned: ZonedInstant;
       try {
         zoned = makeZoned(time, tz);

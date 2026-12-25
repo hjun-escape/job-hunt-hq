@@ -14,6 +14,16 @@ describe("DeadlineField", () => {
     rerender(<DeadlineField value={{ ...v }} homeTz="America/Toronto" onCommit={onCommit} />);
     expect((screen.getByLabelText("Deadline timezone") as HTMLSelectElement).value).toBe("America/Vancouver");
   });
+  it("waits for the whole year before it saves", () => {
+    const onCommit = vi.fn();
+    render(<DeadlineField value={{ at: "2025-10-01T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }} homeTz="America/Toronto" onCommit={onCommit} />);
+    const date = screen.getByLabelText("Deadline date") as HTMLInputElement;
+    fireEvent.change(date, { target: { value: "0202-10-01" } });
+    expect(date.value).toBe("0202-10-01");
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.change(date, { target: { value: "2026-10-01" } });
+    expect(onCommit.mock.calls).toEqual([[{ at: "2026-10-01T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }]]);
+  });
   it("respects disabled", () => {
     render(<DeadlineField value={undefined} homeTz="America/Toronto" onCommit={() => {}} disabled />);
     expect((screen.getByLabelText("Deadline date") as HTMLInputElement).disabled).toBe(true);

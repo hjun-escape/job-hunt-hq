@@ -41,6 +41,10 @@ export function localToUtcIso(local: string, tz: string): string {
   return parseLocal(local, tz).toUTC().toISO() as string;
 }
 
+/** Whether the year in a date box is still being typed. Browsers report the date after every digit,
+ * padded with zeros: typing 2026 gives 0002, 0020 and 0202 first. */
+export const isYearHalfTyped = (value: string): boolean => value.startsWith("0");
+
 export function makeDeadline(value: string, tz: string, dateOnly: boolean): Deadline {
   const dt = dateOnly ? parseLocal(value, tz).endOf("day") : parseLocal(value, tz);
   return { at: dt.toUTC().toISO() as string, tz, dateOnly };
