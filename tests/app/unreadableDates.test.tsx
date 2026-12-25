@@ -115,11 +115,12 @@ describe("records with dates that cannot be read", () => {
     expect(scope.textContent).toContain(stored);
   });
 
-  it("shows an unreadable date as an empty date field, ready for a new one", async () => {
+  it("shows an unreadable date as an empty date field with the stored text under it, ready for a new one", async () => {
     await open("#/contacts/bad0");
     const field = screen.getByLabelText("Last contacted") as HTMLInputElement;
     // The attribute too: a value the input refuses would be written again on every render, over a half-typed date.
     expect([field.value, field.getAttribute("value")]).toEqual(["", ""]);
+    expect(field.closest(".field")?.textContent).toContain('Stored as "12/20/2026"');
     fireEvent.change(field, { target: { value: "2026-12-20" } });
     await waitFor(() => expect(screen.getAllByText("2026-12-20").length).toBeGreaterThan(0));
   });

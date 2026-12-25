@@ -170,6 +170,35 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
   });
 });
 
+describe("DateField with a stored date the box cannot show", () => {
+  it.each([
+    ["12/20/2026", "12/20/2026"], ["next Friday", "next Friday"], ["2026-02-30", "2026-02-30"], ["2026-12-20T10:00:00.000Z", "2026-12-20T10:00:00.000Z"],
+    [20261220, "20261220"], [{ seconds: 1789000000 }, '{"seconds":1789000000}'],
+  ])("says what is stored for %o, until another date is", async (value, text) => {
+    const onCommit = vi.fn(async () => true);
+    const field = (now: unknown) => <DateField label="Date" value={now as string} onCommit={onCommit} />;
+    const { rerender } = render(field(value));
+    const said = `Stored as "${text}", which this box cannot show.`;
+    expect(screen.getByText(said)).toBeTruthy();
+    const box = browserBox(screen.getByLabelText("Date") as HTMLInputElement);
+    box.half("2026-1");
+    rerender(field(value)); // anything else that makes the page render again
+    expect(box.shown()).toBe("2026-1");
+    await box.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    box.whole("2026-12-20");
+    expect(onCommit.mock.calls).toEqual([["2026-12-20"]]);
+    await act(async () => rerender(field("2026-12-20")));
+    expect(screen.queryByText(/Stored as|Not saved/)).toBeNull();
+    expect(box.shown()).toBe("2026-12-20");
+  });
+
+  it("says nothing about a date the box shows, or about none", () => {
+    render(<><DateField label="A" value="2026-12-20" onCommit={() => {}} /><DateField label="B" value="" onCommit={() => {}} /></>);
+    expect(screen.queryByText(/Stored as/)).toBeNull();
+  });
+});
+
 it("DateField does not remove a stored date it cannot show when it is only looked at", async () => {
   const onCommit = vi.fn();
   const { rerender } = render(<DateField label="Date" value="12/20/2026" onCommit={onCommit} />);

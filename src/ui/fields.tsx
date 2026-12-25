@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type ReactNode } from "react";
+import { rawDate } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
 import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
-import { useDateDraft } from "./useDateDraft";
+import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
@@ -146,9 +147,11 @@ interface DateProps {
 }
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { dateBox, hint } = useDateDraft({ label, stored: { date: value }, save: ({ date }) => onCommit(date) });
+  const stored = rawDate(value);
+  const { dateBox, hint } = useDateDraft({ label, stored: { date: stored }, save: ({ date }) => onCommit(date) });
+  const unseen = stored && !boxDate(stored, false) ? `Stored as "${stored}", which this box cannot show.` : undefined;
   return (
-    <Field label={label} htmlFor={id} hint={hint}>
+    <Field label={label} htmlFor={id} hint={hint ?? unseen}>
       <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );
