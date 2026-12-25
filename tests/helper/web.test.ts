@@ -297,8 +297,11 @@ describe("with real requests", () => {
     expect(asked).toEqual(["/moved"]);
   });
 
-  it("stops a body that hangs when its time is over", async () => {
-    const response = await real("https://hjun-escape.github.io/hangs", { timeoutMs: 500 });
+  it.each([
+    ["alone", {}],
+    ["beside a signal", { signal: new AbortController().signal }],
+  ])("stops a body that hangs when its time is over, with the limit %s", async (_, more) => {
+    const response = await real("https://hjun-escape.github.io/hangs", { timeoutMs: 500, ...more });
     await expect(readJson(response, 1_000)).rejects.toMatchObject({ name: "TimeoutError" });
   });
 
