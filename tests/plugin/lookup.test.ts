@@ -255,6 +255,43 @@ describe("company", () => {
     expect(filtered.rows.some((row: any) => row.partlyOutside)).toBe(true);
     expect(filtered.note).toMatch(/partlyOutside/);
   });
+  it("marks state rows as covering only worksites outside the metro areas", async () => {
+    const out = await ok("company", "databricks.com", "--place", "California");
+    const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
+    const state = filtered.rows.filter((row: any) => row.place === "US-CA");
+    expect(state.length).toBeGreaterThan(0);
+    for (const row of state) expect(row.outsideListedAreas).toBe(true);
+    for (const row of filtered.rows.filter((r: any) => r.place.startsWith("cbsa:"))) {
+      expect(row).not.toHaveProperty("outsideListedAreas");
+    }
+    expect(filtered.note).toMatch(/outsideListedAreas.*outside the listed metro areas.*not.*total/);
+  });
+
+  it("marks country rows as having no state given", async () => {
+    const file = sample("databricks.json");
+    const block = file.sponsorship.lca.find((b: any) => b.year === 2026);
+    block.cells.push({ role: "software-engineer", place: "US", filings: 9000 });
+    files.set("companies/databricks.com.json", file);
+
+    const out = await ok("company", "databricks.com", "--place", "usa");
+    const { topPlaces, filtered } = out.companies[0].programs.lca.latestComplete;
+    expect(topPlaces[0]).toMatchObject({ id: "US", noRegionGiven: true });
+    expect(filtered[0].rows[0]).toMatchObject({ place: "US", noRegionGiven: true });
+    expect(filtered[0].rows[0]).not.toHaveProperty("outsideListedAreas");
+    expect(filtered[0].note).toMatch(/noRegionGiven.*without a state.*not a total/);
+  });
+
+  it.each([
+    ["databricks.com", "toronto", "lca", "the United States", "Canada"],
+    ["cohere.com", "nyc", "lmia", "Canada", "the United States"],
+  ])("says why %s has no rows for %s in its %s program", async (id, place, program, covers, other) => {
+    const out = await ok("company", id, "--place", place);
+    const [filtered] = out.companies[0].programs[program].latestComplete.filtered;
+    expect(filtered.rows).toEqual([]);
+    expect(filtered.note).toBe(
+      `This program covers only ${covers}, so it cannot have rows for a place in ${other}.`,
+    );
+  });
 });
 
 describe("who", () => {
@@ -269,6 +306,8 @@ describe("who", () => {
       place: { id: "cbsa:35620" },
     });
     expect(out.lists[0].employers[0]).toEqual({ id: "amazon.com", name: "Amazon", filings: 617 });
+    expect(out.lists[0].employers).toHaveLength(50);
+    expect(out.lists[0]).not.toHaveProperty("moreEmployers");
     expect(out.caveats).toEqual({ general: META.caveats.general, lca: META.caveats.lca });
     expect(out.sources).toContain(`${base}reverse/us/software-engineer.json`);
   });
@@ -288,6 +327,37 @@ describe("who", () => {
     expect(metros).toHaveLength(5);
     for (const metro of metros) expect(metro.within).toEqual(state.place);
     expect(metros.map((l: any) => l.place.id)).toEqual(expect.arrayContaining(["cbsa:41860", "cbsa:41940"]));
+  });
+
+  it("shortens each list when there are several, and says how many were left out", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "California");
+    const published = sample("swe-us.json").places;
+    for (const list of out.lists) {
+      const all = published[list.place.id].length;
+      expect(list.employers).toHaveLength(Math.min(all, 15));
+      expect(list.moreEmployers).toBe(all > 15 ? all - 15 : undefined);
+      expect(list.capped).toBe(all >= 50);
+    }
+    expect(out).not.toHaveProperty("note");
+  });
+
+  it("keeps a country's own list but says it is not a country total", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "canada");
+    const [country, ...metros] = out.lists;
+    expect(country.place).toEqual({ id: "CA", label: "Canada" });
+    expect(country.note).toBe(
+      "This covers only positions the source lists without a province. It is not a total for Canada.",
+    );
+    expect(metros.length).toBeGreaterThan(0);
+    expect(out).not.toHaveProperty("note");
+  });
+
+  it("leaves out an empty country list and says the metro lists are not the country", async () => {
+    const out = await ok("who", "--role", "swe", "--place", "usa");
+    expect(out.lists.map((l: any) => l.place.id)).not.toContain("US");
+    expect(out.lists).toHaveLength(5);
+    for (const list of out.lists) expect(list.within.id).toBe("US");
+    expect(out.note).toMatch(/no country-wide ranking.*United States.*largest areas.*do not add up/);
   });
 
   it("loads each country's file, and counts positions in Canada", async () => {
@@ -369,6 +439,19 @@ describe("mistakes in the command", () => {
     expect(out.closest.length).toBeLessThanOrEqual(5);
     if (role === "sofware engineer") expect(out.closest[0].id).toBe(expected);
     else expect(out.closest.every((t: any) => /engineer/i.test(t.label))).toBe(true);
+  });
+
+  it.each([
+    ["company", "--role", "unknown-role"],
+    ["company", "--place", "unknown-place"],
+  ])("treats an inherited key as any unknown word: %s %s", async (command, flag, error) => {
+    const { code, out } = await lookup([command, "databricks.com", flag, "constructor"]);
+    expect(code).toBe(2);
+    expect(out.error).toBe(error);
+  });
+
+  it("finds no term for an inherited key", async () => {
+    expect(await ok("terms", "constructor")).toMatchObject({ roles: [], places: [] });
   });
 
   it.each([["Califronia"], ["new"]])("offers the closest places for %s", async (place) => {

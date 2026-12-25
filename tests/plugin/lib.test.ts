@@ -95,6 +95,33 @@ describe("resolveTerm", () => {
   });
 });
 
+describe("inherited keys as text", () => {
+  it.each(["constructor", "toString", "valueOf"])("resolves %s to nothing instead of crashing", (text) => {
+    expect(resolveTerm(meta.roles, ROLE_ALIASES, text)).toEqual([]);
+    expect(resolveTerm(meta.places, PLACE_ALIASES, text)).toEqual([]);
+  });
+});
+
+describe("places that cover only part of what they name", () => {
+  it("marks a country in topPlaces as rows with no region given, not as leftovers of metro areas", () => {
+    const file = structuredClone(databricks);
+    const block = file.sponsorship.lca!.find((b) => b.year === 2026)!;
+    if ("tooFew" in block) throw new Error("sample changed");
+    block.cells.push({ role: "all", place: "US", filings: 9000 }, { role: "all", place: "US-WY", filings: 8000 });
+    const [country, state] = summarize(file, meta, {}).programs.lca!.latestComplete.topPlaces;
+    expect(country).toEqual({ id: "US", label: "United States", atLeast: 9000, noRegionGiven: true });
+    expect(state).toEqual({ id: "US-WY", label: "Wyoming", atLeast: 8000, outsideListedAreas: true });
+  });
+
+  it("notes that a country's ranked list holds only what the source gives no region for", () => {
+    const { note } = rank(sweCa, meta, "CA");
+    expect(note).toBe(
+      "This covers only positions the source lists without a province. It is not a total for Canada.",
+    );
+    expect(rank(sweUs, meta, "US").note).toMatch(/only filings the source lists without a state/);
+  });
+});
+
 describe("closest", () => {
   it("offers the right role for a typo", () => {
     expect(closest(meta.roles, "sofware engineer")[0]).toEqual({ id: "software-engineer", label: "Software engineer" });

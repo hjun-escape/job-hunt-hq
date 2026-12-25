@@ -16,6 +16,8 @@ const FLAGS = { find: [], company: ["role", "place"], who: ["role", "place"], te
 const MAX_IDS = 5;
 const MAX_PLACES = 5;
 const MAX_ROWS = 20;
+// Each of several ranked lists is cut to this, to keep the output short.
+const MAX_PER_LIST = 15;
 
 const NOT_SPONSOR =
   "This does not mean the company does not sponsor: it may file under another legal name, have too few filings, " +
@@ -24,6 +26,8 @@ const NOT_SPONSOR =
 const PROGRAM_COUNTRY = { lca: "US", perm: "US", lmia: "CA" };
 const COUNTRY_PROGRAM = { US: "lca", CA: "lmia" };
 const COUNTRY_NAME = { US: "the United States", CA: "Canada" };
+
+const countryOf = (placeId) => (/^(US|cbsa)/.test(placeId) ? "US" : "CA");
 
 /** A failure to report as JSON. Exit code 2 means the command was wrong, 1 that the lookup failed. */
 class Failure extends Error {
@@ -171,10 +175,31 @@ function rowOut({ n, pay, ...row }, unit) {
 
 const atLeastOut = (unit) => (unit === "filings" ? "atLeastFilings" : "atLeastPositions");
 
-function filteredOut({ atLeast, rows }, want, unit) {
+function filteredOut(lib, { atLeast, rows }, want, program) {
+  const unit = program === "lmia" ? "positions" : "filings";
+  const covers = PROGRAM_COUNTRY[program];
+  const shown = rows.slice(0, MAX_ROWS).map((row) => ({ ...rowOut(row, unit), ...lib.partialPlace(row.place) }));
   const notes = [];
-  if (!rows.length) {
+  if (want.place && countryOf(want.place.id) !== covers) {
+    notes.push(
+      `This program covers only ${COUNTRY_NAME[covers]}, so it cannot have rows for a place in ` +
+        `${COUNTRY_NAME[countryOf(want.place.id)]}.`,
+    );
+  } else if (!rows.length) {
     notes.push("No rows match. Small counts are left out of the breakdown, so this does not mean zero.");
+  }
+  if (shown.some((row) => row.outsideListedAreas)) {
+    notes.push(
+      "Rows marked outsideListedAreas cover only worksites outside the listed metro areas. " +
+        "They are not totals for the state or province.",
+    );
+  }
+  if (shown.some((row) => row.noRegionGiven)) {
+    const region = covers === "US" ? "state" : "province";
+    notes.push(
+      `Rows marked noRegionGiven cover only ${unit} the source lists without a ${region}. ` +
+        "They are not a total for the country.",
+    );
   }
   if (rows.some((row) => row.partlyOutside)) {
     notes.push(
@@ -186,7 +211,7 @@ function filteredOut({ atLeast, rows }, want, unit) {
     ...(want.role ? { role: want.role } : {}),
     ...(want.place ? { place: want.place } : {}),
     ...(atLeast === undefined ? {} : { [atLeastOut(unit)]: atLeast }),
-    rows: rows.slice(0, MAX_ROWS).map((row) => rowOut(row, unit)),
+    rows: shown,
     moreRows: Math.max(0, rows.length - MAX_ROWS),
     ...(notes.length ? { note: notes.join(" ") } : {}),
   };
@@ -250,7 +275,7 @@ function companyOut(lib, meta, file, role, places) {
     const unit = name === "lmia" ? "positions" : "filings";
     const filtered = summaries.flatMap((summary, i) => {
       const found = summary.programs[name].latestComplete.filtered;
-      return found ? [filteredOut(found, wants[i], unit)] : [];
+      return found ? [filteredOut(lib, found, wants[i], name)] : [];
     });
     programsOut[name] = {
       latestComplete: latestOut(program.latestComplete, filtered, unit),
@@ -325,12 +350,16 @@ function rankedOut(lib, meta, reverseFile, country, place, within) {
   };
 }
 
+/** A ranked list cut to its first employers, saying how many it left out. */
+function shortened(list) {
+  const more = list.employers.length - MAX_PER_LIST;
+  return more > 0 ? { ...list, employers: list.employers.slice(0, MAX_PER_LIST), moreEmployers: more } : list;
+}
+
 async function who(context, { role, place }) {
   const { lib, meta, store, used } = context;
   const wantedRole = roleFor(lib, meta, role);
   const wantedPlaces = placesFor(lib, meta, place);
-  const countryOf = (id) => (/^(US|cbsa)/.test(id) ? "US" : "CA");
-
   const reverseFiles = new Map();
   for (const country of new Set(wantedPlaces.map((p) => countryOf(p.id)))) {
     const file = await optional(store, `reverse/${country.toLowerCase()}/${wantedRole.id}.json`);
@@ -339,6 +368,7 @@ async function who(context, { role, place }) {
   }
 
   const lists = [];
+  const notes = [];
   const listed = new Set();
   const add = (list) => {
     if (!listed.has(list.place.id)) lists.push(list);
@@ -354,12 +384,18 @@ async function who(context, { role, place }) {
       add({ country, place: wanted, employers: [], note });
       continue;
     }
-    add(rankedOut(lib, meta, reverseFile, country, wanted));
     // A state, province or country holds only leftovers, so its metro areas are listed beside it.
-    if (/^(cbsa|cma):/.test(wanted.id)) continue;
-    for (const id of lib.metrosIn(wanted.id, meta, reverseFile)) {
-      add(rankedOut(lib, meta, reverseFile, country, { id }, wanted));
+    const metros = /^(cbsa|cma):/.test(wanted.id) ? [] : lib.metrosIn(wanted.id, meta, reverseFile);
+    // An empty list under a country's name would read as the country's ranking.
+    if (wanted.id === country && !reverseFile.places[country] && metros.length) {
+      notes.push(
+        `The data has no country-wide ranking for ${COUNTRY_NAME[country]}. ` +
+          "The metro lists shown are only the largest areas, and they do not add up to the country.",
+      );
+    } else {
+      add(rankedOut(lib, meta, reverseFile, country, wanted));
     }
+    for (const id of metros) add(rankedOut(lib, meta, reverseFile, country, { id }, wanted));
   }
   return {
     caveats: caveatsFor(
@@ -367,7 +403,8 @@ async function who(context, { role, place }) {
       [...reverseFiles.keys()].map((country) => COUNTRY_PROGRAM[country]),
     ),
     role: wantedRole,
-    lists,
+    lists: lists.length > 1 ? lists.map(shortened) : lists,
+    ...(notes.length ? { note: notes.join(" ") } : {}),
   };
 }
 

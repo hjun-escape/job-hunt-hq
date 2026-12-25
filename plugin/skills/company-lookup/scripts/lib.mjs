@@ -142,7 +142,7 @@ export function resolveTerm(labels, aliases, text) {
   const wanted = fold(text);
   if (!wanted) return [];
   const term = (/** @type {string} */ id) => ({ id, label: labels[id] });
-  const aliased = (aliases[wanted] ?? []).filter((id) => Object.hasOwn(labels, id));
+  const aliased = ((Object.hasOwn(aliases, wanted) && aliases[wanted]) || []).filter((id) => Object.hasOwn(labels, id));
   if (aliased.length) return aliased.map(term);
   const ids = Object.keys(labels);
   const same = ids.filter((id) => fold(id) === wanted || fold(labels[id]) === wanted);
@@ -235,6 +235,17 @@ function within(place, wanted, meta) {
   return regions.length > 1 ? "partly" : "inside";
 }
 
+/**
+ * How figures filed under a region id cover only part of it: a state or province row holds the worksites that
+ * no metro area row does, a country row those the source gives no state or province for.
+ * @param {string} id a place id
+ * @returns {{ outsideListedAreas?: true, noRegionGiven?: true }}
+ */
+export function partialPlace(id) {
+  if (!REGION_ID.test(id)) return {};
+  return id.includes("-") ? { outsideListedAreas: true } : { noRegionGiven: true };
+}
+
 /** The headline figure of a row or total: filings in the US, approved positions in Canada. @param {UsCell | CaCell} c */
 const countOf = (c) => ("filings" in c ? c.filings : c.positions);
 
@@ -259,8 +270,7 @@ function top(cells, key, labels) {
       id,
       label: labels[id] ?? id,
       atLeast,
-      // A state or province row holds only the worksites that no metro area row does.
-      ...(key === "place" && REGION_ID.test(id) ? { outsideListedAreas: true } : {}),
+      ...(key === "place" ? partialPlace(id) : {}),
     }));
 }
 
@@ -396,6 +406,20 @@ export function summarize(file, meta, want) {
 }
 
 /**
+ * @param {"US" | "CA"} country
+ * @param {string} regionId
+ * @param {string} label
+ */
+function partialNote(country, regionId, label) {
+  const only = partialPlace(regionId).outsideListedAreas
+    ? "worksites outside the listed metro areas"
+    : country === "US"
+      ? "filings the source lists without a state"
+      : "positions the source lists without a province";
+  return `This covers only ${only}. It is not a total for ${label}.`;
+}
+
+/**
  * The published ranking of employers for one role in one place.
  * @param {ReverseFile} reverseFile
  * @param {Meta} meta
@@ -410,9 +434,7 @@ export function rank(reverseFile, meta, placeId) {
     // The files stop at 50 employers a place.
     capped: employers.length >= 50,
     employers,
-    ...(REGION_ID.test(placeId)
-      ? { note: `This covers only worksites outside the listed metro areas. It is not a total for ${label}.` }
-      : {}),
+    ...(REGION_ID.test(placeId) ? { note: partialNote(reverseFile.country, placeId, label) } : {}),
   };
 }
 
