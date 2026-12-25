@@ -121,3 +121,31 @@ The test of the speed also takes `"\u0301"`, `"\u0301".repeat(29) + "a"`, `"\u06
   The comment names what is lost on purpose: the three flags, private-use signs such as the Apple logo or an icon, and marks above 30. A pattern of ordinary spaces is not touched.
 - [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`, `npm run build`, then the whole suite once in two halves. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): turn signs that only some programs show into a space`.
+
+### Task 3: Joiners that stand in front
+
+**After Task 2.** Its review drew words before and after in two browsers. Bengali and Kannada write the word for RAM or rank with the joiner in front of the virama, and without it the word is another one. The same goes for a Khmer sign and for a Persian letter with two marks.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`.
+
+- [ ] **Step 1: Failing tests.** These stay as they are:
+
+```ts
+"\u09b0\u200d\u09cd\u09af\u09be\u09ae", "\u09b0\u200d\u09cd\u09af\u09be\u0982\u0995", "\u0cb0\u200d\u0ccd\u0caf\u0cbe\u0cb2\u0cbf", "\u0d9a\u200d\u0dca\u0d9a",   // RAM, rank, rally, two touching letters
+"\u179f\u17ca\u200c\u17b8", "\u0628\u0651\u064e\u200c\u0628", "0\ufe0f\u20e3", "9\ufe0f\u20e3",
+```
+
+These change:
+
+```ts
+["a\u200d\u094d", "a\u200d\u094d"], ["1\u200d\u094d", "1\u094d"], ["\u0930\u200d\u200d\u094d", "\u0930\u094d"], ["\u0930\u200c\u094d", "\u0930\u094d"],      // any letter counts, a digit does not, and one joiner only
+["\u0628\u200d\u0628", "\u0628\u0628"], ["\u094d\u200d\u200c", "\u094d\u200d"], ["a\u200c\u0628", "a\u0628"], ["\u0628\u200ca", "\u0628a"], ["\u0628\u034f\u200c\u0628", "\u0628\u0628"],
+["\u0628\u0651\u064e\u0650\u200c\u0628", "\u0628\u0651\u064e\u0650\u0628"], ["\u179f\u200c\u17b8", "\u179f\u17b8"], ["\r\u200b\n", "\n\n"],
+```
+
+U+FFFA, U+001B and U+0092 join the lists of signs that go or become a space. "Gives the same when it runs again" gets "\u0930", "\u17ca" and "\u17b8" as pieces, up to three in a row if four take over 30 seconds.
+
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** Three changes in `AT_WORK`: one U+200D between a letter (`\p{L}`, itself not a sign that shows nothing) and a virama; one U+200C between U+17C9 or U+17CA and a Khmer vowel (U+17B7 to U+17BA, U+17BE); up to two marks before the U+200C between Arabic letters. Two comments: that a mark named there can still be cut by `MARKS`, which then takes its joiner along, and under "Lost on purpose" the joiner behind the Arabic letter heh at the end of a word, and those of Javanese, Balinese and Mongolian. The function's comment also says that a caller limits texts to a few million characters first, because a longer run throws.
+- [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): keep the joiners that stand in front of a virama`.
