@@ -49,8 +49,11 @@ describe("ZonedTimeField", () => {
     const onCommit = vi.fn();
     render(<ZonedTimeField label="Scheduled" value={{ at: "2025-10-01T05:00:00.000Z", tz: "Asia/Seoul" }} homeTz="America/Toronto" onCommit={onCommit} />);
     const time = screen.getByLabelText("Scheduled date and time") as HTMLInputElement;
-    fireEvent.change(time, { target: { value: "0202-10-01T14:00" } });
-    expect(time.value).toBe("0202-10-01T14:00");
+    expect(time.max).toBe("9999-12-31T23:59");
+    for (const value of ["0202-10-01T14:00", "20261-10-01T14:00"]) {
+      fireEvent.change(time, { target: { value } });
+      expect(time.value).toBe(value);
+    }
     expect(onCommit).not.toHaveBeenCalled();
     fireEvent.change(time, { target: { value: "2026-10-01T14:00" } });
     expect(onCommit.mock.calls).toEqual([[{ at: "2026-10-01T05:00:00.000Z", tz: "Asia/Seoul" }]]);

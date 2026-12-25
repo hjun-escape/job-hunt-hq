@@ -343,7 +343,7 @@ describe("DateField", () => {
   // A browser reports the date after every digit of the year: 0002, 0020, 0202, then 2026.
   it("waits for the whole year before it saves", async () => {
     const f = mount(DateField, "2025-11-30");
-    for (const date of ["0002-11-30", "0020-11-30", "0202-11-30"]) {
+    for (const date of ["0002-11-30", "0020-11-30", "0202-11-30", "20261-11-30", "202611-11-30"]) {
       f.type(date);
       expect(f.input.value).toBe(date);
     }
@@ -351,6 +351,11 @@ describe("DateField", () => {
     expect(f.texts()).toEqual([]);
     f.type("2026-11-30");
     expect(f.texts()).toEqual(["2026-11-30"]);
+  });
+
+  // Without a latest date, a browser takes six digits for the year and does not move on after four.
+  it("takes four digits for the year", () => {
+    expect(mount(DateField, "").input.max).toBe("9999-12-31");
   });
 
   it("goes back to the stored date when the save fails, and can save that date again", async () => {

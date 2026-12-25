@@ -1,4 +1,4 @@
-import { formatForHome, isYearHalfTyped, makeDeadline, toLocalInputValue } from "../../domain/dates";
+import { formatForHome, isYearUnfinished, LAST_DAY, makeDeadline, toLocalInputValue } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
 import { allTimeZones } from "../../ui/timeZones";
 import { UNFINISHED, useDraft, type CommitOutcome } from "../../ui/useDraft";
@@ -25,7 +25,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
     afterSave: (stored, sent) => (stored.date ? stored : { ...sent, date: "" }),
     save: ({ date, tz, dateOnly }, previous) => {
       if (!date) return previous.date ? onCommit(undefined) : UNFINISHED;
-      if (isYearHalfTyped(date)) return UNFINISHED;
+      if (isYearUnfinished(date)) return UNFINISHED;
       let deadline: Deadline;
       try {
         deadline = makeDeadline(date, tz, dateOnly);
@@ -42,7 +42,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
     <div className="field">
       <span className="field-label">Deadline</span>
       <div className="row zoned-row">
-        <input aria-label={draft.dateOnly ? "Deadline date" : "Deadline date and time"} type={draft.dateOnly ? "date" : "datetime-local"} value={draft.date} disabled={disabled}
+        <input aria-label={draft.dateOnly ? "Deadline date" : "Deadline date and time"} type={draft.dateOnly ? "date" : "datetime-local"} max={draft.dateOnly ? LAST_DAY : `${LAST_DAY}T23:59`} value={draft.date} disabled={disabled}
           onChange={(e) => change({ date: e.target.value })} />
         <select aria-label="Deadline timezone" value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
           {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}

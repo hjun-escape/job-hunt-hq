@@ -1,4 +1,4 @@
-import { formatForHome, isYearHalfTyped, makeZoned, toLocalInputValue } from "../domain/dates";
+import { formatForHome, isYearUnfinished, LAST_DAY, makeZoned, toLocalInputValue } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
 import { allTimeZones } from "./timeZones";
 import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
@@ -21,7 +21,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
     afterSave: (stored, sent) => (stored.time ? stored : { ...sent, time: "" }),
     save: ({ time, tz }, previous) => {
       if (!time) return previous.time ? onCommit(undefined) : UNFINISHED;
-      if (isYearHalfTyped(time)) return UNFINISHED;
+      if (isYearUnfinished(time)) return UNFINISHED;
       let zoned: ZonedInstant;
       try {
         zoned = makeZoned(time, tz);
@@ -37,7 +37,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="row zoned-row">
-        <input aria-label={`${label} date and time`} type="datetime-local" value={draft.time} disabled={disabled}
+        <input aria-label={`${label} date and time`} type="datetime-local" max={`${LAST_DAY}T23:59`} value={draft.time} disabled={disabled}
           onChange={(e) => change({ time: e.target.value })} />
         <select aria-label={`${label} timezone`} value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
           {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}

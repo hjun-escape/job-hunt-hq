@@ -18,11 +18,16 @@ describe("DeadlineField", () => {
     const onCommit = vi.fn();
     render(<DeadlineField value={{ at: "2025-10-01T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }} homeTz="America/Toronto" onCommit={onCommit} />);
     const date = screen.getByLabelText("Deadline date") as HTMLInputElement;
-    fireEvent.change(date, { target: { value: "0202-10-01" } });
-    expect(date.value).toBe("0202-10-01");
+    expect(date.max).toBe("9999-12-31");
+    for (const value of ["0202-10-01", "20261-10-01"]) {
+      fireEvent.change(date, { target: { value } });
+      expect(date.value).toBe(value);
+    }
     expect(onCommit).not.toHaveBeenCalled();
     fireEvent.change(date, { target: { value: "2026-10-01" } });
     expect(onCommit.mock.calls).toEqual([[{ at: "2026-10-01T14:59:59.999Z", tz: "Asia/Seoul", dateOnly: true }]]);
+    fireEvent.click(screen.getByLabelText("Date only"));
+    expect((screen.getByLabelText("Deadline date and time") as HTMLInputElement).max).toBe("9999-12-31T23:59");
   });
   it("respects disabled", () => {
     render(<DeadlineField value={undefined} homeTz="America/Toronto" onCommit={() => {}} disabled />);

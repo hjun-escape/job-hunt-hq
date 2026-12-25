@@ -41,9 +41,13 @@ export function localToUtcIso(local: string, tz: string): string {
   return parseLocal(local, tz).toUTC().toISO() as string;
 }
 
-/** Whether the year in a date box is still being typed. Browsers report the date after every digit,
- * padded with zeros: typing 2026 gives 0002, 0020 and 0202 first. */
-export const isYearHalfTyped = (value: string): boolean => value.startsWith("0");
+/** The latest day a date box takes. Without one, browsers accept six digits for the year, and do not
+ * move on to the month after four. */
+export const LAST_DAY = "9999-12-31";
+
+/** Whether the year in a date box is not typed out yet, or has a digit too many. Browsers report the
+ * date after every digit, padded with zeros: typing 2026 gives 0002, 0020 and 0202 first. */
+export const isYearUnfinished = (value: string): boolean => !/^([1-9]\d{3}-|$)/.test(value);
 
 export function makeDeadline(value: string, tz: string, dateOnly: boolean): Deadline {
   const dt = dateOnly ? parseLocal(value, tz).endOf("day") : parseLocal(value, tz);
