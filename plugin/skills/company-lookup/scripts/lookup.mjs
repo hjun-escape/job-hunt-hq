@@ -1,6 +1,13 @@
 // The command line of the company lookup. It prints one JSON object, for a success and for an error.
+// Other programs load this file and call `answer`: then nothing is printed.
 // Node must be able to read this file before it can say that it is too old, so it uses no `?.`, no `??` and
-// no top-level await, and it loads the other modules only after checking the version.
+// no top-level await, and it loads the other modules of the skill only after checking the version. The names of
+// Node's own modules have no `node:` in front, because the first versions of Node 14 cannot import those.
+
+import { realpathSync } from "fs";
+import { fileURLToPath } from "url";
+
+/** @typedef {import("./data.mjs").Fetch} Fetch */
 
 const BASE_URL = "https://hjun-escape.github.io/job-hunt-hq/data/v1/";
 
@@ -55,12 +62,16 @@ class Failure extends Error {
 
 const usageError = (message) => new Failure(2, "usage", message, { usage: USAGE });
 
-/** @param {string[]} args */
+/** @param {unknown} command */
+function checkCommand(command) {
+  if (!command || typeof command !== "string") throw usageError("No command given.");
+  if (!Object.prototype.hasOwnProperty.call(FLAGS, command)) throw usageError(`Unknown command: ${command}`);
+}
+
+/** The request on the command line, for `checkedRequest` to look at. @param {string[]} args */
 function parse(args) {
   const command = args[0];
-  if (!Object.prototype.hasOwnProperty.call(FLAGS, command)) {
-    throw usageError(command ? `Unknown command: ${command}` : "No command given.");
-  }
+  checkCommand(command);
   const words = [];
   const flags = {};
   for (let i = 1; i < args.length; i++) {
@@ -75,16 +86,31 @@ function parse(args) {
     if (!value || value.startsWith("--")) throw usageError(`--${name} needs a value.`);
     flags[name] = value;
   }
+  return { command, words, role: flags.role, place: flags.place };
+}
 
-  if (command === "find" && !words.length) throw usageError("find needs a name or a domain.");
+/** A copy of the request, if it is complete. Another program can hand in anything, so each kind is checked too. */
+function checkedRequest(asked) {
+  const { command, words: given, role, place } = Object(asked);
+  checkCommand(command);
+  // The copy fills the holes of a list, which `every` would skip.
+  const words = Array.isArray(given) && [...given];
+  if (!words || !words.every((word) => typeof word === "string")) throw usageError("The words must be a list of text.");
+  for (const [name, value] of Object.entries({ role, place })) {
+    if (value === undefined) continue;
+    if (!FLAGS[command].includes(name)) throw usageError(`${command} has no option --${name}.`);
+    if (!value || typeof value !== "string") throw usageError(`--${name} needs a value.`);
+  }
+
+  if (command === "find" && !words.join("").trim()) throw usageError("find needs a name or a domain.");
   if (command === "company" && (!words.length || words.length > MAX_IDS)) {
     throw usageError(`company needs 1 to ${MAX_IDS} ids.`);
   }
   if (command === "who") {
     if (words.length) throw usageError("who takes only --role and --place. Quote a value of several words.");
-    if (!flags.role || !flags.place) throw usageError("who needs both --role and --place.");
+    if (!role || !place) throw usageError("who needs both --role and --place.");
   }
-  return { command, words, role: flags.role, place: flags.place };
+  return { command, words, role, place };
 }
 
 /** Notes which files a result was made from, and how old the oldest of them is. */
@@ -530,12 +556,15 @@ async function terms(context, { words }) {
 
 const COMMANDS = { find, company, who, terms };
 
-async function run(args) {
-  const major = Number(process.versions.node.split(".")[0]);
-  if (major < 18) {
-    throw new Failure(1, "node-version", `This needs Node 18 or later. This is Node ${process.versions.node}.`);
-  }
-  const request = parse(args);
+/**
+ * One lookup without the command line. It prints nothing and leaves the exit code alone.
+ * @param {{ command: "find" | "company" | "who" | "terms", words: string[], role?: string, place?: string }} asked
+ * @param {{ baseUrl?: string, fetch?: Fetch, dir?: string, now?: () => number }} [options]
+ *   What is left out is the published data, the usual folder for copies, and Node's own fetch and clock.
+ * @returns {Promise<any>} the object the command prints. It rejects as the command fails: see `failureOf`.
+ */
+export async function answer(asked, options = {}) {
+  const request = checkedRequest(asked);
   const lib = await import("./lib.mjs");
   const data = await import("./data.mjs");
 
@@ -550,9 +579,14 @@ async function run(args) {
     });
   }
 
-  let baseUrl = process.env.JHH_DATA_URL || BASE_URL;
+  let baseUrl = options.baseUrl || BASE_URL;
   if (!baseUrl.endsWith("/")) baseUrl += "/";
-  const store = data.createStore({ baseUrl, dir: data.defaultDir(), fetch, now: Date.now });
+  const store = data.createStore({
+    baseUrl,
+    dir: options.dir || data.defaultDir(),
+    fetch: options.fetch || fetch,
+    now: options.now || Date.now,
+  });
   const used = provenance();
 
   const metaFile = await optional(store, "meta.json");
@@ -567,15 +601,42 @@ async function run(args) {
   return { command: request.command, builtAt: meta.builtAt, years: meta.years, ...result, ...used.result() };
 }
 
+/**
+ * What the command does with an error: the exit code it sets and the object it prints.
+ * @param {any} error what `answer` rejected with
+ * @returns {{ exitCode: 1 | 2, body: { error: string, message: string, [detail: string]: any } }}
+ */
+export function failureOf(error) {
+  if (error instanceof Failure) return { exitCode: error.exitCode, body: error.body };
+  const name = error.name === "Unavailable" ? "unavailable" : "unexpected";
+  return { exitCode: 1, body: { error: name, message: error.message } };
+}
+
+async function run(args) {
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major < 18) {
+    throw new Failure(1, "node-version", `This needs Node 18 or later. This is Node ${process.versions.node}.`);
+  }
+  return answer(parse(args), { baseUrl: process.env.JHH_DATA_URL });
+}
+
 const print = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
-run(process.argv.slice(2)).then(print, (error) => {
-  // process.exitCode rather than process.exit(), so that piped output is never cut short.
-  if (error instanceof Failure) {
-    process.exitCode = error.exitCode;
-    print(error.body);
-  } else {
-    process.exitCode = 1;
-    print({ error: error.name === "Unavailable" ? "unavailable" : "unexpected", message: error.message });
+/** Whether this file is the program that was started, also through a link, or only loaded by another program. */
+function isStarted() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    // Node was started without a file, or the first argument is no file.
+    return false;
   }
-});
+}
+
+if (isStarted()) {
+  run(process.argv.slice(2)).then(print, (error) => {
+    const { exitCode, body } = failureOf(error);
+    // process.exitCode rather than process.exit(), so that piped output is never cut short.
+    process.exitCode = exitCode;
+    print(body);
+  });
+}

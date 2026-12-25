@@ -1,13 +1,13 @@
 // @vitest-environment node
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeName } from "../../pipeline/normalize/names";
 
 const SCRIPT = fileURLToPath(new URL("../../plugin/skills/company-lookup/scripts/lookup.mjs", import.meta.url));
@@ -707,6 +707,13 @@ describe("mistakes in the command", () => {
     expect(requests).toEqual([]);
   });
 
+  it.each([[""], ["  "], [" ", "\t"]])("exits 2 for a name of only spaces, before any request: %j", async (...words) => {
+    const { code, out } = await lookup(["find", ...words]);
+    expect(code).toBe(2);
+    expect(out).toMatchObject({ error: "usage", message: "find needs a name or a domain." });
+    expect(requests).toEqual([]);
+  });
+
   it.each([
     ["sofware engineer", "software-engineer"],
     ["engineer", "software-engineer"],
@@ -807,5 +814,145 @@ describe("when the data cannot be read", () => {
     expect(out.error).toBe("node-version");
     expect(out.message).toMatch(/18/);
     expect(requests).toEqual([]);
+  });
+});
+
+describe("as a module", () => {
+  const from = () => ({ baseUrl: base, dir: tmp });
+
+  it("gives another program what the command prints", async () => {
+    const { answer } = await import(SCRIPT);
+    for (const args of [["find", "databricks"], ["company", "databricks.com"]]) {
+      const { savedAt, ...printed } = await ok(...args);
+      expect(await answer({ command: args[0], words: args.slice(1) }, from())).toMatchObject(printed);
+    }
+  });
+
+  it("takes the role and the place as the command takes its options", async () => {
+    const { answer } = await import(SCRIPT);
+    const wanted = { role: "swe", place: "nyc" };
+    const options = ["--role", "swe", "--place", "nyc"];
+    for (const [command, ...words] of [["who"], ["company", "databricks.com"]]) {
+      const { savedAt, ...printed } = await ok(command, ...words, ...options);
+      expect(await answer({ command, words, ...wanted }, from())).toMatchObject(printed);
+    }
+  });
+
+  it("checks a request that did not come through the command line, before any download", async () => {
+    const { answer, failureOf } = await import(SCRIPT);
+    for (const asked of [
+      { command: "constructor", words: [] },
+      { command: "find", words: [] },
+      { command: "find", words: ["  "] },
+      { command: "company", words: [] },
+      { command: "company", words: ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"] },
+      { command: "company", words: ["../meta"] },
+      { command: "who", words: [], role: "swe" },
+      { command: "who", words: ["swe"], role: "swe", place: "nyc" },
+      { command: "find", words: ["databricks"], place: "nyc" },
+      { command: "company", words: ["databricks.com"], role: "" },
+    ]) {
+      const failure = await answer(asked, from()).then(() => null, failureOf);
+      expect(failure).toMatchObject({ exitCode: 2, body: { error: "usage" } });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ["nothing", undefined],
+    ["null", null],
+    ["a text", "find"],
+    ["no command", { words: ["x"] }],
+    ["a command in a list", { command: ["find"], words: ["x"] }],
+    ["a command that is a symbol", { command: Symbol("find"), words: ["x"] }],
+    ["no words", { command: "find" }],
+    ["words that are a text", { command: "find", words: "x" }],
+    ["words that only look like a list", { command: "find", words: { length: 1, 0: "x" } }],
+    ["a word that is a number", { command: "find", words: [1] }],
+    ["a word that is null", { command: "terms", words: [null] }],
+    ["a word that is missing", { command: "find", words: Array(1) }],
+    ["an id in a list", { command: "company", words: [["databricks.com"]] }],
+    ["a role that is a number", { command: "company", words: ["databricks.com"], role: 5 }],
+    ["a role that is null", { command: "who", words: [], role: null, place: "nyc" }],
+    ["a place in a list", { command: "who", words: [], role: "swe", place: ["nyc"] }],
+  ])("refuses a request of the wrong kind as usage: %s", async (_, asked) => {
+    const { answer, failureOf } = await import(SCRIPT);
+    const failure = await answer(asked, from()).then(() => null, failureOf);
+    expect(failure).toMatchObject({ exitCode: 2, body: { error: "usage", message: expect.any(String) } });
+    expect(requests).toEqual([]);
+  });
+
+  it("names a failed lookup and an unexpected error as the command does", async () => {
+    const { answer, failureOf } = await import(SCRIPT);
+    const missing = await answer({ command: "company", words: ["example.com"] }, from()).then(() => null, failureOf);
+    expect(missing).toMatchObject({ exitCode: 1, body: { error: "not-found", missing: ["example.com"] } });
+    failing = true;
+    const failed = await answer({ command: "find", words: ["x"] }, { baseUrl: base, dir: join(tmp, "empty") })
+      .then(() => null, failureOf);
+    expect(failed).toEqual({
+      exitCode: 1,
+      body: { error: "unavailable", message: `Could not download ${base}meta.json` },
+    });
+    expect(failureOf(new TypeError("oops"))).toEqual({ exitCode: 1, body: { error: "unexpected", message: "oops" } });
+  });
+
+  it("answers several calls at once without mixing them, printing or setting the exit code", async () => {
+    const { answer, failureOf } = await import(SCRIPT);
+    const calls = [
+      { command: "company", words: ["databricks.com"] },
+      { command: "company", words: ["cohere.com"] },
+      { command: "company", words: ["../meta"] },
+      { command: "find", words: ["citadel"] },
+      { command: "who", words: [], role: "swe", place: "nyc" },
+      { command: "terms", words: [] },
+    ];
+    const now = () => Date.UTC(2031, 0, 2);
+    const run = (asked: unknown, dir: string) => answer(asked, { baseUrl: base, dir: join(tmp, dir), now }).catch(failureOf);
+    const alone: unknown[] = [];
+    for (const [i, asked] of calls.entries()) alone.push(await run(asked, `alone-${i}`));
+
+    const exitCode = process.exitCode;
+    const print = vi.spyOn(process.stdout, "write");
+    let printed: unknown[];
+    let together: any[];
+    try {
+      together = await Promise.all(calls.map((asked) => run(asked, "together")));
+      printed = [...print.mock.calls];
+    } finally {
+      print.mockRestore();
+    }
+    expect(together).toEqual(alone);
+    expect(together[0]).toMatchObject({ savedAt: "2031-01-02T00:00:00.000Z", stale: false });
+    expect(together[0].sources).toEqual([`${base}meta.json`, `${base}companies/databricks.com.json`]);
+    expect(printed).toEqual([]);
+    expect(process.exitCode).toBe(exitCode);
+  });
+
+  it("does not listen to JHH_DATA_URL", async () => {
+    const { answer } = await import(SCRIPT);
+    const asked: string[] = [];
+    const fetch = async (url: string) => (asked.push(url), new Response("{}", { status: 404 }));
+    process.env.JHH_DATA_URL = base;
+    try {
+      await answer({ command: "find", words: ["x"] }, { dir: tmp, fetch }).catch(() => {});
+    } finally {
+      delete process.env.JHH_DATA_URL;
+    }
+    expect(asked).toEqual(["https://hjun-escape.github.io/job-hunt-hq/data/v1/meta.json"]);
+  });
+
+  it("still prints when it is started through a linked folder", async () => {
+    const link = join(tmp, "linked");
+    await symlink(dirname(SCRIPT), link);
+    for (const options of [[], ["--preserve-symlinks-main"]]) {
+      const { stdout } = spawnSync(process.execPath, [...options, join(link, "lookup.mjs")], { encoding: "utf8" });
+      expect(JSON.parse(stdout).error).toBe("usage");
+    }
+  });
+
+  it.each([[[]], [["no-such-file"]]])("does nothing when a program started with %j loads it", (args) => {
+    const load = `await import(${JSON.stringify(pathToFileURL(SCRIPT).href)})`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", load, ...args], { encoding: "utf8" });
+    expect(run).toMatchObject({ status: 0, stdout: "", stderr: "" });
   });
 });
