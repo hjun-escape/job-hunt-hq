@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { RowsEditor } from "../../src/ui/RowsEditor";
+import { ROW_GONE, RowsEditor } from "../../src/ui/RowsEditor";
 
 type Row = { label: string; value: string };
 
@@ -83,15 +83,28 @@ describe("RowsEditor", () => {
     expect(onChange.mock.lastCall![0]([kr, us])).toEqual([{ label: "KR", value: "22" }, us]);
   });
 
+  // The parent is asked to save, since only its rows of that moment tell whether the row is gone. The
+  // update then refuses, which writes nothing and gives the parent the message to show.
   it("does not move unsaved typing of a removed row into the row that takes its place", () => {
     const onChange = vi.fn();
-    const { rerender } = render(editor([{ label: "CA", value: "1" }, { label: "KR", value: "2" }], onChange));
+    const kr = { label: "KR", value: "2" };
+    const { rerender } = render(editor([{ label: "CA", value: "1" }, { ...kr }], onChange));
     fireEvent.change(number(1), { target: { value: "11" } });
-    rerender(editor([{ label: "KR", value: "2" }], onChange));
-    expect(onChange).not.toHaveBeenCalled();
+    rerender(editor([kr], onChange));
     expect(number(1).value).toBe("2");
     fireEvent.blur(number(1));
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(() => onChange.mock.lastCall![0]([kr])).toThrow(ROW_GONE);
+  });
+
+  it("removes the row whose button was pressed, or none when it is gone already", () => {
+    const onChange = vi.fn();
+    const rows: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
+    render(editor(rows, onChange));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Phone numbers 1" }));
+    const update = onChange.mock.lastCall![0];
+    expect(update([rows[1], rows[0]])).toEqual([rows[1]]);
+    expect(update([rows[1]])).toEqual([rows[1]]);
   });
 
   it("saves what is typed in a row when the whole editor leaves the screen", () => {
@@ -120,7 +133,6 @@ describe("RowsEditor", () => {
     ["the rows change places", [ca, kr], [kr, ca], 1],
     ["a row is added above it and its own label changes", [ca, kr], [us, ca, { label: "KR (home)", value: "2" }], 3],
     ["another row is removed and its own label changes", [ca, kr, us], [ca, { label: "KR (home)", value: "2" }], 2],
-    ["its label changes and it moves to the top", [ca, us, kr], [{ label: "KR (home)", value: "2" }, ca, us], 1],
   ])("keeps unsaved typing with its own row when %s", (_name, before, after, place) => {
     const onChange = vi.fn();
     const { rerender } = render(editor(before, onChange));
@@ -133,19 +145,24 @@ describe("RowsEditor", () => {
     expect(onChange.mock.lastCall![0](after)).toEqual(after.map((row, i) => (i === place - 1 ? { ...row, value: "typed" } : row)));
   });
 
-  it("does not hand unsaved typing to a different row that has taken the place of its own", () => {
+  it.each<[string, Row[], Row[]]>([
+    ["a different row has taken the place of its own", [ca, kr], [ca, us]],
+    // It used to keep the typing here. A row that has both moved and changed can as well be another row.
+    ["its label changes and it moves to the top", [ca, us, kr], [{ label: "KR (home)", value: "2" }, ca, us]],
+  ])("does not hand unsaved typing to a row that may be another one: %s", (_name, before, after) => {
     const onChange = vi.fn();
-    const { rerender } = render(editor([ca, kr], onChange));
-    fireEvent.change(number(2), { target: { value: "typed" } });
-    rerender(editor([ca, us], onChange));
-    expect([number(1).value, number(2).value]).toEqual(["1", "3"]);
-    fireEvent.blur(number(2));
-    expect(onChange).not.toHaveBeenCalled();
+    const { rerender } = render(editor(before, onChange));
+    fireEvent.change(number(before.indexOf(kr) + 1), { target: { value: "typed" } });
+    rerender(editor(after.map((row) => ({ ...row })), onChange));
+    expect(after.map((_, i) => number(i + 1).value)).toEqual(after.map((row) => row.value));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(() => onChange.mock.lastCall![0](after.map((row) => ({ ...row })))).toThrow(ROW_GONE);
   });
 
   it("keeps the focus and the typing in one of two empty rows while its first cell is saved and changed", () => {
+    // Two objects: a key belongs to a row object, and storage never returns the same one twice.
     const empty: Row = { label: "", value: "" };
-    const { rerender } = render(editor([empty, empty], () => {}));
+    const { rerender } = render(editor([{ ...empty }, empty], () => {}));
     const first = number(1);
     first.focus();
     fireEvent.change(first, { target: { value: "2" } });
