@@ -14,7 +14,7 @@ With this design, a button sits where the work is. A press starts it, and the re
 - **The result comes back.** After six forms were sent, the tracker offers "Mark 6 applied".
 - **Nothing extra to trust unless it is needed.** Most buttons work without the helper.
 - **Honest about recurring jobs.** The tracker says when a job last finished, and says so when it did not run.
-- **Useful to a stranger.** The page lists the steps that are still missing, one by one. Without the helper, every button still leads somewhere.
+- **Useful to a stranger.** The page lists what each button needs and ticks what it can check. Without the helper, every button still leads somewhere.
 
 ## Not in this version
 
@@ -57,11 +57,11 @@ The maintainer asked for form filling, checking email, drafting email, finding j
 | Look up a company, read a job post from its link, see whether saved jobs are still open | helper, no Claude | The page may not reach other sites. A plain script does it in seconds and uses no Claude allowance. |
 | Find jobs that fit | helper, no Claude | The same, for many boards. |
 | Fill application forms | a Claude session, opened by the helper | It needs the person's Chrome. |
-| Fit resumes to many jobs at once | a Claude session, opened by the helper | One press may not ask Claude in a loop. |
+| Fit resumes to many jobs at once | later: a Claude session, opened by the helper with a tool of its own | One press may not ask Claude in a loop. |
 
 ## Rules for every button
 
-1. **Only the page writes to the tracker**, except a recurring job's own run record. The page saves whole records, so a second writer would be overwritten without anyone noticing. A recurring job therefore leaves suggestions and never changes an application.
+1. **Only the page writes to the tracker**, except a recurring job's own run record. The page saves whole records, so a second writer would be overwritten without anyone noticing. A recurring job therefore leaves suggestions and never changes an application. Where suggestions are kept, and the rule that protects them, is settled in the email design.
 2. **Starting is never approving.** A press opens the work. The skill still asks for its own yes, in the person's typed words, and Claude never presses Submit.
 3. **A draft is not a sent message, and a filled form is not an application.** Only the person's own press ("I sent it", "Mark applied", "Record") changes a stage or a date.
 4. **The page says what it knows.** "Handed to Claude at 14:02" and not "Filling 6 forms", until the skill reports more. Every state shows how old it is.
@@ -89,13 +89,13 @@ It counts open jobs that have no applied date, are at a stage before Applied, wh
     [x] Sable Media    Product Manager   ashbyhq.com/sablemedia        closes Mon, Dec 28
     [x] Clover Legal   Data Analyst      greenhouse.io/cloverlegal
         ... 4 more
-    By hand (3)        Fernway, Oakline, Tidewater
+    Not from here (3)  Fernway, Oakline, Tidewater
 
     Check that each address belongs to the company. Claude opens it, reads
     every form and asks you before it types. You send each application yourself.
                                                           [Start with 6 jobs]
 
-**The address is always shown,** because the company name comes from the tracker and the link may not. Someone who can change the tracker could point a job at a form of their own. Up to forty jobs are ticked, soonest closing date first.
+**The address is always shown,** because the company name comes from the tracker and the link may not. Someone who can change the tracker could point a job at a form of their own. Up to forty jobs are ticked, soonest closing date first. The list does not change while it is open. "Not from here" has one line below it: "If the page holds a Greenhouse or Ashby form, paste its link to Claude yourself."
 
 After the press, up to three questions follow: the Claude app asks whether this page may use the helper, may ask whether to trust the folder, and then shows a new session with one line waiting in it. **The person presses Enter there.** Back in the tracker:
 
@@ -104,47 +104,60 @@ After the press, up to three questions follow: the Claude app asks whether this 
 
 Later:
 
-    As of 15:10: 3 ready for you to check, 1 needs you, 2 not filled, see Claude
-    6 sent                                                [Mark 6 applied]
+    As of 15:10: 3 ready for you to check and send, 1 needs you, 2 not filled
+                                                          [I sent these]
 
-| The skill's own states | Word the helper passes on | What the line says |
+And after the person told Claude which ones went out:
+
+    As of 16:30: 4 sent, 2 not filled                     [Mark 4 applied]
+
+| What happened | Word the helper passes on | What the line says |
 |---|---|---|
-| no start seen yet | `waiting` | Handed to Claude at 14:02. After an hour: "No sign that it started", with Start again. |
-| listed, read, planned, approved, started | `working` | Claude is working on 6. It may be waiting for your answers in its session. |
-| needs you, resume needed | `needs-you` | 1 needs you, see its session |
-| checked, handed over, unlocked | `ready` | 3 ready for you to check and send |
-| sent | `sent` | 6 sent |
-| maybe sent | `maybe-sent` | 1 may have been sent. Was it? |
+| the request was made, no session took it | `waiting` | Handed to Claude at 14:02. Press Enter in the new session. After an hour: "No sign that it started", with Start again. |
+| taken, listed, read, planned, approved, started | `working` | Claude is working on 6. It may be waiting for your answers in its session. After an hour without news: "Last news from Claude at 14:20. Its session may be closed", with Start again. |
+| needs you, resume needed; or handed over or unlocked while the form still differs from the plan or is not finished | `needs-you` | 1 needs you, look at its note first |
+| checked, handed over or unlocked, and the last comparison was clean | `ready` | 3 ready for you to check and send. From the next day: "3 were ready on Dec 25. Their tabs may be gone." |
+| sent | `sent` | 4 sent |
+| maybe sent | `maybe-sent` | 1 may have been sent. Was it? [Yes, mark applied] [No] |
 | set aside, dropped | `not-filled` | 2 not filled, see Claude |
 | the skill stopped before it saved the list | `stopped` | Claude stopped before it began, with Start again |
 | anything else | as it came | 1: see Claude. Never counted as ready or sent. |
+| the helper answers but does not know the job, or does not answer | none | Handed to Claude on Dec 25. How far it is cannot be seen from here. No Start again, because Claude may well have started. |
+
+**When one job is in several batches,** `sent` counts over everything. Otherwise the newest word counts, and `stopped` never hides a batch that did begin.
 
 The page asks again when it is opened, when it comes back to the front, and once a minute while it is in view and something is with Claude.
 
-**"Mark 6 applied"** leaves out every job that is deleted, closed, at Applied or later, or already has an applied date. The tracker's own stage always wins, and such jobs leave the line. The date is the day the skill noted the job as sent. It is shown and can be changed, because people often tell Claude later. Records are written one at a time, a failed one is named, and each has its own Undo.
+**"Mark 4 applied"** leaves out every job that is deleted, closed, at Applied or later, or already has an applied date. The tracker's own stage always wins, and such jobs leave the line. The date is the day the skill noted the job as sent. It is shown and can be changed, because people often tell Claude later. Records are written one at a time, a failed one is named, and each has its own Undo. "I sent these" and "Yes, mark applied" open the same list, with today's date, so someone who sends from the Chrome tabs and never goes back to the session is not told to send again.
 
-**Jobs already handed over are not offered again,** also on another computer. When a start succeeds, the page saves a private note with the tracker ids and the time. The list then says "6 were handed to Claude on Dec 25, perhaps on another computer", with a way to add them back. This note is the only thing kept. What the helper answers is never saved.
+**Jobs already handed over are not offered again,** also on another computer. Just before the call the page saves a private note for each job: its tracker id, the time and the rebuilt link. It corrects the note with the helper's answer. If the note cannot be saved, nothing starts and the page says so. The list then says "6 were handed to Claude on Dec 25, perhaps on another computer", with a way to add them back. The dashboard line stays while such jobs exist, also when nothing else is on offer.
+
+A job is offered again when its request was replaced or never taken, when the word is `stopped` or `not-filled`, when its link has changed since, when the person answered "No", or when they add it back. "No" is kept in the note, and the skill asks once more before it fills. The note ends when the job is applied, closed or deleted. When the link has changed, "Mark applied" shows both links first.
+
+Of the helper's answers about forms, the page saves only this note. A date is saved when the person presses "Mark applied".
 
 ### Lookups
 
 | Button | Where | What "Use this" writes |
 |---|---|---|
 | Look up company | company page | A dated line with its source in that country's sponsorship note. It never sets the policy to yes or no, because past filings do not say whether the company will sponsor this person. |
-| Fill from link | the new application form, beside the link | Title, company, place, country, closing date and the text of the post, into empty fields only. A field that is not empty shows both and lets the person choose. |
+| Fill from link | the new application form, beside the link | Title, company, place, country, closing date and the text of the post, into empty fields only. A field that is not empty shows both and lets the person choose. The form gets boxes for place, closing date and post text, which it does not have today. Its country is chosen in advance today; a country nobody chose counts as empty, and the person is asked when the post does not settle it. |
 | Still open? | Applications page, for jobs not applied yet | Nothing. It shows open, not listed any more, or could not check, with the time. |
 
 Results show their source and date. Text from a job post is shown as plain text. A closed board, a failed request and a company that moved to another board all read "could not check", never "closed".
 
 ### Settings
 
-One section, "Helper on this computer", with the list of what is still missing:
+One section, "Helper on this computer", with what each group of buttons needs. It ticks only what the page can know:
 
 | For | Needed |
 |---|---|
 | lookups | the helper installed, and the tracker published again with the helper in its abilities |
-| filling forms | the same, and the plugin with the form filling skill, Node 18 or later, and Claude in Chrome |
+| filling forms | the same; the plugin with the form filling skill; that skill's setup, run once in Claude, with the text to copy; Node 18 or later and Claude in Chrome, marked "cannot be checked from here" |
 
-If the helper does not answer, the section says "Not reachable from here", never "not installed", because the app gives the page the same answer in each case. It lists the three reasons: not installed, this page not reloaded since, or opened in a view that cannot use it. It also shows the version, whether a newer one exists, and [what stays after removing it](#removing-it), also when no helper is found.
+The helper can say whether the skill was set up: yes, no, or too old. For an old one the line reads "Update the plugin, then run it once", because the skill notes its new version only when it runs.
+
+If the helper does not answer, the section says "Not reachable from here", never "not installed", because the app gives the page the same answer in each case. It lists the three reasons: not installed, this page not reloaded since, or opened in a view that cannot use it. It also shows the version, whether a newer one exists ("not checked yet" until a lookup has read it), and [what stays after removing it](#removing-it), also when no helper is found.
 
 ## The helper
 
@@ -162,13 +175,13 @@ A desktop extension for the Claude app: one `.mcpb` file attached to a GitHub re
 
 | Tool | Takes | Gives | The app asks first |
 |---|---|---|---|
-| `status` | nothing, or up to 40 tracker ids | its version; for each id it knows, one word from the table above and a time | no |
+| `status` | nothing, or up to 40 tracker ids | its version, the newest one if a lookup has read it, and whether the skill was set up; for each id it knows, one word from the table above and a time | no |
 | `company` | a name, or an employer id | candidates, or the public record with its source and date | no |
-| `posting` | one job link | title, company, place, closing date and the text of the post | no |
+| `posting` | one job link | title, company, place, closing date, the text of the post, and the country when the post names exactly one | no |
 | `still_open` | up to 40 job links | for each: open, not listed any more, or could not check | no |
-| `start_fill` | how many jobs, and 1 to 40 pairs of tracker id and link | the ids it accepted and the ones it refused, or why nothing started | yes |
+| `start_fill` | how many jobs, and 1 to 40 pairs of tracker id and link | the request's number, the ids it accepted, refused and replaced, or why nothing started | yes |
 
-A page that asks `status` without ids learns only the version. The ids have a random part, so another page cannot guess them.
+A page that asks `status` without ids learns only the versions. The ids have a random part, so another page cannot guess them.
 
 ### Starting a session
 
@@ -178,12 +191,14 @@ It then takes each link apart, writes the accepted ids and rebuilt links to `req
 
     /job-hunt-hq:fill-applications request 12
 
-The request files are always in that folder, also when the person keeps their own files elsewhere. If the folder is missing, the helper makes it, readable by its owner only.
+The request files are always in that folder, also when the person keeps their own files elsewhere. The skill's setup makes the folder, readable by its owner only. The helper never does.
 
-- **The newest press wins.** It replaces a request nobody has started, and the skill refuses the old number. So a second press always opens what the person just chose, and a closed session is no dead end. A double click counts once.
+- **The newest press wins.** It replaces a request nobody has started, and the skill refuses the old number. So a second press always opens what the person just chose, and a closed session is no dead end. The jobs it replaced are back in the list at once. A double click counts once.
 - **The page marks only the ids the helper says it accepted.**
+- **"Open it again"** sends the same ids. While request 12 is untouched, the helper opens number 12 again and does not count a new start. Once it was taken, the answer is "already started" and nothing opens. "Copy the text" copies the whole line with its number.
+- **The skill marks a request as taken as its very first step,** before it asks anything. The hour below therefore ends with Enter, not with the first answer.
 - **A request ends** when the skill has saved the list in its own batch folder, and only then is it deleted. After that a new one can start. If another session is still at work, the skill itself says so.
-- **An hour after it was made,** an unread request is refused. It is deleted the next time the helper or the skill runs.
+- **An hour after it was made,** a request nobody took is refused. Its file stays for fourteen days, so the page can say that it never started. After that it is deleted the next time the helper or the skill runs.
 
 The skill's script writes one small state file per batch into `requests/`, with only ids, words and times. The helper reads nothing else of the skill's. It never opens the profile, the answers, the resumes or a batch.
 
@@ -194,7 +209,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 - **It connects only to** `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, with at most one request a second to each job board. It opens no port and has no background service.
 - **Programs are started with a fixed list of arguments,** never through a shell.
 - **At most one start a minute and ten a day.** The page says when the next one is possible.
-- **No packages, no updating itself.** The files in the release are the files in this repository. With a lookup it also reads the newest version number from our public site, and the page then says that a newer helper exists.
+- **No packages, no updating itself.** The files in the release are the files in this repository. With a lookup it also reads the newest version number from a small new file on our public site, and the page then says that a newer helper exists.
 - **It keeps little:** request and state files, readable by their owner only, and copies of the public dataset in the system's temporary folder, as the company lookup skill does.
 
 **The job boards.** Lever's documentation says that published postings are open to others. Greenhouse and Ashby describe their addresses for an employer's own site, and we found neither a permission nor a ban for other readers. So the helper gives its own plain name, asks slowly, republishes nothing, and each service can be turned off. The README's privacy part names all four hosts and what each one can see.
@@ -204,7 +219,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
 - It can look up public pages and open a Claude session for jobs you chose. It cannot send an application.
 - It cannot tell which page is calling. Any page that names it may use the lookups without a question.
-- Claude in your other sessions can see its tools too. Starting a session always asks there.
+- Claude in your other sessions can see its tools too. Claude Code asks every time before it uses the one that starts a session. (Ordinary chats: whatever [the test](#the-test-that-comes-first) shows.)
 - If you tick "Don't ask again", the app stops asking for that button. A start still only opens a session that waits for you.
 - People you share the tracker with may be able to change its links. Check the address before you start.
 - Whoever you let **edit** the tracker can change the page itself, and so use the helper as you. Give edit rights only to someone you would trust with that.
@@ -214,14 +229,14 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 ### Removing it
 
-A short list in Settings and in the README, with the steps for each: the helper, the page's declaration of it, the private folder with any request and state files, the plugin, a scheduled job, and the app's "Don't ask again". Nothing is deleted by itself once the helper and the skill are no longer used.
+A short list in Settings and in the README, with the steps for each: the helper, the page's declaration of it and its notes in the tracker, the private folder with any request and state files, the plugin together with `requests/skill.json`, a scheduled job, and the app's "Don't ask again". Nothing is deleted by itself once the helper and the skill are no longer used.
 
 **Its place in Anthropic's terms.** The helper opens the Claude app the person already has. It never sees or uses their sign-in. Anthropic's terms forbid other programs from handling Claude logins. By our reading this does not. That is a reading, not a ruling.
 
 ## The tracker page
 
 - **Declaring the helper is optional.** `capabilities.json` stays the list everyone publishes with. Optional parts, the helper now and Gmail later, are small files of their own, and one command prints the whole list for the parts a person chose. A publish without the part removes it again, so the README says which command to use each time. Tests check each part and that the tools match the helper's.
-- **"Copy for Claude"** copies the skill's name and the links, one per line, **built again by the shared rules, never the text in the field.** Pasted text counts as the person's own words, so a hostile line in a link field must not get in. No states come back that way, and the text under the button says so.
+- **"Copy for Claude"** copies the skill's name and the links, one per line, **built again by the shared rules, never the text in the field.** Pasted text counts as the person's own words, so a hostile line in a link field must not get in. A board's name can still be made of words. We accept that here, because the address is shown first and the skill asks before it types. No states come back that way, and the text under the button says so.
 - **One new private collection, `runs`,** holds the notes about handed-over jobs and the run records below. It gets a rule like the other private ones, and that rule goes live before the code that uses it. The test that counts the rules changes on purpose. The collection stays out of backups, and older backups still load.
 
 ## What the form filling skill needs
@@ -229,10 +244,10 @@ A short list in Settings and in the README, with the steps for each: the helper,
 None of this is in its first plan, so it goes into the second one, and its design gets the same additions:
 
 - `request <number>` as a way to give the list, next to pasted links and a tracker backup;
-- refusing a request that is older than an hour or was replaced, and deleting it only after the list is saved;
-- an optional tracker id for each job, and the state file with the words above, `stopped` included;
+- marking a request as taken before the first question, refusing one that was replaced or that nobody took within an hour, and deleting it only after the list is saved;
+- an optional tracker id for each job, and the state file with the words above, `stopped` included. `ready` is written only when the last comparison was clean, and a job set aside because it was sent, or may have been, keeps that word;
 - its version in `requests/skill.json`, written at setup and kept current;
-- keeping "sent" and "maybe sent" in the state files when it cleans up after fourteen days, so the tracker can still learn of them. They hold only an id, a word and a time.
+- keeping "sent" and "maybe sent" in the state files when it cleans up after fourteen days, so the tracker can still learn of them. A form that was begun and never reported on becomes "maybe sent" then, as in the skill's own rule. The files hold only an id, a word and a time.
 
 ## Recurring jobs
 
@@ -241,16 +256,18 @@ A stranger has none today, so nothing is shown until one is set up. Then there i
     Email check finished today at 8:13.
     Email check started today at 8:13 and has not finished.
     Email check could not read your mail today. Connect Gmail again in Claude.
-    No email check since Wed, Dec 23. One was due yesterday at 8:30.   [I stopped this job]
+    No word from the email check since Wed, Dec 23. A run was due yesterday
+    at 8:30. Look at its runs in Claude.                  [I stopped this job]
 
 The job itself writes the record: its title, when a run started and finished, one word for the result, when the next run should be finished, and its last fourteen runs. No email text, names or addresses go in.
 
 - **The setup writes the first record,** with the time the first run is due. A job that never got going is then visible too.
-- **It writes at the start and at the end,** also when it found nothing. Each run has its own number, and a finish closes only its own start, so two computers cannot hide each other's failure.
-- **The last line matters most.** Users report that their unattended Claude jobs broke this month, when the tools for writing to a page changed without notice. "I stopped this job" removes the record.
+- **It writes at the start and at the end,** also when it found nothing. Each run has its own number, and a finish closes only its own start. A later run that finished replaces the line about one that did not. If the same job runs on two computers, one that never starts is not noticed while the other is healthy.
+- **The last line matters most.** Users report that their unattended Claude jobs broke this month, when the tools for writing to a page changed without notice. "I stopped this job" removes the record. A job that still runs simply writes a new one.
+- **Until our own setup exists,** a short text in the README, to paste into any scheduled job, makes it write this record.
 - **Suggestions come later.** Once the email design exists, the line can say "3 to record, 2 need you" and open them. Until then it shows no counts, because it would have nothing to open.
 
-A job someone already runs that changes applications by itself should be switched to suggestions first. The maintainer has one, and it is changed only after asking.
+A job someone already runs that changes applications by itself should move to suggestions once the page can show them, and not before, or its findings would have nowhere to go. The maintainer has one. Until the email design is built it keeps working as today and only adds its run record, and even that only after asking.
 
 ## The test that comes first
 
@@ -265,6 +282,7 @@ So a throwaway test comes before any plan, with made-up content, and only after 
 | Can the page ask `status` when it opens, without the app asking the person each time? | The page asks nothing until a press or a visit to Settings, and shows its last note until then. |
 | Does the session open with the whole text and the right folder, does Enter run a skill with its number, is Chrome ready, and in which permission mode does it start? | `start_fill` is dropped. The lookups can stay. |
 | What happens with a skill that is not installed? | Nothing changes. The version check stays either way. |
+| Does Claude ask before it uses the start tool itself, in another Code session and in an ordinary chat? | The install text says where it does not ask. |
 | Does the marker that makes Claude Code ask leave the page's own button working? | The maintainer decides between the two. |
 | Does "Don't ask again" end with a new version of the page or the helper, and can it be undone? | The install text says so, and how to stop it. |
 | Can the page be shared as widely with the helper declared as without? | The install text says what is lost. |
@@ -276,8 +294,8 @@ One more question changes a detail and not the plan: can the page open the sessi
 ## Order of building
 
 1. **The test.**
-2. **Without the helper:** the line for recurring jobs, and "Copy for Claude" once the form filling skill can take a list.
-3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it.
+2. **Without the helper:** the line for recurring jobs with the text that makes a job write its record, and "Copy for Claude" once the form filling skill can take a list.
+3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
 4. **Helper 2:** `start_fill` and the way back, after the form filling skill has passed a small real batch. Everyone installs the new file and publishes the tracker again.
 
 Buttons go in after the dashboard's new look and the lost-typing fix, since both change the same pages.
@@ -289,15 +307,15 @@ Each is its own piece of work, in this order unless the maintainer says otherwis
 1. **Add jobs from a list** (page): new records only, a check for doubles, Undo. Finding jobs ends here, so it comes first. "More jobs at this company", through the helper, belongs to it.
 2. **Messages** (page): one panel for thank-you notes, follow-ups, referrals, replies and withdrawals. Copy, then "I sent it".
 3. **Check email** (page): first a pasted email, then Gmail with a press to record, then every morning. Before Gmail is added, that design must answer one question: someone with edit rights can change the page, and could then read the owner's mail through it.
-4. **Resumes** (page): keep the version that was sent, a list of confirmed facts, a check against a job, then fitting.
+4. **Resumes** (page, and later the helper for many jobs at once, which needs a new tool and a new version): keep the version that was sent, a list of confirmed facts, a check against a job, then fitting.
 5. **Find jobs** (helper): which employers with a sponsorship record have an open job board, and what fits there. It needs a new part of the public dataset.
 
 ## How we know it works
 
-- Helper tests feed it hostile input: look-alike hosts, links with odd characters or line breaks, unknown fields, too many jobs, a wrong count, a double press, a replaced and an expired request, a missing and an old skill. Tools, fields, labels and names are pinned by a test.
+- Helper tests feed it hostile input: look-alike hosts, links with odd characters or line breaks, unknown fields, too many jobs, a wrong count, a double press, the same request opened again, a replaced, a taken and an expired request, one job in several batches, a missing and an old skill. Tools, fields, labels and names are pinned by a test.
 - A test proves the helper reads and writes only in `requests/` and its own copies of the public dataset, and calls no host outside its four.
 - The page is tested with the helper connected, missing, installed but in the wrong view, too old, refused by the person and slow; as an owner, an editor and a viewer; and with every word in the state table, an unknown one included.
-- "Mark applied" is tested on jobs that moved on, were closed or were deleted meanwhile, and when one of several writes fails.
+- "Mark applied" is tested on jobs that moved on, were closed, were deleted or got another link meanwhile, and when one of several writes fails. The hand-over note is tested on a second computer, after a lost session, and after three weeks away.
 - The link rules are one set of examples, run against the page, the helper, the skill and the copied text.
 - By hand, once per release: install on a clean Mac account, fill two made-up jobs from press to "Mark applied", then remove everything using only the written steps.
 
