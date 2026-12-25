@@ -62,6 +62,7 @@ The design's step 3 has two halves that share no files. This plan is the first: 
       company.mjs      the company lookup and the newest version, on top of the plugin's code
       jobs.mjs         which requests to make for a link, and what the answers mean
       read.mjs         one post as a board gives it, turned into plain fields
+      visible.mjs      takes out what nobody can see (from feat/visible-text)
       boards.mjs       the link rules and the addresses of the job boards
       web.mjs          the only door to the network
       README.md        installing, privacy, limits, removing
@@ -422,12 +423,37 @@ it("leaves out letters nobody can see, and is not stopped by a number that is no
   - Entities: numeric ones, and `amp lt gt quot apos nbsp ndash mdash lsquo rsquo ldquo rdquo bull middot hellip trade reg copy euro pound`. Others stay as they are, also a number that is no character. Greenhouse's `content` is decoded once, read as HTML, and its entities decoded then.
   - `li` becomes `- `. Other block tags end a line, `p`, `h1` to `h6`, `ul`, `ol` and `div` with an empty line. Never more than one empty line in a row.
   - A pasted picture is everything from `[data:image/` to the next `]`, and it is taken out with one line break before it.
-  - Taken out of title, company, place and text, also where the board sends them unescaped: control characters except line breaks and tabs, direction marks (U+202A to U+202E, U+2066 to U+2069) and the invisible tag letters (U+E0000 to U+E007F). The person cannot see them, but Claude reads them.
+  - Taken out of title, company, place and text, also where the board sends them unescaped: what nobody can see but Claude would read. Task 4b replaces the first, short list with one shared function.
   - Title, company and place are one line of at most 300 characters. Places that are the same are named once and joined by `; `.
   - `countryIn`: split at `;`, `|`, `•`, line breaks and ` or ` into places. In each, split at commas, slashes, brackets and ` - `, and drop the words remote, hybrid, on-site, onsite and office. A part counts only when the whole part is a country's name. The last part must be one, and no other part may name another. Every place must give the same one. Names come from `Intl.DisplayNames` in English over a fixed list of the ISO codes, plus USA, US, U.S., United States of America, UK, U.K., Great Britain, England, Scotland, Wales, Northern Ireland, Korea, Republic of Korea, Czech Republic, Turkey, UAE, Hong Kong, Macau, Vietnam and Holland. `Georgia` is left out, because it is a state more often.
   - Lever's `country` counts for the first place. Each further place must give the same one through `countryIn`, else there is none. Without a code, the first place is read with `countryIn` too.
 - [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): turn a job board's answer into a post`.
+
+### Task 4b: One list of what nobody can see
+
+A review found that the list in Task 4 is too short: a whole sentence fits into variation selectors behind one letter. `helper/visible.mjs` with `visibleText` is built on the branch `feat/visible-text` and merged in before this task.
+
+**Files:** Modify `helper/read.mjs` (the pattern `HIDDEN` and the function `visible` go), `tests/helper/read.test.ts`.
+
+- [ ] **Step 1: Failing tests** in `read.test.ts`:
+
+```ts
+const hide = (text: string) => [...Buffer.from(text)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
+it("lets no hidden sentence through, sent as it is or as a number", () => {
+  const post = readPost("ashby", { title: `A${hide("one")}`, location: `Seoul${hide("two")}`, descriptionPlain: `b${hide("three")}\u200b` }, "b");
+  expect(post).toMatchObject({ title: "A", place: "Seoul", text: "b" });
+  expect(htmlToText("a&#8203;b&#xFE01;&#917760;c&#65039;")).toBe("abc");
+});
+it("keeps an emoji built of several signs", () => {
+  expect(htmlToText("<p>Team &#x1F469;&#x200D;&#x1F4BB; &#x2764;&#xFE0F;</p>")).toBe("Team 👩‍💻 ❤️");
+});
+```
+
+- [ ] **Step 2:** Run it. Expected: FAIL, the hidden signs are still there.
+- [ ] **Step 3: Implement.** Every place that used `visible` uses `visibleText`. A number in the HTML that stands for a hidden sign must go as well, so it runs on the text after the entities are read, and an emoji whose parts come as numbers is looked at whole.
+- [ ] **Step 4:** Run `tests/helper` and `npm run typecheck`. Expected: PASS, the speed tests too.
+- [ ] **Step 5: Commit** `fix(helper): leave nothing in a post that only Claude would see`.
 
 ### Task 5: Read one post, check many
 
@@ -735,7 +761,7 @@ it("is one file with everything at the top, the same bytes each time", async () 
   expect(basename(a.file)).toBe("job-hunt-hq-helper-0.1.0.mcpb");
   expect(Object.keys((await JSZip.loadAsync(readFileSync(a.file))).files).sort()).toEqual([
     "LICENSE", "README.md", "boards.mjs", "company.mjs", "company/data.mjs", "company/lib.mjs", "company/lookup.mjs",
-    "jobs.mjs", "manifest.json", "protocol.mjs", "read.mjs", "server.mjs", "tools.mjs", "web.mjs",
+    "jobs.mjs", "manifest.json", "protocol.mjs", "read.mjs", "server.mjs", "tools.mjs", "visible.mjs", "web.mjs",
   ]);
 });
 it("keeps the names the tracker will call", () => {
