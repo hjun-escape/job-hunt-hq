@@ -49,6 +49,8 @@ interface DraftOptions<T> {
   /** For a box that does not report all that is typed in it: the draft as it is on screen by now, or
    * `last` itself when that is still right. */
   onScreen?: (last: T) => T;
+  /** Finishes off a typed draft the person is done with, before it is saved. */
+  complete?: (draft: T) => T;
 }
 
 interface FieldState<T> {
@@ -72,7 +74,7 @@ function isPromiseLike(v: unknown): v is Promise<boolean | void> {
 /** The text (or date, zone and so on) a person is editing, kept apart from the stored value.
  * The stored value is shown only while there is no unsaved typing and no save of this field in
  * flight: a save that lands may carry older or tidied text, and must not replace newer typing. */
-export function useDraft<T>({ label, stored, save, same = Object.is, onScreen = (last) => last }: DraftOptions<T>) {
+export function useDraft<T>({ label, stored, save, same = Object.is, onScreen = (last) => last, complete = (last) => last }: DraftOptions<T>) {
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
   const key = place === null ? null : `${place} ${label}`;
@@ -165,7 +167,9 @@ export function useDraft<T>({ label, stored, save, same = Object.is, onScreen = 
 
   /** Saves the draft now that the person is done with it, and remembers to say so if that cannot be. */
   const finish = (): boolean => {
-    const done = !hasTyping() || commit();
+    if (!hasTyping()) return true;
+    edit(complete(state.current.draft));
+    const done = commit();
     if (!done) setUnsaved(true);
     return done;
   };

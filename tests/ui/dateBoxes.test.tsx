@@ -123,8 +123,43 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     expect(f.texts()).toEqual([at("2027-02-03")]);
   });
 
-  it("leaves a date alone that is only looked at", async () => {
-    for (const text of [stored, ""]) {
+  // Typing 27 for the year gives the box the year 0002 and then 0027, as typing 2027 does on its way.
+  it.each(["blur", "enter", "leave"] as const)("takes a two-digit year for one of this century on %s, not before", async (how) => {
+    const f = mount(stored);
+    for (const text of ["0002-02-03", "0027-02-03"]) f.whole(at(text));
+    expect(f.shown()).toBe(at("0027-02-03"));
+    expect(f.texts()).toEqual([]);
+    if (how === "enter") fireEvent.keyDown(f.input, { key: "Enter" });
+    else await f[how]();
+    expect(f.texts()).toEqual([at("2027-02-03")]);
+    if (how !== "leave") expect(f.shown()).toBe(at("2027-02-03"));
+    expect(screen.queryByText(FINISH)).toBeNull();
+    expect(f.message()).toBe("");
+  });
+
+  it("shows the whole year, and saves nothing, when a two-digit year is the stored one", async () => {
+    const f = mount(stored);
+    f.whole(at("0026-10-01"));
+    await f.blur();
+    expect(f.shown()).toBe(stored);
+    expect(f.texts()).toEqual([]);
+  });
+
+  it.each(["0001", "0009", "0100", "0202", "0999"])("does not guess what the year %s was meant to be", async (year) => {
+    const f = mount(stored);
+    f.whole(at(`${year}-02-03`));
+    expect(screen.queryByText(FINISH)).toBeNull();
+    await f.blur();
+    expect(f.shown()).toBe(at(`${year}-02-03`));
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    expect(f.texts()).toEqual([]);
+    await f.leave();
+    expect(f.texts()).toEqual([]);
+    expect(f.message()).toMatch(/was not saved/);
+  });
+
+  it("leaves a date alone that is only looked at, also one stored with a two-digit year", async () => {
+    for (const text of [stored, at("0027-02-03"), ""]) {
       const f = mount(text);
       await f.blur();
       await f.leave();
@@ -157,6 +192,16 @@ describe("NumberField", () => {
     fireEvent.keyDown(box.input, { key: "Enter" });
     expect(onCommit.mock.calls).toEqual([[null]]);
   });
+});
+
+it("\"Date only\" ticked right after a two-digit year keeps the date", () => {
+  const onCommit = vi.fn();
+  render(<DeadlineField value={undefined} homeTz={HOME} onCommit={onCommit} />);
+  const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
+  box.whole("0027-02-03");
+  fireEvent.click(screen.getByLabelText("Date only"));
+  expect(onCommit.mock.lastCall![0]).toEqual(makeDeadline("2027-02-03T23:59", HOME, false));
+  expect(box.shown()).toBe("2027-02-03T23:59");
 });
 
 describe("the other parts of a deadline and an interview time while the date is half typed", () => {

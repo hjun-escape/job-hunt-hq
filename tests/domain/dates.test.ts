@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { DateTime } from "luxon";
 import {
-  isValidZone, usableZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
+  completeYear, isValidZone, usableZone, localToUtcIso, makeDeadline, makeZoned, formatForHome, toLocalInputValue, todayIso, daysUntil, isPastDate, urgency,
 } from "../../src/domain/dates";
 
 describe("zones and conversion", () => {
@@ -55,6 +55,13 @@ describe("formatForHome", () => {
     expect(r.home).toContain("2026-09-20");
     expect(r.home).not.toMatch(/\d{2}:\d{2}/);
     expect(r.source).toBeNull();
+  });
+});
+
+describe("completeYear", () => {
+  it("takes a year of two digits for one of this century, and leaves every other text alone", () => {
+    expect(["0010-01-02", "0027-02-03T10:00", "0099-12-31"].map(completeYear)).toEqual(["2010-01-02", "2027-02-03T10:00", "2099-12-31"]);
+    for (const text of ["", "0001-01-02", "0009-01-02", "0100-01-02", "0999-01-02", "2027-02-03", "12/20/2026"]) expect(completeYear(text)).toBe(text);
   });
 });
 

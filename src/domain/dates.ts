@@ -57,6 +57,10 @@ export const LAST_DAY = "9999-12-31";
  * with zeros: typing 2026 gives 0002, 0020 and 0202 first. */
 export const isDateUnfinished = (value: string): boolean => !/^([1-9]\d{3}-|$)/.test(value);
 
+/** A typed date whose year has two digits, 0027 to the browser, as one of this century. Only for a date
+ * the person is done with: typing 2027 passes 0020 on its way. */
+export const completeYear = (value: string): string => value.replace(/^00(?=[1-9]\d-)/, "20");
+
 export function makeDeadline(value: string, tz: string, dateOnly: boolean): Deadline {
   const dt = dateOnly ? parseLocal(value, tz).endOf("day") : parseLocal(value, tz);
   return { at: dt.toUTC().toISO() as string, tz, dateOnly };

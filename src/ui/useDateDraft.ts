@@ -1,6 +1,6 @@
 import { useRef, type ChangeEvent, type KeyboardEvent } from "react";
 import { DateTime } from "luxon";
-import { isDateUnfinished, LAST_DAY } from "../domain/dates";
+import { completeYear, isDateUnfinished, LAST_DAY } from "../domain/dates";
 import { lookAgain, readBox } from "./halfTyped";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
@@ -35,6 +35,7 @@ export function useDateDraft<D extends { date: string }>({ label, stored, sameRe
       const date = lookAgain(box.current, last.date);
       return date === last.date ? last : { ...last, date };
     },
+    complete: (typed) => ({ ...typed, date: completeYear(typed.date) }),
     save: (next) => (isDateUnfinished(next.date) ? UNFINISHED : save(next)),
   });
   const change = (part: Partial<D>) => { edit({ ...current(), ...part }); commit(); };
