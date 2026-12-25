@@ -897,11 +897,14 @@ describe("as a module", () => {
   });
 
   it("answers several calls at once without mixing them, printing or setting the exit code", async () => {
+    // Cleared before the first call, so that no call can set it unseen.
+    process.exitCode = undefined;
     const { answer, failureOf } = await import(SCRIPT);
     const calls = [
       { command: "company", words: ["databricks.com"] },
       { command: "company", words: ["cohere.com"] },
       { command: "company", words: ["../meta"] },
+      { command: "find", words: ["  "] },
       { command: "find", words: ["citadel"] },
       { command: "who", words: [], role: "swe", place: "nyc" },
       { command: "terms", words: [] },
@@ -911,7 +914,6 @@ describe("as a module", () => {
     const alone: unknown[] = [];
     for (const [i, asked] of calls.entries()) alone.push(await run(asked, `alone-${i}`));
 
-    const exitCode = process.exitCode;
     const print = vi.spyOn(process.stdout, "write");
     let printed: unknown[];
     let together: any[];
@@ -925,7 +927,7 @@ describe("as a module", () => {
     expect(together[0]).toMatchObject({ savedAt: "2031-01-02T00:00:00.000Z", stale: false });
     expect(together[0].sources).toEqual([`${base}meta.json`, `${base}companies/databricks.com.json`]);
     expect(printed).toEqual([]);
-    expect(process.exitCode).toBe(exitCode);
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("does not listen to JHH_DATA_URL", async () => {
