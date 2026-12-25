@@ -52,6 +52,10 @@ If the page also carries news, promos or anything else that changes often, link 
 - No personal data about named people (no names, emails, phone numbers or private details).
 - Glassdoor, Blind and Reddit: link to them as sources, but never copy their text, ratings or quotes.
 
+## Changing the plugin
+
+People who installed the Claude Code plugin get a change to `plugin/` only when `version` in `plugin/.claude-plugin/plugin.json` changes. Raise it in the same pull request.
+
 ## What not to edit by hand
 
 The sponsorship tables are generated from government data. Never edit them by hand, and don't add numbers to a profile. If a match looks wrong, fix the `entities` entry on the profile.
