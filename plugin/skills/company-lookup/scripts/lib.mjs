@@ -236,14 +236,15 @@ function within(place, wanted, meta) {
 }
 
 /**
- * How figures filed under a region id cover only part of it: a state or province row holds the worksites that
- * no metro area row does, a country row those the source gives no state or province for.
+ * How figures filed under a region id cover only part of it. A state or province row holds what is left over:
+ * worksites in no metro area or not matched to one, plus counts under 3 that rollUp (pipeline/aggregate/cells.ts)
+ * moved up from a metro area. A country row holds only what the source gives no state or province for.
  * @param {string} id a place id
- * @returns {{ outsideListedAreas?: true, noRegionGiven?: true }}
+ * @returns {{ leftoverOnly?: true, noRegionGiven?: true }}
  */
 export function partialPlace(id) {
   if (!REGION_ID.test(id)) return {};
-  return id.includes("-") ? { outsideListedAreas: true } : { noRegionGiven: true };
+  return id.includes("-") ? { leftoverOnly: true } : { noRegionGiven: true };
 }
 
 /** The headline figure of a row or total: filings in the US, approved positions in Canada. @param {UsCell | CaCell} c */
@@ -405,17 +406,25 @@ export function summarize(file, meta, want) {
   return { id: file.id, name: file.name, legalNames: [file.name, ...(file.also ?? [])], profile: undefined, ...shared };
 }
 
+/** What a state or province entry holds, in words. */
+export const LEFT_OVER =
+  "what is left over: worksites outside the metro areas or not matched to one, plus counts too small to list " +
+  "under their own metro area";
+
 /**
  * @param {"US" | "CA"} country
  * @param {string} regionId
  * @param {string} label
  */
 function partialNote(country, regionId, label) {
-  const only = partialPlace(regionId).outsideListedAreas
-    ? "worksites outside the listed metro areas"
-    : country === "US"
-      ? "filings the source lists without a state"
-      : "positions the source lists without a province";
+  if (partialPlace(regionId).leftoverOnly) {
+    return (
+      `This covers only ${LEFT_OVER}. It is not a total for ${label}, ` +
+      `and the data does not say where in ${label} they are.`
+    );
+  }
+  const only =
+    country === "US" ? "filings the source lists without a state" : "positions the source lists without a province";
   return `This covers only ${only}. It is not a total for ${label}.`;
 }
 
@@ -439,15 +448,17 @@ export function rank(reverseFile, meta, placeId) {
 }
 
 /**
- * Up to 5 metro areas of a region that the ranking has entries for, the largest listed numbers first.
+ * The metro areas of a region that the ranking has entries for, the largest listed numbers first. One that
+ * crosses the region's border is marked, because its ranking is for the whole metro area.
  * @param {string} regionId a state, province or country id
  * @param {Meta} meta
  * @param {ReverseFile} reverseFile
+ * @returns {{ id: string, partlyOutside?: true }[]}
  */
 export function metrosIn(regionId, meta, reverseFile) {
   const listed = (/** @type {string} */ id) => reverseFile.places[id].reduce((sum, e) => sum + e.n, 0);
   return Object.keys(reverseFile.places)
     .filter((id) => /^(cbsa|cma):/.test(id) && listed(id) > 0 && within(id, regionId, meta) !== null)
     .sort((a, b) => listed(b) - listed(a))
-    .slice(0, 5);
+    .map((id) => (within(id, regionId, meta) === "partly" ? { id, partlyOutside: true } : { id }));
 }

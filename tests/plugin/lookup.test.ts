@@ -129,6 +129,16 @@ describe("find", () => {
     expect(out.sources).toContain(`${base}index/C.json`);
   });
 
+  it("says how many further matches it left out", async () => {
+    const entry = (i: number) => ({ id: `us-${String(i).padStart(10, "0")}`, name: `Example Bank ${i}`, c: ["US"], h: i });
+    files.set("index/E.json", Array.from({ length: 13 }, (_, i) => entry(i)));
+    const out = await ok("find", "example bank");
+    expect(out.matches).toHaveLength(10);
+    expect(out.moreMatches).toBe(3);
+    expect(await ok("find", "citadel")).not.toHaveProperty("moreMatches");
+    expect(await ok("find", "zzqxv")).not.toHaveProperty("moreMatches");
+  });
+
   it("does not turn no match into does not sponsor", async () => {
     const out = await ok("find", "zzqxv");
     expect(out.matches).toEqual([]);
@@ -197,6 +207,53 @@ describe("company", () => {
     expect(cohere.trends.lca.ytd).toEqual({ from: 2026, to: 2027, period: "ytd", changePercent: -50, throughFiscalMonth: 3 });
   });
 
+  it("says when a full trend ends before the latest complete year", async () => {
+    const file = sample("cohere.json");
+    file.sponsorship.lca = file.sponsorship.lca.filter((b: any) => b.year !== 2026);
+    file.sponsorship.trends.lca = { full: { from: 2024, to: 2025, period: "full", change: 0.175 }, ytd: null };
+    files.set("companies/cohere.com.json", file);
+
+    const [cohere, databricks] = (await ok("company", "cohere.com", "databricks.com")).companies;
+    expect(cohere.programs.lca.latestComplete).toMatchObject({ year: 2026, noBlock: true });
+    expect(cohere.trends.lca.full).toEqual({
+      from: 2024,
+      to: 2025,
+      period: "full",
+      changePercent: 17.5,
+      note:
+        "This trend ends in 2025. The data has nothing for this employer in 2026, so it does not show whether " +
+        "filings are rising or falling now.",
+    });
+    expect(databricks.trends.lca.full).not.toHaveProperty("note");
+  });
+
+  it("says that pay is the lower end of an offered range, when it gives pay", async () => {
+    expect((await ok("company", "databricks.com")).payNote).toMatch(/offered.*US filings.*lower end/);
+    const file = sample("cohere.json");
+    delete file.sponsorship.lca;
+    delete file.sponsorship.perm;
+    files.set("companies/cohere.com.json", file);
+    expect(await ok("company", "cohere.com")).not.toHaveProperty("payNote");
+  });
+
+  it("says when a year without figures could not be filtered", async () => {
+    const file = sample("cohere.json");
+    file.sponsorship.lca = [{ year: 2026, partial: false, tooFew: true }];
+    files.set("companies/cohere.com.json", file);
+    const year = async (...filter: string[]) => {
+      const { lca, perm } = (await ok("company", "cohere.com", ...filter)).companies[0].programs;
+      return [lca.latestComplete, perm.latestComplete];
+    };
+    const [tooFew, noBlock] = await year("--role", "swe");
+    expect(tooFew).toMatchObject({ tooFew: true, note: expect.stringMatching(/Fewer than 3 filings/) });
+    expect(noBlock).toMatchObject({ noBlock: true, note: expect.stringMatching(/does not mean there were none/) });
+    for (const latest of [tooFew, noBlock]) {
+      expect(latest).not.toHaveProperty("filtered");
+      expect(latest.note).toMatch(/role or place.*could not be applied.*not.*none found/);
+    }
+    for (const latest of await year()) expect(latest.note).not.toMatch(/could not be applied/);
+  });
+
   it("names ids it has no file for", async () => {
     const out = await ok("company", "databricks.com", "toss.im", "us-0000000000");
     expect(ids(out.companies)).toEqual(["databricks.com"]);
@@ -255,16 +312,21 @@ describe("company", () => {
     expect(filtered.rows.some((row: any) => row.partlyOutside)).toBe(true);
     expect(filtered.note).toMatch(/partlyOutside/);
   });
-  it("marks state rows as covering only worksites outside the metro areas", async () => {
+
+  it("marks state rows as holding only what is left over", async () => {
     const out = await ok("company", "databricks.com", "--place", "California");
     const [filtered] = out.companies[0].programs.lca.latestComplete.filtered;
     const state = filtered.rows.filter((row: any) => row.place === "US-CA");
     expect(state.length).toBeGreaterThan(0);
-    for (const row of state) expect(row.outsideListedAreas).toBe(true);
+    for (const row of state) expect(row.leftoverOnly).toBe(true);
     for (const row of filtered.rows.filter((r: any) => r.place.startsWith("cbsa:"))) {
-      expect(row).not.toHaveProperty("outsideListedAreas");
+      expect(row).not.toHaveProperty("leftoverOnly");
     }
-    expect(filtered.note).toMatch(/outsideListedAreas.*outside the listed metro areas.*not.*total/);
+    expect(filtered.note).toMatch(
+      /leftoverOnly.*outside the metro areas or not matched to one.*too small to list under their own metro area.*not totals.*not say where/,
+    );
+    expect(filtered.rows.some((row: any) => row.roleLabel === "Other roles")).toBe(true);
+    expect(filtered.note).toMatch(/"Other roles".*too small to list on their own/);
   });
 
   it("marks country rows as having no state given", async () => {
@@ -277,7 +339,7 @@ describe("company", () => {
     const { topPlaces, filtered } = out.companies[0].programs.lca.latestComplete;
     expect(topPlaces[0]).toMatchObject({ id: "US", noRegionGiven: true });
     expect(filtered[0].rows[0]).toMatchObject({ place: "US", noRegionGiven: true });
-    expect(filtered[0].rows[0]).not.toHaveProperty("outsideListedAreas");
+    expect(filtered[0].rows[0]).not.toHaveProperty("leftoverOnly");
     expect(filtered[0].note).toMatch(/noRegionGiven.*without a state.*not a total/);
   });
 
@@ -338,7 +400,34 @@ describe("who", () => {
       expect(list.moreEmployers).toBe(all > 15 ? all - 15 : undefined);
       expect(list.capped).toBe(all >= 50);
     }
-    expect(out).not.toHaveProperty("note");
+  });
+
+  it("says how many metro areas of the place it left out, and names some", async () => {
+    const canada = await ok("who", "--role", "swe", "--place", "canada");
+    const metros = Object.keys(sample("swe-ca.json").places).filter((id) => id.startsWith("cma:"));
+    expect(canada.lists.filter((l: any) => l.within)).toHaveLength(5);
+    expect(canada.moreMetroAreas).toBe(metros.length - 5);
+    expect(canada.note).toMatch(/Only the largest metro areas are shown.*Canada.*\(6\): .*Kitchener - Cambridge - Waterloo;.*and 1 more/);
+
+    const ontario = await ok("who", "--role", "swe", "--place", "Ontario");
+    expect(ontario.lists.filter((l: any) => l.within)).toHaveLength(5);
+    expect(ontario).not.toHaveProperty("moreMetroAreas");
+    expect(ontario).not.toHaveProperty("note");
+    expect(await ok("who", "--role", "swe", "--place", "nyc")).not.toHaveProperty("moreMetroAreas");
+  });
+
+  it("marks a metro list that is only partly in the place asked for", async () => {
+    const { lists } = await ok("who", "--role", "swe", "--place", "Ontario");
+    const ottawa = lists.find((l: any) => l.place.id === "cma:505");
+    expect(ottawa).toMatchObject({ partlyOutside: true, within: { id: "CA-ON" } });
+    expect(ottawa.note).toBe(
+      "This metro area crosses the border of Ontario. The figures are for the whole metro area, not for the part in Ontario.",
+    );
+    for (const list of lists.filter((l: any) => l !== ottawa)) expect(list).not.toHaveProperty("partlyOutside");
+
+    const [direct] = (await ok("who", "--role", "swe", "--place", "Ottawa")).lists;
+    expect(direct.place.id).toBe("cma:505");
+    expect(direct).not.toHaveProperty("partlyOutside");
   });
 
   it("keeps a country's own list but says it is not a country total", async () => {
@@ -349,7 +438,7 @@ describe("who", () => {
       "This covers only positions the source lists without a province. It is not a total for Canada.",
     );
     expect(metros.length).toBeGreaterThan(0);
-    expect(out).not.toHaveProperty("note");
+    expect(out.note).not.toMatch(/no country-wide ranking/);
   });
 
   it("leaves out an empty country list and says the metro lists are not the country", async () => {
@@ -358,6 +447,7 @@ describe("who", () => {
     expect(out.lists).toHaveLength(5);
     for (const list of out.lists) expect(list.within.id).toBe("US");
     expect(out.note).toMatch(/no country-wide ranking.*United States.*largest areas.*do not add up/);
+    expect(out.note).toMatch(/Others in the United States with a list for this role/);
   });
 
   it("loads each country's file, and counts positions in Canada", async () => {

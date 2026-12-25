@@ -16,12 +16,17 @@ const FLAGS = { find: [], company: ["role", "place"], who: ["role", "place"], te
 const MAX_IDS = 5;
 const MAX_PLACES = 5;
 const MAX_ROWS = 20;
+const MAX_MATCHES = 10;
+const MAX_METROS = 5;
 // Each of several ranked lists is cut to this, to keep the output short.
 const MAX_PER_LIST = 15;
 
 const NOT_SPONSOR =
   "This does not mean the company does not sponsor: it may file under another legal name, have too few filings, " +
   "or use a route the data does not cover. Many Canadian work permits need no LMIA.";
+
+const PAY_NOTE =
+  "Pay is the rate offered on US filings, made yearly. When a filing offered a range, it is the lower end.";
 
 const PROGRAM_COUNTRY = { lca: "US", perm: "US", lmia: "CA" };
 const COUNTRY_PROGRAM = { US: "lca", CA: "lmia" };
@@ -122,7 +127,8 @@ async function find(context, { words }) {
   const { lib, meta, store, baseUrl, used } = context;
   const query = words.join(" ");
   const index = await readIndex(store);
-  const matches = lib.search(index.entries, query);
+  const found = lib.search(index.entries, query, Infinity);
+  const matches = found.slice(0, MAX_MATCHES);
   // The files that hold the matches. The index is filed by the first letter of the main name.
   const shards = new Set(matches.map((m) => lib.normalize(m.name).charAt(0)).map((c) => (/[A-Z]/.test(c) ? c : "0")));
   used.add(
@@ -133,6 +139,7 @@ async function find(context, { words }) {
     caveats: caveatsFor(meta, []),
     query,
     matches,
+    ...(found.length > matches.length ? { moreMatches: found.length - matches.length } : {}),
     ...(matches.length
       ? {
           headlineNote:
@@ -188,11 +195,14 @@ function filteredOut(lib, { atLeast, rows }, want, program) {
   } else if (!rows.length) {
     notes.push("No rows match. Small counts are left out of the breakdown, so this does not mean zero.");
   }
-  if (shown.some((row) => row.outsideListedAreas)) {
+  if (shown.some((row) => row.leftoverOnly)) {
     notes.push(
-      "Rows marked outsideListedAreas cover only worksites outside the listed metro areas. " +
-        "They are not totals for the state or province.",
+      `Rows marked leftoverOnly hold ${lib.LEFT_OVER}. They are not totals for the state or province, ` +
+        "and the data does not say where in it they are.",
     );
+  }
+  if (shown.some((row) => row.role === "all")) {
+    notes.push('"Other roles" holds roles too small to list on their own.');
   }
   if (shown.some((row) => row.noRegionGiven)) {
     const region = covers === "US" ? "state" : "province";
@@ -217,15 +227,21 @@ function filteredOut(lib, { atLeast, rows }, want, program) {
   };
 }
 
-/** The latest complete year; `filtered` holds one result per place asked for. */
-function latestOut({ year, headline, tooFew, noBlock, pay, topRoles, topPlaces, ...rest }, filtered, unit) {
+/**
+ * The latest complete year; `filtered` holds one result per place asked for. A year without figures has nothing
+ * to filter, so `wanted` (whether a role or place was asked for) adds that to its note.
+ */
+function latestOut({ year, headline, tooFew, noBlock, pay, topRoles, topPlaces, ...rest }, filtered, unit, wanted) {
+  const unfiltered = wanted
+    ? " The role or place filter could not be applied for this year. That is not the same as none found."
+    : "";
   if (noBlock) {
     const note = "The data has nothing for this employer in this year. This does not mean there were none.";
-    return { year, noBlock, note };
+    return { year, noBlock, note: note + unfiltered };
   }
   if (tooFew) {
     const what = unit === "filings" ? "filings" : "filings (approved LMIAs)";
-    return { year, tooFew, note: `Fewer than 3 ${what} in this year.` };
+    return { year, tooFew, note: `Fewer than 3 ${what} in this year.${unfiltered}` };
   }
   const top = (list) => list.map(({ atLeast, ...item }) => ({ ...item, [atLeastOut(unit)]: atLeast }));
   return {
@@ -250,13 +266,22 @@ function yearOut({ headline, through, ...year }, unit) {
   };
 }
 
-function trendOut(trend, unit) {
+/** A trend compares the employer's own last two years, so a full one can end before the `latest` complete year. */
+function trendOut(trend, unit, latest) {
   if (!trend) return trend;
   const { change, through, ...rest } = trend;
+  const old = trend.period === "full" && trend.to < latest;
   return {
     ...rest,
     changePercent: Math.round(change * 1000) / 10,
     ...(through === undefined ? {} : { [throughKey(unit)]: through }),
+    ...(old
+      ? {
+          note:
+            `This trend ends in ${trend.to}. The data has nothing for this employer in ${latest}, ` +
+            `so it does not show whether ${unit} are rising or falling now.`,
+        }
+      : {}),
   };
 }
 
@@ -278,12 +303,13 @@ function companyOut(lib, meta, file, role, places) {
       return found ? [filteredOut(lib, found, wants[i], name)] : [];
     });
     programsOut[name] = {
-      latestComplete: latestOut(program.latestComplete, filtered, unit),
+      latestComplete: latestOut(program.latestComplete, filtered, unit, wants.length > 0),
       ...(program.partial ? { partial: yearOut(program.partial, unit) } : {}),
       history: program.history.map((year) => yearOut(year, unit)),
     };
     const pair = trends[name];
-    if (pair) trendsOut[name] = { full: trendOut(pair.full, unit), ytd: trendOut(pair.ytd, unit) };
+    const latest = program.latestComplete.year;
+    if (pair) trendsOut[name] = { full: trendOut(pair.full, unit, latest), ytd: trendOut(pair.ytd, unit, latest) };
   }
 
   return {
@@ -325,19 +351,27 @@ async function company(context, { ids, role, place }) {
   }
   const missingNote = `The data has no file for these ids. ${NOT_SPONSOR}`;
   if (!companies.length) throw new Failure(1, "not-found", missingNote, { missing });
+  const hasPay = companies.some((c) => Object.values(c.programs).some((program) => program.latestComplete.pay));
   return {
     caveats: caveatsFor(meta, programs),
+    ...(hasPay ? { payNote: PAY_NOTE } : {}),
     companies,
     missing,
     ...(missing.length ? { missingNote } : {}),
   };
 }
 
-/** The ranked list of one place, with its count named. */
+/** The ranked list of one place, with its count named. A metro area listed for a region says which: `within`. */
 function rankedOut(lib, meta, reverseFile, country, place, within) {
   const { employers, note, ...list } = lib.rank(reverseFile, meta, place.id);
   const unit = country === "US" ? "filings" : "positions";
   const notes = note ? [note] : [];
+  if (place.partlyOutside) {
+    notes.push(
+      `This metro area crosses the border of ${within.label}. ` +
+        `The figures are for the whole metro area, not for the part in ${within.label}.`,
+    );
+  }
   if (!employers.length) {
     notes.push("No employers are listed for this place. This does not mean that no one sponsors there.");
   }
@@ -345,6 +379,7 @@ function rankedOut(lib, meta, reverseFile, country, place, within) {
     country,
     ...list,
     ...(within ? { within } : {}),
+    ...(place.partlyOutside ? { partlyOutside: true } : {}),
     employers: employers.map(({ n, ...employer }) => ({ ...employer, [unit]: n })),
     ...(notes.length ? { note: notes.join(" ") } : {}),
   };
@@ -354,6 +389,16 @@ function rankedOut(lib, meta, reverseFile, country, place, within) {
 function shortened(list) {
   const more = list.employers.length - MAX_PER_LIST;
   return more > 0 ? { ...list, employers: list.employers.slice(0, MAX_PER_LIST), moreEmployers: more } : list;
+}
+
+/** Says which metro areas were left out: how many, and the names of the first few. */
+function metrosNote(labels, regions) {
+  const names = labels.slice(0, MAX_METROS);
+  const rest = labels.length - names.length;
+  return (
+    `Only the largest metro areas are shown. Others in ${regions.join(" and ")} with a list for this role ` +
+    `(${labels.length}): ${names.join("; ")}${rest ? `; and ${rest} more` : ""}.`
+  );
 }
 
 async function who(context, { role, place }) {
@@ -370,6 +415,8 @@ async function who(context, { role, place }) {
   const lists = [];
   const notes = [];
   const listed = new Set();
+  const left = new Map();
+  const cutRegions = [];
   const add = (list) => {
     if (!listed.has(list.place.id)) lists.push(list);
     listed.add(list.place.id);
@@ -384,7 +431,7 @@ async function who(context, { role, place }) {
       add({ country, place: wanted, employers: [], note });
       continue;
     }
-    // A state, province or country holds only leftovers, so its metro areas are listed beside it.
+    // The list of a state, province or country is only a part of it, so its metro areas are listed beside it.
     const metros = /^(cbsa|cma):/.test(wanted.id) ? [] : lib.metrosIn(wanted.id, meta, reverseFile);
     // An empty list under a country's name would read as the country's ranking.
     if (wanted.id === country && !reverseFile.places[country] && metros.length) {
@@ -395,8 +442,13 @@ async function who(context, { role, place }) {
     } else {
       add(rankedOut(lib, meta, reverseFile, country, wanted));
     }
-    for (const id of metros) add(rankedOut(lib, meta, reverseFile, country, { id }, wanted));
+    for (const metro of metros.slice(0, MAX_METROS)) add(rankedOut(lib, meta, reverseFile, country, metro, wanted));
+    for (const { id } of metros.slice(MAX_METROS)) left.set(id, meta.places[id] || id);
+    if (metros.length > MAX_METROS) cutRegions.push(COUNTRY_NAME[wanted.id] || wanted.label);
   }
+  // Two regions can share a metro area, so one left out for the first may be shown for the second.
+  for (const id of listed) left.delete(id);
+  if (left.size) notes.push(metrosNote([...left.values()], cutRegions));
   return {
     caveats: caveatsFor(
       meta,
@@ -404,6 +456,7 @@ async function who(context, { role, place }) {
     ),
     role: wantedRole,
     lists: lists.length > 1 ? lists.map(shortened) : lists,
+    ...(left.size ? { moreMetroAreas: left.size } : {}),
     ...(notes.length ? { note: notes.join(" ") } : {}),
   };
 }

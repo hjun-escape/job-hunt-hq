@@ -17,17 +17,17 @@ Then ask in your own words: "Does Databricks sponsor visas?", "Who hires data en
 
 > **Yes, Databricks has sponsored foreign workers in the US, and its filings are rising.** In Canada the data shows very little.
 >
-> - **H-1B and similar visas (LCA):** 650 certified filings in fiscal 2026 (October 2025 to September 2026), up 71.5% from 379 in fiscal 2025. At least 337 were for software engineers. The San Francisco metro area had at least 170, Seattle at least 147 and San Jose at least 135. Median offered pay was 164,000 USD a year.
+> - **H-1B and similar visas (LCA):** 650 certified filings in fiscal 2026 (October 2025 to September 2026), up 71.5% from 379 in fiscal 2025. At least 337 were for software engineers. The San Francisco metro area had at least 170, Seattle at least 147 and San Jose at least 135. Median offered pay, using the lower end of a range, was 164,000 USD a year.
 > - **Green cards (PERM):** 185 certified filings in fiscal 2026, up 63.7% from 113.
 > - **Canada (LMIA):** the data has nothing for 2025, and 3 approved positions in the first half of 2026. Many Canadian work permits need no LMIA, so this says little.
 >
-> These are past filings, renewals included: steps toward a visa or green card, not approvals, and no sign of whether the company will sponsor you.
+> The US figures are past filings, renewals included: steps toward a visa or green card, not approvals. A positive LMIA is not a work permit, and the list counts positions later cancelled. None of this shows whether the company will sponsor you.
 >
 > Source: [the Databricks file](https://hjun-escape.github.io/job-hunt-hq/data/v1/companies/databricks.com.json)
 
 It covers the United States and Canada only, and it is not legal advice.
 
-**Privacy:** the lookup script contacts one site, `hjun-escape.github.io` (GitHub Pages), to download files of the dataset. As with any download, GitHub can see your IP address and which files are requested: the name index, which is always downloaded whole, and the file of each company or role you look up. The script sends nothing else, not even the name you typed. Copies of the files are kept for a day in your system's temporary folder. An older copy is used only when the site cannot be reached, and the answer says so.
+**Privacy:** the lookup script contacts one site, `hjun-escape.github.io` (GitHub Pages), to download files of the dataset. As with any download, GitHub can see your IP address and which files are requested: the name index, which is always downloaded whole, and the file of each company or role you look up. The script sends nothing else, not even the name you typed. Copies of the files are saved in your system's temporary folder and reused for a day. The script does not delete them, so they stay until your system clears that folder. A copy older than a day is used only when the site cannot be reached, and the answer says so.
 
 ## Features
 
@@ -92,7 +92,7 @@ A yearly per-employer summary (`data/summary/<lca, perm or lmia>-<year>.csv` in 
 - Pay (median and quartiles, rounded to the nearest 1,000) needs at least 10 salaries. It is the offered rate (the lower end of a range) made annual: hourly x 2,080, weekly x 52, bi-weekly x 26, monthly x 12. An annual figure under 15,000 or over 1,500,000, or an hourly rate over 1,000, is left out of pay but still counted as a filing.
 - Breakdowns by role and place show filing counts and pay only: filings (and workers for LCA) and pay in the US, LMIAs and positions in Canada. Detailed counts (denials, withdrawals, hire types, wage levels, program streams) are per employer, on `total`.
 - Breakdown cells do not add up to the total: the difference is filings in groups too small to show.
-- A place key is a metro area (`cbsa:<code>` in the US, `cma:<code>` in Canada) or a state or province (`US-CA`, `CA-ON`; `US` or `CA` alone when it is unknown). A state or province key in a breakdown means "elsewhere in this region", outside the metro areas listed for that role. Role `all` in a breakdown means roles too small to show on their own in that place; `all` on the total means everything. `meta.json` has a label for every other key; `all` has no label in `meta.json`.
+- A place key is a metro area (`cbsa:<code>` in the US, `cma:<code>` in Canada) or a state or province (`US-CA`, `CA-ON`; `US` or `CA` alone when it is unknown). A state or province key in a breakdown holds what is left over for that region: worksites outside the metro areas or not matched to one, plus counts under 3 inside a metro area, which are moved up. It is not a total for the region, and it does not say where in the region they are. Role `all` in a breakdown means roles too small to show on their own in that place; `all` on the total means everything. `meta.json` has a label for every other key; `all` has no label in `meta.json`.
 - Connecticut worksites are placed at state level only.
 - PERM starts at fiscal year 2025, the first year whose file uses the layout of the new form (ETA-9089); older files use a legacy layout.
 - LMIA counts include positions that employers later cancelled.

@@ -107,9 +107,16 @@ describe("SKILL.md", () => {
     const fields = fieldsIn(skill().body);
     for (const name of [
       "headline", "filings", "positions", "positionsOnFilings", "atLeastFilings", "atLeastPositions",
-      "outsideListedAreas", "noRegionGiven", "partlyOutside", "tooFew", "noBlock", "partial", "through",
+      "leftoverOnly", "noRegionGiven", "partlyOutside", "tooFew", "noBlock", "partial", "through",
       "throughFiscalMonth", "throughQuarter", "trends", "capped", "moreEmployers", "stale", "savedAt", "builtAt",
     ]) {
+      expect(fields).toContain(name);
+    }
+  });
+
+  it("explains what the output leaves out", () => {
+    const fields = fieldsIn(skill().body);
+    for (const name of ["moreMatches", "moreMetroAreas", "moreRows", "topRoles", "topPlaces", "within", "to", "payNote"]) {
       expect(fields).toContain(name);
     }
   });
@@ -151,6 +158,18 @@ describe("README", () => {
     expect(text).toContain("Node 18 or later");
     expect(text).toContain("hjun-escape.github.io");
     expect(text).toMatch(/data (was )?built \d{4}-\d{2}-\d{2}/i);
+    // data.mjs reuses a copy for a day and never deletes one.
+    expect(text).toMatch(/temporary folder and reused for a day/);
+    expect(text).toMatch(/does not delete/);
+  });
+
+  it("keeps US and Canadian caveats apart in both examples, and says what the pay figure is", () => {
+    for (const text of [section("Use it from Claude Code"), skill().body]) {
+      const example = text.match(/^>.*$/gm)!.join("\n");
+      expect(example).toMatch(/Median offered pay, .*lower end of a range/);
+      expect(example).toMatch(/The US figures are past filings, renewals included/);
+      expect(example).toMatch(/A positive LMIA is not a work permit/);
+    }
   });
 });
 

@@ -110,7 +110,7 @@ describe("places that cover only part of what they name", () => {
     block.cells.push({ role: "all", place: "US", filings: 9000 }, { role: "all", place: "US-WY", filings: 8000 });
     const [country, state] = summarize(file, meta, {}).programs.lca!.latestComplete.topPlaces;
     expect(country).toEqual({ id: "US", label: "United States", atLeast: 9000, noRegionGiven: true });
-    expect(state).toEqual({ id: "US-WY", label: "Wyoming", atLeast: 8000, outsideListedAreas: true });
+    expect(state).toEqual({ id: "US-WY", label: "Wyoming", atLeast: 8000, leftoverOnly: true });
   });
 
   it("notes that a country's ranked list holds only what the source gives no region for", () => {
@@ -154,10 +154,10 @@ describe("summarize", () => {
     expect(lca.topPlaces.find((p) => p.id === "US-CA")).toBeUndefined();
   });
 
-  it("marks a state entry in the top places as only what the metro areas leave over", () => {
+  it("marks a state entry in the top places as only what is left over", () => {
     const perm = summarize(databricks, meta, {}).programs.perm!.latestComplete;
     expect(perm.topPlaces.find((p) => p.id === "US-CA")).toEqual({
-      id: "US-CA", label: "California", atLeast: 7, outsideListedAreas: true,
+      id: "US-CA", label: "California", atLeast: 7, leftoverOnly: true,
     });
   });
 
@@ -271,24 +271,37 @@ describe("rank", () => {
     expect(rank(sweUs, meta, "US-CA").note).toMatch(/not a total/);
   });
 
+  it("says what a state's list is left over from, and that it does not say where in the state", () => {
+    expect(rank(sweUs, meta, "US-CA").note).toBe(
+      "This covers only what is left over: worksites outside the metro areas or not matched to one, plus counts " +
+        "too small to list under their own metro area. It is not a total for California, and the data does not say " +
+        "where in California they are.",
+    );
+  });
+
   it("gives an empty list for a place with no entry", () => {
     expect(rank(sweCa, meta, "cma:999")).toMatchObject({ employers: [], capped: false });
   });
 });
 
 describe("metrosIn", () => {
-  it("lists up to five metro areas of a state, largest first", () => {
-    expect(metrosIn("US-CA", meta, sweUs)).toEqual(["cbsa:41940", "cbsa:41860", "cbsa:31080", "cbsa:41740", "cbsa:40900"]);
+  it("lists every metro area of a state that has a ranking, largest first", () => {
+    const metros = metrosIn("US-CA", meta, sweUs);
+    expect(ids(metros).slice(0, 5)).toEqual(["cbsa:41940", "cbsa:41860", "cbsa:31080", "cbsa:41740", "cbsa:40900"]);
+    expect(metros).toHaveLength(Object.keys(sweUs.places).filter((id) => / CA$/.test(meta.places[id])).length);
+    expect(metros.every((m) => !("partlyOutside" in m))).toBe(true);
   });
 
-  it("counts a metro area that crosses a border in both states", () => {
-    expect(metrosIn("US-OR", meta, sweUs)).toEqual(["cbsa:38900"]);
-    expect(metrosIn("US-WA", meta, sweUs)).toContain("cbsa:38900");
+  it("counts a metro area that crosses a border in both states, and marks it as partly outside", () => {
+    expect(metrosIn("US-OR", meta, sweUs)).toEqual([{ id: "cbsa:38900", partlyOutside: true }]);
+    expect(metrosIn("US-WA", meta, sweUs)).toContainEqual({ id: "cbsa:38900", partlyOutside: true });
   });
 
   it("places Canadian metro areas by the first digit of their code", () => {
-    expect(metrosIn("CA-QC", meta, sweCa)).toEqual(["cma:462", "cma:505", "cma:421"]);
-    expect(metrosIn("CA-BC", meta, sweCa)[0]).toBe("cma:933");
+    expect(metrosIn("CA-QC", meta, sweCa)).toEqual([
+      { id: "cma:462" }, { id: "cma:505", partlyOutside: true }, { id: "cma:421" },
+    ]);
+    expect(metrosIn("CA-BC", meta, sweCa)[0]).toEqual({ id: "cma:933" });
     expect(metrosIn("CA-YT", meta, sweCa)).toEqual([]);
   });
 
@@ -296,12 +309,14 @@ describe("metrosIn", () => {
     const borders = { "cma:330": ["CA-NB", "CA-QC"], "cma:502": ["CA-ON", "CA-QC"], "cma:505": ["CA-ON", "CA-QC"], "cma:840": ["CA-AB", "CA-SK"] };
     for (const [id, provinces] of Object.entries(borders)) {
       const only = { ...sweCa, places: { [id]: [{ id: "amazon.com", name: "Amazon", n: 3 }] } };
-      for (const province of provinces) expect(metrosIn(province, meta, only)).toEqual([id]);
+      for (const province of provinces) expect(metrosIn(province, meta, only)).toEqual([{ id, partlyOutside: true }]);
     }
   });
 
-  it("takes every metro area of a country", () => {
-    expect(metrosIn("CA", meta, sweCa).slice(0, 3)).toEqual(["cma:933", "cma:462", "cma:535"]);
-    expect(metrosIn("US", meta, sweUs)).toHaveLength(5);
+  it("takes every metro area of a country, none of them partly outside", () => {
+    expect(ids(metrosIn("CA", meta, sweCa)).slice(0, 3)).toEqual(["cma:933", "cma:462", "cma:535"]);
+    const metros = metrosIn("US", meta, sweUs);
+    expect(metros).toHaveLength(Object.keys(sweUs.places).filter((id) => id.startsWith("cbsa:")).length);
+    expect(metros.every((m) => !("partlyOutside" in m))).toBe(true);
   });
 });
