@@ -6,13 +6,15 @@ import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 import { isEnter, useUnsentHere } from "./useUnsent";
 
-/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. */
-export function Field({ label, children, hint, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; htmlFor?: string; inTable?: boolean }) {
+/** `inTable` leaves the label to the column heading; the box then needs it as its `aria-label`. A `note` is a
+ * hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
+export function Field({ label, children, hint, note, htmlFor, inTable }: { label: string; children: ReactNode; hint?: string; note?: string; htmlFor?: string; inTable?: boolean }) {
   return (
     <div className="field">
       {inTable ? null : <label className="field-label" htmlFor={htmlFor}>{label}</label>}
       {children}
       {hint ? <span className="field-hint">{hint}</span> : null}
+      {note ? <span className="field-hint field-note" title={note}>{note}</span> : null}
     </div>
   );
 }
@@ -33,7 +35,7 @@ export function TextField({ label, draftName, value, onCommit, placeholder, type
   const id = useId();
   const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
+    <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
       <input
         id={id}
         aria-label={inTable ? label : undefined}
@@ -76,7 +78,7 @@ export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabl
   const id = useId();
   const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
+    <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined}>
       <textarea
         id={id}
         rows={rows}
@@ -117,7 +119,7 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled, 
     },
   });
   return (
-    <Field label={label} htmlFor={id} hint={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
+    <Field label={label} htmlFor={id} note={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED} inTable={inTable}>
       <input ref={box} id={id} aria-label={inTable ? label : undefined} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
         onChange={(e) => edit(readBox(e.target))} onBlur={finish}
         onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
@@ -163,7 +165,7 @@ export function DateField({ label, draftName, value, onCommit, disabled }: DateP
   const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: stored }, save: ({ date }) => onCommit(date) });
   const unseen = stored && !boxDate(stored, false) ? `Stored as "${stored}", which this box cannot show.` : undefined;
   return (
-    <Field label={label} htmlFor={id} hint={hint ?? unseen}>
+    <Field label={label} htmlFor={id} note={hint ?? unseen}>
       <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );

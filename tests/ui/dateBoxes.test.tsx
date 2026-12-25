@@ -9,7 +9,7 @@ import { ZonedTimeField } from "../../src/ui/ZonedTimeField";
 import { browserBox } from "./browserBox";
 
 const HOME = "America/Toronto";
-const FINISH = "Not saved yet. Finish the date, with all four digits of the year.";
+const FINISH = "Not saved yet. Type the full date and year.";
 type Save = (text: string) => Promise<boolean>;
 interface Kind {
   label: string;

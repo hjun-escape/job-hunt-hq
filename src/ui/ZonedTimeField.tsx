@@ -32,8 +32,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
         {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
         <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "" }, onCommit(undefined))}>Clear</button>
       </div>
-      {hint ? <span className="field-hint">{hint}</span> : null}
-      {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · ${shown.source} there` : ""}</span> : null}
+      <span className="field-hint">{hint ?? (shown && `${shown.home}${shown.source ? ` · ${shown.source} there` : ""}`)}</span>
     </div>
   );
 }

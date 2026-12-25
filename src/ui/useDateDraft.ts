@@ -56,6 +56,6 @@ export function useDateDraft<D extends { date: string }>({ label, draftName, sto
     onBlur: finish,
     onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter") finish(); },
   });
-  const hint = !unsaved ? undefined : isDateUnfinished(draft.date) ? `${NOT_SAVED} Finish the date, with all four digits of the year.` : NOT_SAVED;
+  const hint = !unsaved ? undefined : isDateUnfinished(draft.date) ? `${NOT_SAVED} Type the full date and year.` : NOT_SAVED;
   return { draft, current, change, finish, clear, dateBox, hint };
 }
