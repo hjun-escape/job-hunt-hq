@@ -19,7 +19,7 @@ describe("the shared examples", () => {
 
   it("come out as addresses that a browser has nothing to repair in", () => {
     const links = rows.map(({ link }) => readLink(link)).filter((read): read is JobLink => !("problem" in read));
-    expect(links).toHaveLength(12);
+    expect(links).toHaveLength(19);
     for (const link of links) {
       for (const address of [link.page, boardUrl(link), jobUrl(link) ?? link.page]) {
         expect(new URL(address).href).toBe(address);
@@ -64,6 +64,8 @@ describe("readLink", () => {
     ["not-supported", `https://ashbyhq.com/sablemedia/${U}`],
     ["not-supported", "https://boards.greenhouse.io.fernway.example/cloverlegal/jobs/4012345"],
     ["not-supported", "https://job-boards.xx.greenhouse.io/cloverlegal/jobs/4012345"],
+    ["not-supported", "https://fernway-boards.greenhouse.io/cloverlegal/jobs/4012345"],
+    ["not-supported", `https://x.jobs.eu.lever.co/oakline/${U}`],
     ["not-supported", "https://jobs.ashbyhq.com"],
     ["not-supported", "https://notlinkedin.com/jobs/view/4012345"],
     ["not-supported", "https://www.linkedin.com.fernway.example/jobs/view/4012345"],
@@ -81,6 +83,7 @@ describe("readLink", () => {
     ["a direction mark", `${ASHBY}#\u202eapp`],
     ["a backslash before the board", `https://jobs.ashbyhq.com/\\sablemedia/${U}`],
     ["a backslash behind the job", `${ASHBY}?a=\\b`],
+    ["a script before the https", `javascript:alert(1)//${ASHBY}`],
   ])("refuses a link with %s in it", (_, link) => {
     expect(readLink(link)).toEqual({ problem: "not-supported" });
   });
@@ -88,6 +91,11 @@ describe("readLink", () => {
   it.each([
     ["the end of another site's form", `${ASHBY}/apply`],
     ["the end of another site's form", `https://jobs.lever.co/oakline/${U}/application`],
+    ["the end of another site's form", "https://job-boards.greenhouse.io/cloverlegal/jobs/4012345/apply"],
+    ["an embed address that goes on", `${EMBED}/more?for=cloverlegal&token=4012345`],
+    ["a word before the board", `https://jobs.ashbyhq.com/fernway/sablemedia/${U}`],
+    ["a word before the board", "https://job-boards.greenhouse.io/fernway/cloverlegal/jobs/4012345"],
+    ["a word before the embed address", "https://boards.greenhouse.io/fernway/embed/job_app?for=cloverlegal&token=4012345"],
     ["the job number of another site", "https://jobs.ashbyhq.com/sablemedia/4012345"],
     ["the job id of another site", `https://job-boards.greenhouse.io/cloverlegal/jobs/${U}`],
     ["two slashes at the end", `${ASHBY}//`],
@@ -101,8 +109,28 @@ describe("readLink", () => {
     ["a job after the hash", `https://jobs.ashbyhq.com/#/sablemedia/${U}`],
     ["the embed address on another site", `https://jobs.lever.co/embed/job_app?for=oakline&token=${U}`],
     ["an id that goes on", `${ASHBY}0`],
+    ["an id with a letter before it", `https://jobs.ashbyhq.com/sablemedia/a${U}`],
+    ["an id without its first dash", `https://jobs.ashbyhq.com/sablemedia/${U.replace("-", "")}`],
+    ["an id without its last dash", `https://jobs.ashbyhq.com/sablemedia/${U.replace(/-(?=[^-]*$)/, "")}`],
   ])("finds no job in %s: %s", (_, link) => {
     expect(readLink(link)).toEqual({ problem: "no-job" });
+  });
+
+  // The board is the one free text of a link that goes on into job, page and the addresses we ask.
+  const signs = [..."!\"#$%&'()*+,/:;<=>?@[]^`{|}~"];
+  it.each([
+    ["Ashby", signs, (board: string) => `https://jobs.ashbyhq.com/${board}/${U}`],
+    ["Lever", signs, (board: string) => `https://jobs.lever.co/${board}/${U}`],
+    ["Greenhouse", [...signs, "."], (board: string) => `https://job-boards.greenhouse.io/${board}/jobs/4012345`],
+    // In a query & and # end the name, so they cannot stand in it.
+    [
+      "the embed address",
+      [...signs, "."].filter((sign) => sign !== "&" && sign !== "#"),
+      (board: string) => `${EMBED}?for=${board}&token=4012345`,
+    ],
+  ])("takes no other sign into a board's name: %s", (_, refused, link) => {
+    const read = refused.map((sign) => [sign, readLink(link(`fern${sign}way`))]);
+    expect(read).toEqual(refused.map((sign) => [sign, { problem: "no-job" }]));
   });
 
   it("holds the limits to the character", () => {
