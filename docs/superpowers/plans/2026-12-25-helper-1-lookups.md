@@ -14,7 +14,7 @@
 
 The design's step 3 has two halves that share no files. This plan is the first: the helper itself, the file with the newest version, and a check by hand in the app. The second half, the buttons and the Settings section in the tracker, is planned after the lost-typing fix and the new dashboard look are merged, because both change the same pages.
 
-**The two open points of step 3** (does it answer from the Artifacts list, may the page ask `status` by itself) change only the tracker's half. So they are settled in Task 8, with the real helper, and the maintainer installs once instead of twice.
+**The two open points of step 3** are whether the helper answers from the Artifacts list, and whether the page may ask `status` by itself. The design wants them settled first. This plan settles them last, in Task 8, and that departs from the design. Both change only the tracker's half, so nothing built here depends on them, and the maintainer installs once instead of twice.
 
 **No GitHub release here.** It is made when the buttons ship. Until then a stranger would install something with nothing to press.
 
@@ -47,7 +47,7 @@ The design's step 3 has two halves that share no files. This plan is the first: 
 - **Links that name no board** also read "could not check": a Greenhouse embed link with only `token=`, `gh_jid` on an employer's own page, `grnh.se`.
 - **The company's name comes only from Greenhouse.** Ashby and Lever give none, so `company` is missing there and `board` holds the name in the link. The page must not show it as the company's name.
 - **A closing date is rare.** Only Greenhouse has one, on 9 of 22,124 posts we counted.
-- **The country is given only when it is written out, and only when it is the only one.** "Austin, TX" stays without one, because ", CA" and ", IN" are states and countries at once. About 45% of Greenhouse posts, 86% of Ashby's and most of Lever's get one. For the others the page asks, as the design says.
+- **The country is given only when it is written out, and only when it is the only one.** "Austin, TX" stays without one, because ", CA" and ", IN" are states and countries at once. About 42% of Greenhouse posts, 86% of Ashby's and most of Lever's get one. For the others the page asks, as the design says.
 - **Each job board can be turned off** by the person, in the extension's own settings in the Claude app.
 - **An Ashby job that is shared only by its link** may read `not-listed` while it is open. Ashby has such jobs, and we saw none in 3,723 answers. So `not-listed` always means "not on the company's public list", in the README, in the tool's description and later on the page.
 - **The once-a-second rule counts in each running copy. This departs from the design,** which promises one request a second to each board and says that limits are never counted in memory alone. A shared count needs a file and a lock, and this helper has no request folder yet. The app runs one copy for pages and sessions and one for chats, so only both at once can ask twice a second. By approving this plan the maintainer accepts that for helper 1.
@@ -413,6 +413,7 @@ it("drops what is not text", () => {
 it("leaves out letters nobody can see, and is not stopped by a number that is no letter", () => {
   expect(htmlToText("a&#x110000;b&#0;c&#xE0041;d&#x202E;e")).toBe("a&#x110000;bcde");
   expect(readPost("ashby", { title: "A\u{E0041}", descriptionPlain: "b\u202Ec" }, "b")).toMatchObject({ title: "A", text: "bc" });
+  expect(readPost("greenhouse", { title: "A", company_name: "B\u{E0041}\nC" }, "b")).toHaveProperty("company", "B C");
 });
 ```
 
@@ -421,8 +422,8 @@ it("leaves out letters nobody can see, and is not stopped by a number that is no
   - Entities: numeric ones, and `amp lt gt quot apos nbsp ndash mdash lsquo rsquo ldquo rdquo bull middot hellip trade reg copy euro pound`. Others stay as they are, also a number that is no character. Greenhouse's `content` is decoded once, read as HTML, and its entities decoded then.
   - `li` becomes `- `. Other block tags end a line, `p`, `h1` to `h6`, `ul`, `ol` and `div` with an empty line. Never more than one empty line in a row.
   - A pasted picture is everything from `[data:image/` to the next `]`, and it is taken out with one line break before it.
-  - Taken out of title, place and text, also where the board sends them unescaped: control characters except line breaks and tabs, direction marks (U+202A to U+202E, U+2066 to U+2069) and the invisible tag letters (U+E0000 to U+E007F). The person cannot see them, but Claude reads them.
-  - Title and place are one line of at most 300 characters. Places that are the same are named once and joined by `; `.
+  - Taken out of title, company, place and text, also where the board sends them unescaped: control characters except line breaks and tabs, direction marks (U+202A to U+202E, U+2066 to U+2069) and the invisible tag letters (U+E0000 to U+E007F). The person cannot see them, but Claude reads them.
+  - Title, company and place are one line of at most 300 characters. Places that are the same are named once and joined by `; `.
   - `countryIn`: split at `;`, `|`, `•`, line breaks and ` or ` into places. In each, split at commas, slashes, brackets and ` - `, and drop the words remote, hybrid, on-site, onsite and office. A part counts only when the whole part is a country's name. The last part must be one, and no other part may name another. Every place must give the same one. Names come from `Intl.DisplayNames` in English over a fixed list of the ISO codes, plus USA, US, U.S., United States of America, UK, U.K., Great Britain, England, Scotland, Wales, Northern Ireland, Korea, Republic of Korea, Czech Republic, Turkey, UAE, Hong Kong, Macau, Vietnam and Holland. `Georgia` is left out, because it is a state more often.
   - Lever's `country` counts for the first place. Each further place must give the same one through `countryIn`, else there is none. Without a code, the first place is read with `countryIn` too.
 - [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
@@ -725,7 +726,7 @@ export async function buildHelper(outDir)   // Promise<{ folder: string, file: s
 
 `npm run helper:try -- posting <link>` starts the built helper, asks one tool, prints the answer and ends.
 
-- [ ] **Step 1: Write the failing tests.** `built.test.ts` builds into a temporary folder and starts the built `server.mjs` as its own process with `node --import <file URL of tests/helper/fake-web.mjs>`. That file replaces the global `fetch` with one that answers from the samples and writes each address to a log. The helper itself has no switch for tests. `start` gives every process an empty HOME and TMPDIR of its own: copies are filed under the real address, so a made-up answer in the real folder would be believed for a day. It also adds `--permission`, with reading allowed only in the built folder, `tests/helper`, the log's folder and TMPDIR, and writing only in the last two. Reading or writing anywhere else then fails the test.
+- [ ] **Step 1: Write the failing tests.** `built.test.ts` builds into a temporary folder and starts the built `server.mjs` as its own process with `node --import <file URL of tests/helper/fake-web.mjs>`. That file replaces the global `fetch` with one that answers from the samples and writes each address to a log. The helper itself has no switch for tests. `start` gives every process an empty HOME and TMPDIR of its own: copies are filed under the real address, so a made-up answer in the real folder would be believed for a day. It also adds `--permission`, with reading allowed only in the built folder, `tests/helper`, `tests/plugin/samples`, the log's folder and TMPDIR, and writing only in the last two and in HOME. Every folder, also as HOME and TMPDIR, and the path of `server.mjs` are given as `realpathSync` returns them: temporary folders on a Mac are links, and Node would not even start. `data.mjs` swallows a refused write, so the test looks into HOME and checks that the copies are there. When the process ends, a call that still waits fails with what the process wrote to standard error.
 
 ```ts
 it("is one file with everything at the top, the same bytes each time", async () => {
@@ -759,6 +760,7 @@ it("answers like the real thing, asks only its four hosts and writes only its co
   expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "found" });
   expect(new Set(log().map((url) => new URL(url).host))).toEqual(new Set(HOSTS));
   expect(listFiles(home)).toEqual([]);
+  expect(listFiles(tmp)).not.toEqual([]);                      // data.mjs swallows a refused write
   for (const file of listFiles(tmp)) expect(file).toMatch(/^job-hunt-hq-[^/]+\//);
   expect(helper.stderr()).toBe("");
 });
@@ -797,7 +799,7 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
   - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings, passed on as `JHH_GREENHOUSE`, `JHH_ASHBY` and `JHH_LEVER`, each with a title such as "Read posts on Lever" and the description "Turn this off and the helper asks Lever nothing." The app refuses the whole file when a title or a description is missing. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
   - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
   - **Packing:** jszip with sorted names, `date: new Date(Date.UTC(1980, 0, 1))`, `createFolders: false`, `unixPermissions: 0o644`, `platform: "UNIX"`, DEFLATE level 9.
-  - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names and descriptions of the tools reach Claude like any other tool's, and that inputs and answers do too when Claude uses one. "Removing it" lists the extension and the copies of the public data, with the command `rm -r /tmp/job-hunt-hq-$(id -u)`. The app names no temporary folder to its extensions, so the copies are not in the person's own one, where the skill keeps its copies.
+  - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. It says what `not-listed` means: the job is not on the company's public list, and an Ashby job that is shared only by its link can read so while it is still open. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names and descriptions of the tools reach Claude like any other tool's, and that inputs and answers do too when Claude uses one. "Removing it" lists the extension and the copies of the public data, with the command `rm -r /tmp/job-hunt-hq-$(id -u)`. The app names no temporary folder to its extensions, so the copies are not in the person's own one, where the skill keeps its copies.
   - **`CONTRIBUTING.md`,** a section "Changing the helper" after "Changing the plugin": raise `version` in `helper/manifest.json` with every change that is released; the release is tagged `helper-v<version>`; raise `site-static/helper.json` only after the file can be downloaded.
   - **`site-static/helper.json`** starts as `{ "version": "0.1.0" }`. Nobody has an older helper, so it announces nothing.
   - **`write.ts`:** `helper.json` is read next to the landing page, checked by an exported `helperFile(text: string): { version: string }`, and written with `json(...)`.
