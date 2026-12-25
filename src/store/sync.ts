@@ -3,6 +3,7 @@ import { defaultProfile, defaultSettings } from "../domain/defaults";
 import { nowIso } from "../domain/ids";
 import { migrateSettings, type Migration } from "../domain/migrate";
 import { COLLECTIONS, type Profile, type Settings } from "../domain/types";
+import { adoptDocument } from "./rowKeys";
 import type { Store, StoreState } from "./store";
 
 export interface SyncOptions {
@@ -190,7 +191,9 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           }
           settleDefinitive("profile");
           // One written by hand or by a tool may lack parts that the pages count on.
-          store.setState({ profile: { ...defaultProfile(now()), ...(snap.data() as unknown as Partial<Profile>) } });
+          const profile: Profile = { ...defaultProfile(now()), ...(snap.data() as unknown as Partial<Profile>) };
+          adoptDocument(store.getState().profile, profile);
+          store.setState({ profile });
           markReady("profile");
         }, onError),
       { isStopped: () => stopped, fail },
