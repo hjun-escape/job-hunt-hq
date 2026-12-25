@@ -1,0 +1,782 @@
+# Helper 1, Lookups: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A small program for the Claude app that can look up a company, read a job post from its link, and say which saved jobs are still listed.
+
+**Architecture:** One desktop extension without packages. `server.mjs` wires together a line protocol, four tools, one door to the network, and pure functions that take links apart and read what job boards answer. The company lookup is the plugin's own code, copied in when the file is built.
+
+**Tech Stack:** Node (the app brings version 24), plain `.mjs` files with JSDoc types, Vitest 2.1, jszip 3.10.2 (already a dev dependency) to pack the file.
+
+**Spec:** `docs/superpowers/specs/2026-12-25-local-helper-design.md`, order of building, step 3.
+
+## What this plan covers
+
+The design's step 3 has two halves that share no files. This plan is the first: the helper itself, the file with the newest version, and a check by hand in the app. The second half, the buttons and the Settings section in the tracker, is planned after the lost-typing fix and the new dashboard look are merged, because both change the same pages.
+
+**The two open points of step 3** (does it answer from the Artifacts list, may the page ask `status` by itself) change only the tracker's half. So they are settled in Task 8, with the real helper, and the maintainer installs once instead of twice.
+
+**No GitHub release here.** It is made when the buttons ship. Until then a stranger would install something with nothing to press.
+
+## Global Constraints
+
+- Names: author `hjun-escape`, name `job-hunt-hq-helper`, shown name `Job Hunt HQ Helper`. First version `0.1.0`.
+- It connects only to `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, over https, without following redirects, and asks each job board at most once a second.
+- No packages, no port, no child process, no updating itself. Nothing is read, written or requested when the helper starts, except its own files.
+- It writes only copies of the public dataset, through `plugin/skills/company-lookup/scripts/data.mjs`.
+- "A closed board, a failed request and a company that moved to another board all read 'could not check', never 'closed'."
+- Every answer to a tool call is a normal result with one word in `outcome`. `isError: true` is only for arguments the helper refuses and for its own faults. A JSON-RPC error never answers `tools/call`: the app would restart the helper and drop every other call.
+- Nothing but protocol messages goes to standard output. Notes for developers go to standard error, without links, names or post text.
+- Every `helper/*.mjs` starts with `// @ts-check`. Test files start with `// @vitest-environment node`.
+- Made-up companies only: Sable Media, Clover Legal, Oakline, Fernway, Tidewater, Sample Bank. No real employer in any tracked file. Real boards are asked only in Tasks 7 and 8, by hand.
+- No em dashes. Comments and docs in short plain sentences. Commits: `type(scope): what it does`, no co-author line, the noreply address.
+- No push, pull request, merge or release without the maintainer's word.
+
+## Review Focus
+
+1. A company that left its job board. Greenhouse and Lever then answer "Job not found" and "Document not found", word for word as for a closed job. The person must read "could not check" (Task 5).
+2. A board that answers but lists nothing. That happens when a company moved or stopped using it. "Could not check" as well (Task 5).
+3. Links as people paste them: `/application`, `/apply`, a tracking tail, a capital letter, a space in the board's name, a space around the link (Task 2).
+4. A slow or huge board: Lever took up to 27 seconds, one Ashby board is 14.5 MB, one post holds a picture as 350,000 characters of text. What was already answered must not be lost when time runs out (Tasks 4 and 5).
+5. A post made to hang the helper, such as a million `<`. The app sees a helper that does not answer `ping` as lost (Task 4).
+
+## Decisions made here
+
+- **`status` takes nothing yet.** The design's ids and "was the skill set up" need files that only helper 2 and the form filling skill write. The page must read a missing field as "cannot say". `status` also lists the tools and the job boards that are on, so that a button can ask "can you do this?" and need not compare versions.
+- **European Lever links** (`jobs.eu.lever.co`) read "could not check". They need a fifth host, `api.eu.lever.co`, and the approved design names four.
+- **Links that name no board** also read "could not check": a Greenhouse embed link with only `token=`, `gh_jid` on an employer's own page, `grnh.se`.
+- **The company's name comes only from Greenhouse.** Ashby and Lever give none, so `company` is missing there and `board` holds the name in the link. The page must not show it as the company's name.
+- **A closing date is rare.** Only Greenhouse has one, on 9 of 22,124 posts we counted.
+- **The country is given only when it is written out.** "Austin, TX" stays without one, because ", CA" and ", IN" are states and countries at once. About 45% of Greenhouse posts, 86% of Ashby's and most of Lever's get one. For the others the page asks, as the design says.
+- **Each job board can be turned off** by the person, in the extension's own settings in the Claude app.
+- **The once-a-second rule counts in each running copy.** The app runs one copy for pages and sessions and one for chats. Two at once can ask twice a second.
+
+## Files
+
+    helper/
+      manifest.json    names, version, tools, the three switches
+      server.mjs       starts it: the only file that touches stdin, stdout, fetch and helper/company
+      protocol.mjs     messages in, messages out
+      tools.mjs        the four tools: texts, checks of arguments, answers
+      company.mjs      the company lookup and the newest version, on top of the plugin's code
+      jobs.mjs         which requests to make for a link, and what the answers mean
+      read.mjs         one post as a board gives it, turned into plain fields
+      boards.mjs       the link rules and the addresses of the job boards
+      web.mjs          the only door to the network
+      README.md        installing, privacy, limits, removing
+    scripts/build-helper.mjs   dist/helper/ and dist/job-hunt-hq-helper-<version>.mcpb
+    scripts/try-helper.mjs     asks the built helper one thing from a terminal
+    site-static/helper.json    the newest released version
+    tests/job-links.json       one set of examples for every program that reads links
+    tests/helper/*.test.ts
+
+---
+
+### Task 1: The company lookup answers other programs
+
+**Files:**
+- Modify: `plugin/skills/company-lookup/scripts/lookup.mjs` (`parse`, `run` and the last lines), `plugin/.claude-plugin/plugin.json`
+- Test: `tests/plugin/lookup.test.ts`, `tests/plugin/manifest.test.ts:67`
+
+**Interfaces, produced:**
+
+```js
+/** One lookup without the command line. It prints nothing and leaves the exit code alone. */
+export async function answer(asked, options)
+// asked: { command: "find" | "company" | "who" | "terms", words: string[], role?: string, place?: string }
+// options: { baseUrl?: string, fetch?: Fetch, dir?: string, now?: () => number }
+// resolves to the object the command prints; rejects as the command fails
+export function failureOf(error)   // { exitCode: 1 | 2, body: { error: string, message: string, ... } }
+```
+
+- [ ] **Step 1: Write the failing tests** in `tests/plugin/lookup.test.ts`, with the file's own test server and folder:
+
+```ts
+describe("as a module", () => {
+  const from = () => ({ baseUrl: base, dir: tmp });
+
+  it("gives another program what the command prints", async () => {
+    const { answer } = await import(SCRIPT);
+    for (const args of [["find", "databricks"], ["company", "databricks.com"]]) {
+      const { savedAt, ...printed } = await ok(...args);
+      expect(await answer({ command: args[0], words: args.slice(1) }, from())).toMatchObject(printed);
+    }
+  });
+
+  it("checks a request that did not come through the command line, before any download", async () => {
+    const { answer, failureOf } = await import(SCRIPT);
+    for (const asked of [
+      { command: "constructor", words: [] },
+      { command: "find", words: [] },
+      { command: "find", words: ["  "] },
+      { command: "company", words: [] },
+      { command: "company", words: ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"] },
+      { command: "company", words: ["../meta"] },
+    ]) {
+      const failure = await answer(asked, from()).then(() => null, failureOf);
+      expect(failure).toMatchObject({ exitCode: 2, body: { error: "usage" } });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it("does not listen to JHH_DATA_URL", async () => {
+    const { answer } = await import(SCRIPT);
+    const asked: string[] = [];
+    const fetch = async (url: string) => (asked.push(url), new Response("{}", { status: 404 }));
+    process.env.JHH_DATA_URL = base;
+    try {
+      await answer({ command: "find", words: ["x"] }, { dir: tmp, fetch }).catch(() => {});
+    } finally {
+      delete process.env.JHH_DATA_URL;
+    }
+    expect(asked).toEqual(["https://hjun-escape.github.io/job-hunt-hq/data/v1/meta.json"]);
+  });
+
+  it("still prints when it is started through a linked folder", async () => {
+    const link = join(tmp, "linked");
+    await symlink(dirname(SCRIPT), link);
+    const { stdout } = spawnSync(process.execPath, [join(link, "lookup.mjs")], { encoding: "utf8" });
+    expect(JSON.parse(stdout).error).toBe("usage");
+  });
+});
+```
+
+In `manifest.test.ts` the pinned plugin version becomes `"0.1.1"`.
+
+- [ ] **Step 2: Run** `npx vitest run tests/plugin`. Expected: the four new tests and the version test fail, the first with "answer is not a function".
+- [ ] **Step 3: Implement.** The checks that `parse` makes on a finished request (known command, words, both `who` flags) move into a function that `answer` calls too. `JHH_DATA_URL` is read only by `run`. The program runs only if `process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)`. The file keeps its rule of no `?.`, no `??` and no top-level await. `Failure` and its codes stay in this file, because a test reads them from its text. Raise the plugin to `0.1.1`.
+- [ ] **Step 4: Run** `npx vitest run tests/plugin` and `npm run typecheck`. Expected: all pass, the old 90 tests of the command unchanged.
+- [ ] **Step 5: Commit** `feat(plugin): let other programs use the company lookup`.
+
+### Task 2: One set of link rules
+
+**Files:**
+- Create: `helper/boards.mjs`, `tests/job-links.json`
+- Test: `tests/helper/boards.test.ts`
+
+**Interfaces, produced:**
+
+```js
+/** @typedef {"ashby" | "greenhouse" | "lever"} Site */
+/** @typedef {{ site: Site, board: string, id: string, job: string, page: string }} JobLink   `board` is encoded as in the link */
+/** @typedef {"not-supported" | "linkedin" | "no-job" | "no-board" | "region"} LinkProblem */
+export function readLink(text)        // JobLink | { problem: LinkProblem }
+export function jobUrl(link)          // the address of one post; null for Ashby, which has none
+export function boardUrl(link)        // the address that shows what the board lists
+```
+
+- [ ] **Step 1: Write the examples.** `tests/job-links.json` is a list of rows `{ "link", "job", "page" }` or `{ "link", "problem" }`. The form filling skill and the tracker page will run the same file, so a row is never changed to suit one program. `U` stands here for `0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d`; the file has it written out.
+
+| Link | `job` | `page` |
+|---|---|---|
+| `https://jobs.ashbyhq.com/sablemedia/U` | `ashby/sablemedia/U` | the same |
+| `https://jobs.ashbyhq.com/sablemedia/U/application?embed=true&utm_source=x` | `ashby/sablemedia/U` | `https://jobs.ashbyhq.com/sablemedia/U` |
+| `https://jobs.ashbyhq.com/Sable%20Media/U/` | `ashby/sable%20media/U` | `https://jobs.ashbyhq.com/Sable%20Media/U` |
+| `HTTPS://Jobs.AshbyHQ.com/Sable.Media/` + `U` in capitals | `ashby/sable.media/U` | `https://jobs.ashbyhq.com/Sable.Media/U` |
+| two spaces and a line break around the first link | `ashby/sablemedia/U` | `https://jobs.ashbyhq.com/sablemedia/U` |
+| `https://boards.greenhouse.io/cloverlegal/jobs/4012345` | `greenhouse/cloverlegal/4012345` | `https://job-boards.greenhouse.io/cloverlegal/jobs/4012345` |
+| `https://job-boards.greenhouse.io/Clover_Legal/jobs/4012345/?gh_jid=4012345#app` | `greenhouse/clover_legal/4012345` | `https://job-boards.greenhouse.io/Clover_Legal/jobs/4012345` |
+| `https://boards.eu.greenhouse.io/cloverlegal/jobs/4012345` | `greenhouse/cloverlegal/4012345` | `https://job-boards.eu.greenhouse.io/cloverlegal/jobs/4012345` |
+| `https://job-boards.anz.greenhouse.io/cloverlegal/jobs/4012345` | `greenhouse/cloverlegal/4012345` | the same |
+| `https://boards.greenhouse.io/embed/job_app?gh_src=a&token=4012345&for=cloverlegal` | `greenhouse/cloverlegal/4012345` | `https://job-boards.greenhouse.io/cloverlegal/jobs/4012345` |
+| `https://jobs.lever.co/OakLine/U/apply?lever-source=x` | `lever/OakLine/U` | `https://jobs.lever.co/OakLine/U` |
+| `https://jobs.lever.co/oakline%20/U` | `lever/oakline%20/U` | the same |
+
+| Link | `problem` |
+|---|---|
+| `https://boards.greenhouse.io/embed/job_app?token=4012345` | `no-board` |
+| `https://jobs.eu.lever.co/oakline/U` | `region` |
+| `https://www.linkedin.com/jobs/view/4012345`, `https://ca.linkedin.com/jobs/view/4012345` | `linkedin` |
+| `https://jobs.ashbyhq.com/sablemedia`, `https://job-boards.greenhouse.io/cloverlegal`, `https://jobs.lever.co/oakline` | `no-job` |
+| `https://jobs.ashbyhq.com/sablemedia/U/application/more`, `https://jobs.ashbyhq.com/a/../U`, `https://jobs.ashbyhq.com/sable%2Fmedia/U`, `https://jobs.ashbyhq.com/sable%252Fmedia/U`, `https://job-boards.greenhouse.io/clover.legal/jobs/4012345`, `https://job-boards.greenhouse.io/cloverlegal/jobs/04012345`, `https://boards.greenhouse.io/embed/job_app?for=a&for=b&token=4012345`, `https://boards.greenhouse.io/embed/job_app?for=a%2Fb&token=4012345` | `no-job` |
+| `https://careers.fernway.example/jobs?gh_jid=4012345`, `https://grnh.se/ab12cd`, `http://jobs.ashbyhq.com/sablemedia/U`, `https://jobs.ashbyhq.com.fernway.example/sablemedia/U`, `https://jobs.ashbyhq.com./sablemedia/U`, `https://jobs.ashbyhq.com:8443/sablemedia/U`, `https://jobs.ashbyhq.com@fernway.example/sablemedia/U`, `https://jobs.ashbyhq.com\sablemedia\U`, the first link with a line break inside, the first link with a Cyrillic `а` in the host, `javascript:alert(1)`, an empty text, the first link followed by 2,000 letters | `not-supported` |
+
+- [ ] **Step 2: Write the failing test:**
+
+```ts
+it.each(rows)("reads $link", ({ link, problem, job, page }) => {
+  const read = readLink(link);
+  if (problem) return expect(read).toEqual({ problem });
+  expect(read).toMatchObject({ job, page });
+  expect(readLink((read as JobLink).page)).toEqual(read);       // building a link again changes nothing
+});
+
+it("refuses what is not text", () => {
+  for (const value of [undefined, null, 5, {}, ["https://jobs.ashbyhq.com/a/b"]]) {
+    expect(readLink(value as any)).toEqual({ problem: "not-supported" });
+  }
+});
+
+it("builds the job boards' addresses", () => {
+  const at = (link: string) => { const l = readLink(link) as JobLink; return [jobUrl(l), boardUrl(l)]; };
+  expect(at("https://job-boards.eu.greenhouse.io/cloverlegal/jobs/4012345")).toEqual([
+    "https://boards-api.greenhouse.io/v1/boards/cloverlegal/jobs/4012345",
+    "https://boards-api.greenhouse.io/v1/boards/cloverlegal/jobs",
+  ]);
+  expect(at(`https://jobs.ashbyhq.com/Sable%20Media/${U}`)).toEqual([
+    null,
+    "https://api.ashbyhq.com/posting-api/job-board/Sable%20Media",
+  ]);
+  expect(at(`https://jobs.lever.co/OakLine/${U}`)).toEqual([
+    `https://api.lever.co/v0/postings/OakLine/${U}`,
+    "https://api.lever.co/v0/postings/OakLine?mode=json&limit=1",
+  ]);
+});
+```
+
+- [ ] **Step 3: Run** `npx vitest run tests/helper`. Expected: FAIL, `helper/boards.mjs` does not exist.
+- [ ] **Step 4: Implement** `helper/boards.mjs`. Trim the text, then check it as text and never with `new URL`, which repairs hostile links: line breaks vanish, `\` becomes `/`, `/a/../b` is resolved. The rules, in this order:
+  - At most 2,000 characters after trimming, only `!` to `~`, no backslash, and `https://` + letters, digits, dots and hyphens + `/`. Anything else is `not-supported`. The host is compared in small letters with a fixed list.
+  - LinkedIn's hosts give `linkedin`, `jobs.eu.lever.co` gives `region`, any other unknown host `not-supported`.
+  - Everything after `#` and `?` is dropped, except `for` and `token` on `/embed/job_app`. Each may stand there once. `token` alone is `no-board`.
+  - On a known host, a path that is not exactly a job is `no-job`. One slash at the end is allowed.
+  - Board names: Greenhouse `[A-Za-z0-9_-]`; Ashby and Lever also `.` and `%20`. At least one letter or digit, at most 100 characters. No other `%`.
+  - Job numbers: `[1-9]` and up to 14 more digits. Ids: a uuid in any case, kept in small letters.
+  - `job` has the board in small letters for Ashby and Greenhouse, which ignore case. Lever does not, so its board stays as it is.
+- [ ] **Step 5: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 6: Commit** `feat(helper): read job links by one set of rules`.
+
+### Task 3: One door to the network
+
+**Files:**
+- Create: `helper/web.mjs`
+- Test: `tests/helper/web.test.ts`
+
+**Interfaces, produced:**
+
+```js
+export const HOSTS      // the four of the Global Constraints
+/** A fetch that reaches only HOSTS. Usable wherever fetch is, also as `fetch` for the company lookup. */
+export function createWeb({ fetch, version, now, wait })   // (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+// now(): milliseconds. wait(ms, signal): resolves after ms, rejects when the signal aborts.
+export async function readJson(response, maxBytes)         // the parsed body; throws TooBig past maxBytes
+export class NotAllowed extends Error {}
+export class TooBig extends Error {}
+```
+
+- [ ] **Step 1: Write the failing tests:**
+
+```ts
+it("refuses every other address without a request", async () => {
+  for (const url of [
+    "http://api.lever.co/v0/postings/oakline", "https://api.eu.lever.co/v0/postings/oakline",
+    "https://api.lever.co.fernway.example/", "https://api.lever.co:8443/", "https://a:b@api.lever.co/",
+    "https://127.0.0.1/", "file:///etc/hosts", "data:,x", "/v0/postings", "",
+  ]) await expect(web(url)).rejects.toBeInstanceOf(NotAllowed);
+  expect(calls).toEqual([]);
+});
+
+it("follows no redirect, gives its plain name and sends nothing else", async () => {
+  await web("https://api.ashbyhq.com/posting-api/job-board/sablemedia");
+  expect(calls[0].init).toEqual({
+    method: "GET", redirect: "error", signal: undefined,
+    headers: { accept: "application/json", "user-agent": "job-hunt-hq-helper/0.1.0" },
+  });
+});
+
+it("starts one request a second at each job board, in order, and does not slow the dataset", async () => {
+  await Promise.all([lever("a"), lever("b"), lever("c"), greenhouse("d"), dataset("e"), dataset("f")]);
+  expect(starts).toEqual({ a: 0, b: 1000, c: 2000, d: 0, e: 0, f: 0 });
+});
+
+it("does not send a request whose caller gave up while it waited", async () => {
+  const stop = new AbortController();
+  const all = [lever("a"), lever("b", stop.signal), lever("c")];
+  stop.abort();
+  await expect(all[1]).rejects.toThrow();
+  await Promise.all([all[0], all[2]]);
+  expect(starts).toEqual({ a: 0, c: 1000 });
+});
+
+it("stops reading a body past the limit, whatever its length header says", async () => {
+  const { response, pulled } = endless({ "content-length": "10" });
+  await expect(readJson(response, 1_000)).rejects.toBeInstanceOf(TooBig);
+  expect(pulled()).toBeLessThan(5_000);
+  expect(await readJson(new Response('{"a":"\u2028é"}'), 1_000)).toEqual({ a: "\u2028é" });
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run tests/helper/web.test.ts`. Expected: FAIL, no such file.
+- [ ] **Step 3: Implement.** The gap is between the starts of two requests to one board. They may overlap, because Lever can need many seconds.
+- [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(helper): add the only door to the network`.
+
+### Task 4: Read a post
+
+**Files:**
+- Create: `helper/read.mjs`
+- Test: `tests/helper/read.test.ts`, made-up answers in `tests/helper/samples/{greenhouse-job,ashby-board,lever-job}.json`
+
+**Interfaces, produced:**
+
+```js
+/** @typedef {{ title: string, company?: string, board: string, place?: string, country?: string,
+ *              closesAt?: string, text: string, textCut?: true }} Post
+ *  `country` is a two-letter code in capitals. `closesAt` keeps the board's own offset. */
+export function readPost(site, data, board)   // Post, or null when it has no title: then it is not a post
+export function htmlToText(html)
+export function countryIn(place)              // a code, or undefined
+```
+
+What each service gives, seen in real answers on 2026-12-25:
+
+| | Greenhouse | Ashby (one of `jobs[]`) | Lever |
+|---|---|---|---|
+| title | `title` | `title` | `text` |
+| company | `company_name` | none | none |
+| place | `location.name` | `location`, `secondaryLocations[].location` | `categories.allLocations[]`, else `categories.location` |
+| country | from the place | `address.postalAddress.addressCountry` of every place; for further places it may also stand directly under `address` | `country`, a code, for the first place only |
+| closes | `application_deadline` or null | none | none |
+| text | `content`: HTML, escaped once as a whole | `descriptionPlain` | `descriptionPlain`, then each of `lists[]` (`text`, `content` as HTML), then `additionalPlain` |
+
+- [ ] **Step 1: Write the samples and the failing tests:**
+
+```ts
+it("reads a Greenhouse post", () => {
+  expect(readPost("greenhouse", greenhouse, "cloverlegal")).toEqual({
+    title: "Data Analyst", company: "Clover Legal", board: "cloverlegal",
+    place: "Seoul, South Korea", country: "KR", closesAt: "2026-12-28T02:45:00-05:00",
+    text: "About us\n\nWe read contracts & forms.\n\n- SQL\n- Clear writing",
+  });
+});
+it("reads an Ashby post: every place, one country, no pasted picture, no company", () => {
+  expect(readPost("ashby", ashby.jobs[0], "sablemedia")).toEqual({
+    title: "Product Manager", board: "sablemedia", place: "Toronto; Remote, Canada", country: "CA",
+    text: "Before\nafter\u2028the picture",
+  });
+});
+it("reads a Lever post with its requirements", () => {
+  expect(readPost("lever", lever, "OakLine")).toEqual({
+    title: "Platform Engineer", board: "OakLine", place: "Berlin", country: "DE",
+    text: "The team.\n\nWhat you bring\n- Go\n- Patience\n\nBenefits.",
+  });
+});
+it("gives no country when places differ or one is unknown", () => {
+  expect(readPost("ashby", withCountries("Canada", "USA"), "b")).not.toHaveProperty("country");
+  expect(readPost("ashby", withCountries("Canada", null), "b")).not.toHaveProperty("country");
+  expect(readPost("ashby", withCountries("United States", "USA"), "b")).toHaveProperty("country", "US");
+  expect(readPost("lever", { ...lever, categories: { allLocations: ["New York", "London"] } }, "b")).not.toHaveProperty("country");
+});
+it.each([
+  ["Seoul, South Korea", "KR"], ["Remote - USA", "US"], ["Toronto, Canada (Hybrid)", "CA"], ["UK", "GB"],
+  ["Georgia, United States", "US"], ["Paris, France; Lyon, France", "FR"],
+  ["Austin, TX", undefined], ["Toronto, CA", undefined], ["Sydney, New South Wales", undefined],
+  ["South Jordan, UT", undefined], ["Lebanon, PA", undefined], ["Georgia", undefined], ["London", undefined],
+  ["Remote", undefined], ["Europe", undefined], ["Seoul, South Korea or Tokyo, Japan", undefined], ["", undefined],
+])("finds the country in %j", (place, code) => expect(countryIn(place)).toBe(code));
+
+it("is no post without a title", () => {
+  for (const data of [null, [], "x", {}, { title: "  " }, { title: 5 }]) expect(readPost("greenhouse", data, "b")).toBeNull();
+});
+it("survives fields of the wrong kind", () => {
+  expect(readPost("greenhouse", { title: " A\n b ", location: 5, content: {}, application_deadline: "soon" }, "b"))
+    .toEqual({ title: "A b", board: "b", text: "" });
+});
+it("cuts a very long text and says so", () => {
+  const post = readPost("ashby", { title: "A", descriptionPlain: "x".repeat(60_000) }, "b")!;
+  expect(post.text).toHaveLength(50_000);
+  expect(post.textCut).toBe(true);
+});
+it.each(["<", "&", "[data:image/", "<script>", "<li>"])("is quick with a million characters of %j", (piece) => {
+  const text = piece.repeat(1_000_000 / piece.length);
+  const started = performance.now();
+  htmlToText(text);
+  readPost("ashby", { title: "A", descriptionPlain: text }, "b");
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
+it("drops what is not text", () => {
+  expect(htmlToText("<p>a<br>b</p><script>x</script><style>y</style><ul><li>c&nbsp;d</li></ul>&#39;&#x41;&unknown;"))
+    .toBe("a\nb\n\n- c d\n\n'A&unknown;");
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run tests/helper/read.test.ts`. Expected: FAIL, no such file.
+- [ ] **Step 3: Implement.** Walk through the text once with `indexOf`, never with a pattern like `<[^>]*>`, which goes over the rest of the text again for every `<`. Then:
+  - Entities: numeric ones, and `amp lt gt quot apos nbsp ndash mdash lsquo rsquo ldquo rdquo bull middot hellip trade reg copy euro pound`. Others stay as they are. Greenhouse's `content` is decoded once, read as HTML, and its entities decoded then.
+  - `li` becomes `- `. Other block tags end a line, `p`, `h1` to `h6`, `ul`, `ol` and `div` with an empty line. Never more than one empty line in a row.
+  - A pasted picture is everything from `[data:image/` to the next `]`, and it is taken out with one line break before it.
+  - Title and place are one line of at most 300 characters. Places that are the same are named once and joined by `; `.
+  - `countryIn`: split at `;`, `|`, `•`, line breaks and ` or ` into places. In each, split at commas, brackets and ` - `, drop the words remote, hybrid, on-site, onsite and office, and take the last part. It counts only when the whole part is a country's name. Every place must give the same one. Names come from `Intl.DisplayNames` in English over a fixed list of the ISO codes, plus USA, US, U.S., United States of America, UK, U.K., Great Britain, England, Scotland, Wales, Northern Ireland, Korea, Republic of Korea, Czech Republic, Turkey, UAE, Hong Kong, Macau, Vietnam and Holland. `Georgia` is left out, because it is a state more often.
+- [ ] **Step 4: Run** the tests again and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(helper): turn a job board's answer into a post`.
+
+### Task 5: Read one post, check many
+
+**Files:**
+- Create: `helper/jobs.mjs`
+- Test: `tests/helper/jobs.test.ts`
+
+**Interfaces:**
+- Consumes: `readLink`, `jobUrl`, `boardUrl` (Task 2), a `web` as in Task 3 with `readJson` and `TooBig`, `readPost` (Task 4).
+- Produces:
+
+```js
+/** @typedef {LinkProblem | "switched-off" | "board-not-found" | "board-empty" | "no-answer" | "no-time" | "too-big"} Why */
+/** @typedef {{ outcome: "open" } | { outcome: "not-listed" } | { outcome: "could-not-check", why: Why }} Verdict */
+export const LIMITS = { totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024 };
+export function createJobs({ web, now, on, limits = LIMITS })   // on: Record<Site, boolean>
+// .posting(link: string, signal?: AbortSignal):
+//     Promise<Verdict & { checkedAt: string, job?: string, page?: string, post?: Post }>
+// .stillOpen(links: string[], signal?: AbortSignal):
+//     Promise<{ checkedAt: string, jobs: (Verdict & { job?: string })[] }>     same order and length as links
+```
+
+- [ ] **Step 1: Write the failing tests.** `board` is a fake `web` that answers from a map of addresses and notes each request.
+
+```ts
+describe("a post that is gone", () => {
+  // The service, the answer for the post, the answer for its board, what the person may read.
+  it.each([
+    ["greenhouse", 404, { jobs: [{ id: 1 }], meta: { total: 1 } }, { outcome: "not-listed" }],
+    ["greenhouse", 404, 404, { outcome: "could-not-check", why: "board-not-found" }],
+    ["greenhouse", 404, { jobs: [], meta: { total: 0 } }, { outcome: "could-not-check", why: "board-empty" }],
+    ["greenhouse", 404, { jobs: [{ id: 1 }], meta: { total: 2 } }, { outcome: "could-not-check", why: "no-answer" }],
+    ["greenhouse", 404, 500, { outcome: "could-not-check", why: "no-answer" }],
+    ["greenhouse", 500, null, { outcome: "could-not-check", why: "no-answer" }],
+    ["lever", 404, [{ id: OTHER }], { outcome: "not-listed" }],
+    ["lever", 404, 404, { outcome: "could-not-check", why: "board-not-found" }],
+    ["lever", 404, [], { outcome: "could-not-check", why: "board-empty" }],
+    ["ashby", null, { jobs: [{ id: OTHER }] }, { outcome: "not-listed" }],
+    ["ashby", null, 404, { outcome: "could-not-check", why: "board-not-found" }],
+    ["ashby", null, { jobs: [] }, { outcome: "could-not-check", why: "board-empty" }],
+    ["ashby", null, "not JSON", { outcome: "could-not-check", why: "no-answer" }],
+    ["ashby", null, { error: "x" }, { outcome: "could-not-check", why: "no-answer" }],
+  ])("%s, post %j, board %j", async (site, post, board, verdict) => {
+    const jobs = withAnswers(site, post, board);
+    expect(await jobs.posting(LINK[site])).toMatchObject(verdict);
+    expect((await jobs.stillOpen([LINK[site]])).jobs[0]).toMatchObject(verdict);
+  });
+});
+
+it("gives an open post with its page and time", async () => {
+  expect(await open.posting(`${LINK.greenhouse}?utm_source=x`)).toEqual({
+    outcome: "open", job: "greenhouse/cloverlegal/4012345", checkedAt: "2026-12-25T12:00:00.000Z",
+    page: "https://job-boards.greenhouse.io/cloverlegal/jobs/4012345", post: expect.objectContaining({ title: "Data Analyst" }),
+  });
+});
+it("asks each board once, whatever the spelling, and Lever once for each job", async () => {
+  await jobs.stillOpen([...threeOnOneAshbyBoardInTwoSpellings, ...twoOnOneGreenhouseBoard, ...twoOpenOnLever, twoOpenOnLever[0]]);
+  expect(count(requests)).toEqual({ "api.ashbyhq.com": 1, "boards-api.greenhouse.io": 1, "api.lever.co": 2 });
+});
+it("answers in the order of the links, a bad link included", async () => {
+  const { jobs: all } = await jobs.stillOpen([LINK.lever, "https://grnh.se/ab12cd", LINK.ashby]);
+  expect(all).toEqual([
+    { outcome: "open", job: `lever/OakLine/${U}` },
+    { outcome: "could-not-check", why: "not-supported" },
+    { outcome: "open", job: `ashby/sablemedia/${U}` },
+  ]);
+});
+it("keeps what was answered when the time is up", async () => {
+  const some = await withLimits({ totalMs: 50 }, { ashby: "quick", lever: "never" }).stillOpen([LINK.ashby, LINK.lever]);
+  expect(some.jobs.map((j) => j.outcome === "open" || j.why)).toEqual([true, "no-time"]);
+});
+it("does not wait for one slow request until the time of all is up", async () => {
+  const slow = withLimits({ totalMs: 5_000, requestMs: 50 }, { lever: "never" });
+  expect(await slow.posting(LINK.lever)).toMatchObject({ outcome: "could-not-check", why: "no-answer" });
+});
+it("says when a board is too big, and asks nothing of a board that is switched off", async () => {
+  expect(await withLimits({ maxBytes: 100 }, { ashby: "quick" }).posting(LINK.ashby)).toMatchObject({ why: "too-big" });
+  expect(await switchedOff("ashby").posting(LINK.ashby)).toMatchObject({ why: "switched-off" });
+  expect(requests).toEqual([]);
+});
+it("stops when the caller gives up", async () => {
+  const stop = new AbortController();
+  const asked = withLimits({}, { lever: "never" }).stillOpen([LINK.lever], stop.signal);
+  stop.abort();
+  await expect(asked).rejects.toThrow();
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run tests/helper/jobs.test.ts`. Expected: FAIL, no such file.
+- [ ] **Step 3: Implement** with these requests, the boards side by side:
+
+| | `posting` | `stillOpen` |
+|---|---|---|
+| Greenhouse | the post; on 404 also the board | the board, once |
+| Ashby | the board | the board, once |
+| Lever | the post; on 404 also the board | each post; on the first 404 also the board, once |
+
+  Lever's list is not used for `stillOpen`, because it always carries every post's text and we could not learn whether it is ever cut. Compare ids as text: Greenhouse gives numbers. A Greenhouse board whose `meta.total` is not the length of `jobs` is incomplete, so a missing id proves nothing. Every other status, a refused connection and an answer of the wrong shape are `no-answer`.
+- [ ] **Step 4: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(helper): read a post and check which jobs are still listed`.
+
+### Task 6: The tools and the protocol
+
+**Files:**
+- Create: `helper/company.mjs`, `helper/tools.mjs`, `helper/protocol.mjs`
+- Test: `tests/helper/company.test.ts`, `tools.test.ts`, `protocol.test.ts`
+
+**Interfaces:**
+- Consumes: `answer`, `failureOf` (Task 1), `createStore`, `defaultDir` from `data.mjs`, `createJobs` (Task 5).
+- Produces:
+
+```js
+// company.mjs. `lookup` and `data` are the two modules, handed in, because helper/company/ exists only in a built helper.
+export function createCompany({ lookup, data, web, now, dir })   // dir?: string, for tests
+// .byName(name), .byId(id): Promise<object>     .refreshNewest(): Promise<void>, never rejects
+// .newest(): Promise<{ version: string, readAt: string } | undefined>, never asks the network
+
+// tools.mjs
+export const TOOLS                                               // as tools/list gives them
+export function createTools({ version, company, jobs, on })      // .call(name, args, signal): Promise<ToolResult>
+
+// protocol.mjs
+export function createProtocol({ tools, version, send, log })    // .receive(chunk: string | Uint8Array): void
+```
+
+The answers, each as `structuredContent` and as the same JSON in one text block:
+
+| Tool | Arguments, nothing else allowed | Answer |
+|---|---|---|
+| `status` | none | `{ outcome: "ok", version, newest?: { version, readAt }, tools: string[], boards: { ashby, greenhouse, lever } }` |
+| `company` | `name` (1 to 200 characters) or `id` (up to 253), exactly one | `{ outcome: "found", candidates: [{ id, name, also, countries, match }], more, ...source }`, or `{ outcome: "found", company, caveats, payNote?, years, ...source }`, or `{ outcome: "none", note, ...source }`, or `{ outcome: "could-not-check", why: "no-answer" \| "helper-too-old" }`. `source` is `{ builtAt, savedAt, stale, sources }` |
+| `posting` | `link` (up to 2,000 characters) | as in Task 5 |
+| `still_open` | `links`, 1 to 40 of them | `{ outcome: "checked", checkedAt, jobs }` |
+
+Refused arguments: `isError: true`, a plain sentence in `content`, and `{ outcome: "refused" }`.
+
+- [ ] **Step 1: Write the failing tests.** For `company.mjs`, with the samples of `tests/plugin/samples` behind a fake `web`:
+
+```ts
+it("gives candidates without the figure that is only for sorting", async () => {
+  const found = await company.byName("databricks");
+  expect(found).toMatchObject({ outcome: "found", more: 0, stale: false, candidates: [{ id: "databricks.com" }] });
+  expect(JSON.stringify(found)).not.toMatch(/headline/);
+});
+it("gives one record with its caveats, sources and date", async () => {
+  const found = await company.byId("databricks.com");
+  expect(found).toMatchObject({ outcome: "found", company: { id: "databricks.com" }, builtAt: META.builtAt, stale: false });
+  expect(found.caveats.general).toBe(META.caveats.general);
+  expect(found.sources).toContain(`${DATASET}companies/databricks.com.json`);
+});
+it("does not take an empty result for a no", async () => {
+  expect(await company.byName("Tidewater")).toMatchObject({ outcome: "none", note: expect.stringContaining("does not mean") });
+  expect(await company.byId("us-0000000000")).toMatchObject({ outcome: "none", note: expect.stringContaining("does not mean") });
+  expect(JSON.stringify(await company.byId("us-0000000000"))).not.toMatch(/plugin|from find|If find/);
+});
+it("says when the data could not be reached or has a new form", async () => {
+  expect(await failing.byName("databricks")).toEqual({ outcome: "could-not-check", why: "no-answer" });
+  expect(await withMeta({ schemaVersion: 2 }).byName("databricks")).toEqual({ outcome: "could-not-check", why: "helper-too-old" });
+});
+it("searches one name at a time", async () => {
+  await Promise.all([company.byName("a"), company.byName("b"), company.byName("c")]);
+  expect(mostIndexReadsAtOnce).toBe(1);                      // one search needs about 260 MB
+});
+it("knows the newest version only after a lookup, and forgets a bad one", async () => {
+  expect(await company.newest()).toBeUndefined();
+  expect(requests).toEqual([]);
+  await company.refreshNewest();
+  expect(await company.newest()).toEqual({ version: "0.2.0", readAt: expect.any(String) });
+  await expect(withHelperFile({ version: "9; rm" }).refreshNewest()).resolves.toBeUndefined();
+  expect(await withHelperFile({ version: "9; rm" }).newest()).toBeUndefined();
+});
+it("asks for a missing version file at most once an hour", async () => {
+  const gone = withHelperFile(404);
+  await gone.refreshNewest(); await gone.refreshNewest();
+  expect(requests).toHaveLength(1);
+  clock += 3_600_000; await gone.refreshNewest();
+  expect(requests).toHaveLength(2);
+});
+```
+
+For `tools.mjs`:
+
+```ts
+it("refuses arguments it does not know, without a request", async () => {
+  for (const [name, args] of [
+    ["status", { ids: [] }], ["company", {}], ["company", { name: "a", id: "a.com" }], ["company", { name: " " }],
+    ["company", { name: "a".repeat(201) }], ["company", { id: "../meta" }], ["company", { name: ["a"] }],
+    ["posting", {}], ["posting", { link: 5 }], ["posting", { link: LINK, title: "x" }],
+    ["still_open", { links: [] }], ["still_open", { links: Array(41).fill(LINK) }], ["still_open", { links: [5] }],
+    ["posting", null], ["posting", [LINK]], ["start_fill", {}], ["constructor", {}],
+  ] as const) {
+    const result = await tools.call(name, args as any);
+    expect(result).toMatchObject({ isError: true, structuredContent: { outcome: "refused" } });
+    expect(result.content[0].text).not.toContain(LINK);
+  }
+  expect(asked).toEqual([]);
+});
+it("gives the same answer as data and as text", async () => {
+  const { content, structuredContent, isError } = await tools.call("status", {});
+  expect(isError).toBeUndefined();
+  expect(JSON.parse(content[0].text)).toEqual(structuredContent);
+  expect(structuredContent).toEqual({ outcome: "ok", version: "0.1.0",
+    tools: ["status", "company", "posting", "still_open"], boards: { ashby: true, greenhouse: true, lever: true } });
+});
+it("looks for a newer version with every lookup, never with status, and never waits for it", async () => {
+  await tools.call("status", {});
+  expect(refreshed).toBe(0);
+  for (const [name, args] of LOOKUPS) await tools.call(name, args);     // refreshNewest never resolves in this fake
+  expect(refreshed).toBe(3);
+});
+it("turns its own fault into an answer", async () => {
+  expect(await broken.call("posting", { link: LINK })).toMatchObject({ isError: true, structuredContent: { outcome: "failed" } });
+});
+it("marks every tool as reading only", () => {
+  for (const tool of TOOLS) {
+    expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tool.inputSchema.additionalProperties).toBe(false);
+    expect(tool).not.toHaveProperty("outputSchema");         // an answer that differs from it restarts the helper
+  }
+});
+```
+
+For `protocol.mjs`:
+
+```ts
+it("greets with a version both sides know", () => {
+  expect(say("initialize", { protocolVersion: "2025-06-18" })).toMatchObject({ protocolVersion: "2025-06-18",
+    capabilities: { tools: {} }, serverInfo: { name: "job-hunt-hq-helper", version: "0.1.0" } });
+  expect(say("initialize", { protocolVersion: "2031-01-01" })).toMatchObject({ protocolVersion: "2025-11-25" });
+});
+it("reads messages however they are cut, and keeps U+2028 inside one", async () => {
+  const line = Buffer.from(`${call(7, "company", { name: "a\u2028é" })}\n${call(8, "status")}\n`);
+  for (const byte of line) protocol.receive(Uint8Array.of(byte));
+  await settled();
+  expect(got).toEqual([["company", { name: "a\u2028é" }], ["status", {}]]);
+  expect(sent.map((m) => m.id)).toEqual([7, 8]);
+});
+it("writes one line for each message, also when an answer holds U+2028", async () => {
+  answers = { text: "a\u2028b\u2029c\nd" };
+  await ask(1, "posting");
+  expect(raw).toHaveLength(1);
+  expect(raw[0]).not.toMatch(/[\u2028\u2029\n]/);
+  expect(JSON.parse(raw[0]).result.structuredContent.text).toBe(answers.text);
+});
+it("answers ping while a lookup runs, and nothing after a cancel", async () => {
+  receive(call(1, "still_open")); receive(ping(2));
+  expect(sent).toEqual([{ jsonrpc: "2.0", id: 2, result: {} }]);
+  receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } });
+  await settled();
+  expect(signals[1].aborted).toBe(true);
+  expect(sent).toHaveLength(1);
+});
+it("says nothing to notices, to answers and to lines that are no message", () => {
+  for (const line of ["{", "[]", "5", "null", "", '{"jsonrpc":"2.0","id":1,"result":{}}', '{"jsonrpc":"2.0","method":"x"}']) receive(line);
+  expect(raw).toEqual([]);
+});
+it("refuses an unknown method, but gives an unknown tool a normal answer", async () => {
+  expect(await ask(1, null, "resources/list")).toMatchObject({ error: { code: -32601 } });
+  expect(await ask(2, "nothing")).toMatchObject({ result: { isError: true } });
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run tests/helper`. Expected: the three new files fail, no such modules.
+- [ ] **Step 3: Implement.** `company.mjs` maps the lookup's error words with `failureOf`: `usage` is a refusal, `not-found` is `none`, `update-plugin` is `helper-too-old`, the rest is `no-answer`. It writes its own notes in place of the ones that speak of `find` or the plugin. `newest()` reads through a store whose `fetch` always rejects, so it can only find a saved copy. A version counts when it matches `^\d+\.\d+\.\d+$`. `protocol.mjs` splits at `\n` itself with a `StringDecoder`: Node's `readline` also splits at U+2028. Protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The descriptions, which Claude reads too, say what goes in, what comes out and which site is asked, and nothing else:
+
+```text
+status      Says which version of the Job Hunt HQ helper is installed, the newest one if a lookup has read it, and which lookups it offers. Contacts no site.
+company     Looks up an employer in the public Job Hunt HQ data about US and Canadian sponsorship filings. A name gives matching employers. An id from such a match gives the record with its sources. Downloads data files from hjun-escape.github.io. The name itself is not sent.
+posting     Reads one public job post on Greenhouse, Ashby or Lever from its link: title, place, closing date if there is one, and the text as the employer wrote it. Contacts that job board.
+still_open  Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards. could-not-check says nothing about the job.
+```
+
+- [ ] **Step 4: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(helper): add the four lookup tools`.
+
+### Task 7: The file to install, its page and the newest version
+
+**Files:**
+- Create: `helper/manifest.json`, `helper/server.mjs`, `helper/README.md`, `scripts/build-helper.mjs`, `scripts/try-helper.mjs`, `site-static/helper.json`
+- Modify: `package.json` (scripts), `pipeline/publish/write.ts`, `README.md` (one row in the Files table), `CONTRIBUTING.md`
+- Test: `tests/helper/built.test.ts`, `tests/helper/fake-web.mjs`, `tests/pipeline/write.test.ts`
+
+**Interfaces, produced:**
+
+```js
+// scripts/build-helper.mjs, also run by `npm run helper:build`
+export async function buildHelper(outDir)   // Promise<{ folder: string, file: string, version: string }>
+```
+
+`npm run helper:try -- posting <link>` starts the built helper, asks one tool, prints the answer and ends.
+
+- [ ] **Step 1: Write the failing tests.** `built.test.ts` builds into a temporary folder and starts the built `server.mjs` as its own process with `node --import tests/helper/fake-web.mjs`. That file replaces the global `fetch` with one that answers from the samples and writes each address to a log. The helper itself has no switch for tests.
+
+```ts
+it("is one file with everything at the top, the same bytes each time", async () => {
+  const [a, b] = [await buildHelper(one), await buildHelper(two)];
+  expect(readFileSync(a.file).equals(readFileSync(b.file))).toBe(true);
+  expect(basename(a.file)).toBe("job-hunt-hq-helper-0.1.0.mcpb");
+  expect(Object.keys((await JSZip.loadAsync(readFileSync(a.file))).files).sort()).toEqual([
+    "LICENSE", "README.md", "boards.mjs", "company.mjs", "company/data.mjs", "company/lib.mjs", "company/lookup.mjs",
+    "jobs.mjs", "manifest.json", "protocol.mjs", "read.mjs", "server.mjs", "tools.mjs", "web.mjs",
+  ]);
+});
+it("keeps the names the tracker will call", () => {
+  expect(manifest).toMatchObject({ manifest_version: "0.3", name: "job-hunt-hq-helper", display_name: "Job Hunt HQ Helper",
+    author: { name: "hjun-escape" }, compatibility: { platforms: ["darwin"], runtimes: { node: ">=20.3.0" } } });
+  expect(manifest.display_name.replace(/[^a-zA-Z0-9_-]/g, "_")).toBe("Job_Hunt_HQ_Helper");
+  expect(manifest.tools).toEqual(TOOLS.map(({ name, description }) => ({ name, description })));
+});
+it("answers like the real thing, asks only its four hosts and writes only its copies", async () => {
+  const helper = start({ HOME: home, TMPDIR: tmp });
+  await helper.initialize();
+  expect(log()).toEqual([]);
+  expect(listFiles(tmp)).toEqual([]);                          // nothing happens at the start
+  expect(await helper.call("posting", { link: LINK.greenhouse })).toMatchObject({ outcome: "open" });
+  expect(await helper.call("still_open", { links: Object.values(LINK) })).toMatchObject({ outcome: "checked" });
+  expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "found" });
+  expect(new Set(log().map((url) => new URL(url).host))).toEqual(new Set(HOSTS));
+  expect(listFiles(home)).toEqual([]);
+  for (const file of listFiles(tmp)) expect(file).toMatch(/^job-hunt-hq-[^/]+\//);
+  expect(helper.stderr()).toBe("");
+});
+it("obeys the three switches", async () => {
+  const helper = start({ JHH_LEVER: "false" });
+  expect(await helper.call("status")).toMatchObject({ boards: { ashby: true, greenhouse: true, lever: false } });
+  expect(await helper.call("posting", { link: LINK.lever })).toMatchObject({ why: "switched-off" });
+});
+it("goes on after a rejection nobody caught, and ends with its input", async () => {
+  const helper = start({ FAKE_WEB_STRAY_REJECTION: "1" });
+  await helper.call("posting", { link: LINK.greenhouse });
+  expect(await helper.call("status")).toMatchObject({ outcome: "ok" });
+  expect(await helper.end()).toBe(0);
+});
+it("uses nothing it should not", () => {
+  const used = helperFiles().flatMap((f) => [...read(f).matchAll(/from "(node:[^"]+)"/g)].map((m) => m[1]));
+  expect(new Set(used)).toEqual(new Set(["node:fs", "node:string_decoder"]));
+  for (const f of helperFiles()) if (f !== "server.mjs") expect(read(f)).not.toMatch(/\bglobalThis\b|\bprocess\b|\bimport\(/);
+});
+it("names in its README every host and every tool", () => {
+  for (const word of [...HOSTS, ...TOOLS.map((t) => t.name)]) expect(readme).toContain(word);
+  expect(readme).not.toMatch(/\u2014/);
+});
+it("does not announce a version that is not built yet", () => {
+  expect(newest.version.localeCompare(manifest.version, "en", { numeric: true })).toBeLessThanOrEqual(0);
+});
+```
+
+In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/helper.json`, and a file there whose version is not three numbers stops the build with a message that names the file.
+
+- [ ] **Step 2: Run** `npx vitest run tests/helper/built.test.ts tests/pipeline/write.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+  - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings `greenhouse`, `ashby`, `lever`: boolean, default true, not required, passed as `env` `JHH_GREENHOUSE`, `JHH_ASHBY`, `JHH_LEVER` with `${user_config.greenhouse}` and so on. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
+  - **`server.mjs`:** reads the version from its manifest, wires the parts, writes to standard output, and logs a stray rejection to standard error instead of ending. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
+  - **Packing:** jszip with sorted names, `date: new Date(Date.UTC(1980, 0, 1))`, `createFolders: false`, `unixPermissions: 0o644`, `platform: "UNIX"`, DEFLATE level 9.
+  - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board or post are asked for. It also says that the names, descriptions and inputs of the tools reach Claude like any other tool's. "Removing it" lists the extension and the copies in the temporary folder.
+  - **`CONTRIBUTING.md`,** a section "Changing the helper" after "Changing the plugin": raise `version` in `helper/manifest.json` with every change that is released; the release is tagged `helper-v<version>`; raise `site-static/helper.json` only after the file can be downloaded.
+  - **`write.ts`:** `helper.json` is read next to the landing page, checked and written with `json(...)`.
+- [ ] **Step 4: Run** `npm run typecheck` and the whole suite in two halves (`npx vitest run --shard=1/2 --maxWorkers=2 --minWorkers=1`, then `2/2`). Expected: PASS.
+- [ ] **Step 5: Ask real job boards, by hand,** at most ten requests to each. Pick public posts, write no name into the repository. `npm run helper:build`, then `npm run helper:try` for: one open post on each service; one number that does not exist on a live board; one board that does not exist; a company by name and by id; `still_open` with five links. Expected: `open` with a readable text, `not-listed`, `board-not-found`, `found` twice, five answers in order. A difference becomes a test with made-up names before it is fixed.
+- [ ] **Step 6: Commit** `feat(helper): build the file to install`.
+
+### Task 8: In the Claude app, with the maintainer
+
+Needs the maintainer at the computer for about ten minutes. Before it: the whole-branch review is done and its findings are fixed.
+
+- [ ] **Step 1:** Make a private check page as an artifact, with `mcp` declared for the server `host:Job_Hunt_HQ_Helper` and its four tools. It asks `status` by itself when it opens, has one button for each lookup, and keeps a list on the page of what it asked, when, how long it took and what came back. Its source stays in `.superpowers/`, which git ignores.
+- [ ] **Step 2:** The maintainer installs the built file and reads the install screen. Note what it shows, and whether the three switches are in the settings.
+- [ ] **Step 3:** Settle the open points and write each down as seen or not seen:
+  - does `status` go out by itself when the page opens beside a session, and does the app ask anything;
+  - does the page reach the helper when it is opened **from the Artifacts list with no session open**. Close the page beside the session first: last time the press came from that one;
+  - do the lookups work inside the app, where Node runs in another way than in a terminal: `posting`, `still_open` with five links, `company` by name;
+  - does a switch that is turned off reach the helper without a restart of the app.
+- [ ] **Step 4:** The maintainer removes the helper with only the written steps. Check that the extension's folder is gone. Delete the check page.
+- [ ] **Step 5:** Write the results into the design ("What the test showed", and the sentence in "What the person sees" that depends on the first point). Commit `docs: note what helper 1 showed in the app`.
+- [ ] **Step 6:** Scan the branch for personal data and real employer names. Then ask the maintainer whether to push and open a pull request.
+
+## After this plan
+
+- **The tracker's half:** the optional ability with one command that prints the whole list, "Helper on this computer" in Settings, the buttons "Look up company", "Fill from link" and "Still open?", and in the main README the install steps, the sentences about data and about "nothing is sent in the background". It also makes the release. The page may start 30 calls a minute, 8 at once, and stops waiting after about two minutes, so it asks `still_open` once for the whole list. A page that is hidden gets "server unavailable" from the app before the helper is asked.
+- **The form filling skill** runs `tests/job-links.json` too. Its `parseLink` answers `not-supported` for Lever, and for the words it does not have.
+- **Helper 2:** `start_fill`, the ids in `status`, and whether the skill was set up.
