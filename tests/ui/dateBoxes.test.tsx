@@ -1,0 +1,205 @@
+import { describe, it, expect, vi } from "vitest";
+import type { ReactNode } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { makeDeadline, makeZoned, toLocalInputValue } from "../../src/domain/dates";
+import { DeadlineField } from "../../src/features/applications/DeadlineField";
+import { DateField, NumberField } from "../../src/ui/fields";
+import { ToastProvider } from "../../src/ui/Toast";
+import { ZonedTimeField } from "../../src/ui/ZonedTimeField";
+import { browserBox } from "./browserBox";
+
+const HOME = "America/Toronto";
+const FINISH = "Not saved yet. Finish the date, with all four digits of the year.";
+type Save = (text: string) => Promise<boolean>;
+interface Kind {
+  label: string;
+  /** The day as this box holds it. */
+  at: (day: string) => string;
+  /** The field showing `text`, "" for none; its saves arrive as such text too. */
+  field: (text: string, save: Save) => ReactNode;
+}
+const day = (value: string) => value;
+const time = (value: string) => `${value}T10:00`;
+const kinds: [string, Kind][] = [
+  ["DateField", { label: "Date", at: day, field: (text, save) => <DateField label="Date" value={text} onCommit={save} /> }],
+  ["DeadlineField for a day", {
+    label: "Deadline date", at: day,
+    field: (text, save) => <DeadlineField value={text ? makeDeadline(text, "Asia/Seoul", true) : undefined} homeTz={HOME} onCommit={(d) => save(d ? toLocalInputValue(d.at, d.tz, true) : "")} />,
+  }],
+  ["DeadlineField with a time", {
+    label: "Deadline date and time", at: time,
+    field: (text, save) => <DeadlineField value={text ? makeDeadline(text, "Asia/Seoul", false) : { at: "", tz: HOME, dateOnly: false }} homeTz={HOME} onCommit={(d) => save(d ? toLocalInputValue(d.at, d.tz, false) : "")} />,
+  }],
+  ["ZonedTimeField", {
+    label: "Scheduled date and time", at: time,
+    field: (text, save) => <ZonedTimeField label="Scheduled" value={text ? makeZoned(text, "Asia/Seoul") : undefined} homeTz={HOME} onCommit={(z) => save(z ? toLocalInputValue(z.at, z.tz, false) : "")} />,
+  }],
+];
+
+describe.each(kinds)("%s", (_name, { label, at, field }) => {
+  function mount(start: string) {
+    const sent: { text: string; finish: (ok: boolean) => void }[] = [];
+    const save: Save = (text) => new Promise((finish) => { sent.push({ text, finish }); });
+    const page = (text: string | null) => <ToastProvider>{text === null ? null : field(text, save)}</ToastProvider>;
+    const { rerender } = render(page(start));
+    const store = (text: string) => rerender(page(text));
+    return {
+      ...browserBox(screen.getByLabelText(label) as HTMLInputElement),
+      store,
+      leave: () => act(async () => { rerender(page(null)); }),
+      land: (n: number) => act(async () => { store(sent[n].text); sent[n].finish(true); }),
+      texts: () => sent.map((s) => s.text),
+      message: () => screen.getByRole("status").textContent,
+    };
+  }
+  const stored = at("2026-10-01");
+
+  it("keeps the stored date while another is half typed, and says it is not saved once the person is done", async () => {
+    const f = mount(stored);
+    f.half("2027-");
+    expect(screen.queryByText(FINISH)).toBeNull();
+    await f.blur();
+    f.store(stored); // anything else that makes the page render again
+    expect(f.shown()).toBe("2027-");
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    f.whole(at("2027-02-03"));
+    expect(screen.queryByText(FINISH)).toBeNull();
+    expect(f.texts()).toEqual([at("2027-02-03")]);
+  });
+
+  it("saves nothing when the page leaves a half-typed date, and says so", async () => {
+    for (const start of [stored, ""]) {
+      const f = mount(start);
+      f.half("2027-");
+      await f.leave();
+      expect(f.texts()).toEqual([]);
+      expect(f.message()).toMatch(/^What you typed in "(Date|Deadline|Scheduled)" was not saved\.$/);
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("removes the stored date once it has been cleared to the last part, which no event reports", async () => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    expect(f.texts()).toEqual([]);
+    await f.blur();
+    expect(f.texts()).toEqual([""]);
+    await f.land(0);
+    expect(f.shown()).toBe("");
+  });
+
+  it("does the same when the page leaves a cleared date", async () => {
+    const f = mount(stored);
+    f.half("2026-");
+    f.empty();
+    await f.leave();
+    expect(f.texts()).toEqual([""]);
+    expect(f.message()).toBe("");
+  });
+
+  it("has nothing to save when a date begun in an empty box is cleared again", async () => {
+    const f = mount("");
+    f.half("2026-");
+    await f.blur();
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    f.empty();
+    await f.blur();
+    expect(screen.queryByText(FINISH)).toBeNull();
+    expect(f.texts()).toEqual([]);
+    f.store(stored);
+    expect(f.shown()).toBe(stored);
+  });
+
+  it("does not wipe a date begun in an empty box when one is stored from elsewhere or a save lands", async () => {
+    const f = mount("");
+    f.half("2027-");
+    f.store(stored);
+    expect(f.shown()).toBe("2027-");
+    f.whole(at("2027-02-03"));
+    f.half("2027-0");
+    await f.land(0);
+    expect(f.shown()).toBe("2027-0");
+    expect(f.texts()).toEqual([at("2027-02-03")]);
+  });
+
+  it("leaves a date alone that is only looked at", async () => {
+    for (const text of [stored, ""]) {
+      const f = mount(text);
+      await f.blur();
+      await f.leave();
+      expect(f.texts()).toEqual([]);
+      expect(f.message()).toBe("");
+      document.body.innerHTML = "";
+    }
+  });
+});
+
+it("DateField does not remove a stored date it cannot show when it is only looked at", async () => {
+  const onCommit = vi.fn();
+  const { rerender } = render(<DateField label="Date" value="12/20/2026" onCommit={onCommit} />);
+  await browserBox(screen.getByLabelText("Date") as HTMLInputElement).blur();
+  rerender(<p />);
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+describe("NumberField", () => {
+  it("keeps the stored number while another is half typed, such as 12e or a lone minus", async () => {
+    const onCommit = vi.fn();
+    render(<NumberField label="Min" value={5} onCommit={onCommit} />);
+    const box = browserBox(screen.getByLabelText("Min") as HTMLInputElement);
+    box.half("12e");
+    await box.blur();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(box.shown()).toBe("12e");
+    expect(screen.getByText("Not saved yet. Finish the number.")).toBeTruthy();
+    box.empty();
+    fireEvent.keyDown(box.input, { key: "Enter" });
+    expect(onCommit.mock.calls).toEqual([[null]]);
+  });
+});
+
+describe("the other parts of a deadline and an interview time while the date is half typed", () => {
+  const zoneBox = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
+
+  it.each([[makeDeadline("2026-10-01", "Asia/Seoul", true), "2027-"], [undefined, "2027-"]])("\"Date only\" waits for the date, which stays as it is (stored: %o)", async (value, part) => {
+    const onCommit = vi.fn();
+    render(<DeadlineField value={value} homeTz={HOME} onCommit={onCommit} />);
+    const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
+    box.half(part);
+    fireEvent.click(screen.getByLabelText("Date only"));
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(box.shown()).toBe(part);
+    expect(screen.getByText(FINISH)).toBeTruthy();
+    box.whole("2027-02-03");
+    fireEvent.click(screen.getByLabelText("Date only"));
+    expect(onCommit.mock.lastCall![0]).toMatchObject({ dateOnly: false });
+    expect((screen.getByLabelText("Deadline date and time") as HTMLInputElement).value).toBe("2027-02-03T23:59");
+  });
+
+  it("a zone picked meanwhile is used once the date is whole", () => {
+    const onDeadline = vi.fn();
+    const onTime = vi.fn();
+    render(<>
+      <DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={onDeadline} />
+      <ZonedTimeField label="Scheduled" value={makeZoned("2026-10-01T10:00", "Asia/Seoul")} homeTz={HOME} onCommit={onTime} />
+    </>);
+    const deadline = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
+    const scheduled = browserBox(screen.getByLabelText("Scheduled date and time") as HTMLInputElement);
+    for (const box of [deadline, scheduled]) box.half("2027-");
+    for (const label of ["Deadline timezone", "Scheduled timezone"]) fireEvent.change(zoneBox(label), { target: { value: "America/Vancouver" } });
+    expect([deadline.shown(), scheduled.shown()]).toEqual(["2027-", "2027-"]);
+    deadline.whole("2027-02-03");
+    scheduled.whole("2027-02-03T10:00");
+    expect(onDeadline.mock.calls).toEqual([[makeDeadline("2027-02-03", "America/Vancouver", true)]]);
+    expect(onTime.mock.calls).toEqual([[makeZoned("2027-02-03T10:00", "America/Vancouver")]]);
+  });
+
+  it("Clear empties the box, which a browser does only when it is told to", () => {
+    render(<DeadlineField value={makeDeadline("2026-10-01", "Asia/Seoul", true)} homeTz={HOME} onCommit={vi.fn()} />);
+    const box = browserBox(screen.getByLabelText("Deadline date") as HTMLInputElement);
+    box.half("2027-");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(box.shown()).toBe("");
+  });
+});

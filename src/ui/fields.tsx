@@ -1,6 +1,7 @@
-import { useId, useState, type ReactNode } from "react";
-import { isYearUnfinished, LAST_DAY } from "../domain/dates";
+import { useId, useRef, useState, type ReactNode } from "react";
 import type { PickEntry, Rating } from "../domain/types";
+import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
+import { useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
@@ -89,12 +90,15 @@ interface NumberProps {
   step?: number;
   disabled?: boolean;
 }
+/** NaN for a half-typed number. */
 const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
   const id = useId();
+  const box = useRef<HTMLInputElement>(null);
   const { draft, unsaved, edit, finish } = useDraft({
     label,
     stored: value == null ? "" : String(value),
+    onScreen: (last) => lookAgain(box.current, last),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
     save: (text) => {
       const next = toNumber(text);
@@ -102,9 +106,9 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled }
     },
   });
   return (
-    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
-      <input id={id} type="number" inputMode="decimal" value={draft} min={min} max={max} step={step} disabled={disabled}
-        onChange={(e) => edit(e.target.value)} onBlur={finish}
+    <Field label={label} htmlFor={id} hint={!unsaved ? undefined : draft === HALF_TYPED ? `${NOT_SAVED} Finish the number.` : NOT_SAVED}>
+      <input ref={box} id={id} type="number" inputMode="decimal" value={draft === HALF_TYPED ? "" : draft} min={min} max={max} step={step} disabled={disabled}
+        onChange={(e) => edit(readBox(e.target))} onBlur={finish}
         onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
     </Field>
   );
@@ -140,17 +144,12 @@ interface DateProps {
   onCommit: (value: string) => CommitOutcome;
   disabled?: boolean;
 }
-/** The only text a date input accepts. Given any other, React would write it again on every render
- * and wipe a half-typed date. */
-const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
-/** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { draft, unsaved, edit, commit, finish } = useDraft({ label, stored: value, save: (date) => (isYearUnfinished(date) ? UNFINISHED : onCommit(date)) });
+  const { dateBox, hint } = useDateDraft({ label, stored: { date: value }, save: ({ date }) => onCommit(date) });
   return (
-    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
-      <input id={id} type="date" max={LAST_DAY} value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled}
-        onChange={(e) => { edit(e.target.value); commit(); }} onBlur={finish} onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
+    <Field label={label} htmlFor={id} hint={hint}>
+      <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );
 }

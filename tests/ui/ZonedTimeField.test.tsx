@@ -35,7 +35,24 @@ describe("ZonedTimeField", () => {
     expect(sent.map((s) => s.value?.tz)).toEqual(["America/Toronto", "America/Toronto", "Asia/Seoul", "Asia/Seoul"]);
   });
 
-  it("keeps the zone while a time is half typed", async () => {
+  it("shows a time set elsewhere after only a zone was chosen, and again when a clear fails", async () => {
+    let finish: (ok: boolean) => void = () => {};
+    const onCommit = vi.fn((_value: ZonedInstant | undefined) => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const field = (value: ZonedInstant | undefined) => <ZonedTimeField label="Scheduled" value={value} homeTz="America/Toronto" onCommit={onCommit} />;
+    const { rerender } = render(field(undefined));
+    const shown = () => ["Scheduled date and time", "Scheduled timezone"].map((label) => (screen.getByLabelText(label) as HTMLInputElement).value);
+    const pick = (value: string) => fireEvent.change(screen.getByLabelText("Scheduled timezone"), { target: { value } });
+    pick("America/Vancouver");
+    rerender(field({ at: "2026-10-01T05:00:00.000Z", tz: "Asia/Seoul" }));
+    expect(shown()).toEqual(["2026-10-01T14:00", "Asia/Seoul"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    pick("America/Vancouver");
+    await act(async () => finish(false));
+    expect(shown()).toEqual(["2026-10-01T14:00", "Asia/Seoul"]);
+    expect(onCommit.mock.calls).toEqual([[undefined]]);
+  });
+
+  it("keeps the zone when the time is cleared by hand and typed again", async () => {
     let finish: (ok: boolean) => void = () => {};
     const onCommit = vi.fn((_value: ZonedInstant | undefined) => new Promise<boolean>((resolve) => { finish = resolve; }));
     const field = (value: ZonedInstant | undefined) => <ZonedTimeField label="Scheduled" value={value} homeTz="America/Toronto" onCommit={onCommit} />;
