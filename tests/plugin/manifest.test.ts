@@ -1,0 +1,167 @@
+// @vitest-environment node
+// The plugin's own files: its two manifests, the skill's instructions and the README's install steps.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+const ROOT = new URL("../../", import.meta.url);
+const SCRIPTS = "plugin/skills/company-lookup/scripts/";
+const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
+const json = (path: string): any => JSON.parse(read(path));
+
+const marketplace = () => json(".claude-plugin/marketplace.json");
+const plugin = () => json("plugin/.claude-plugin/plugin.json");
+
+/** SKILL.md, split into its frontmatter and the instructions. */
+function skill() {
+  const [, frontmatter, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(read("plugin/skills/company-lookup/SKILL.md"))!;
+  return { frontmatter: parse(frontmatter) as Record<string, string>, body };
+}
+
+/** The README section of this heading, up to the next one. */
+function section(heading: string) {
+  const readme = read("README.md");
+  const start = readme.indexOf(`\n## ${heading}\n`);
+  expect(start, `README section "${heading}"`).toBeGreaterThan(-1);
+  const end = readme.indexOf("\n## ", start + 1);
+  return readme.slice(start, end === -1 ? undefined : end);
+}
+
+/** The command's own usage text: it is printed before anything is downloaded. */
+function usage(): string {
+  const script = fileURLToPath(new URL(`${SCRIPTS}lookup.mjs`, ROOT));
+  return JSON.parse(spawnSync(process.execPath, [script], { encoding: "utf8" }).stdout).usage;
+}
+
+/** The names a script uses, leaving out its comments and any string that is a sentence. */
+function namesIn(script: string): Set<string> {
+  const code = read(SCRIPTS + script)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/"[^"\n]*"|`[^`\n]*`/g, (text) => (text.includes(" ") ? "" : text));
+  return new Set(code.match(/[A-Za-z_]\w*/g));
+}
+const knownNames = () => new Set([...namesIn("lookup.mjs"), ...namesIn("lib.mjs")]);
+
+/** The words in backticks that can only be JSON names, such as `tooFew` or `trends.<program>.full`. */
+const fieldsIn = (markdown: string) =>
+  [...markdown.replace(/^```[\s\S]*?^```$/gm, "").matchAll(/`([^`\n]+)`/g)]
+    .map((match) => match[1])
+    .filter((text) => /^[A-Za-z]\w*(\.(\w+|<\w+>))*$/.test(text))
+    .flatMap((path) => path.split(".").filter((part) => !part.startsWith("<")));
+
+describe("manifests", () => {
+  it("name the marketplace and the plugin, and point to its folder", () => {
+    expect(marketplace()).toMatchObject({
+      name: "job-hunt-hq",
+      owner: { name: "hjun-escape" },
+      plugins: [{ name: "job-hunt-hq", source: "./plugin" }],
+    });
+    expect(plugin().name).toBe("job-hunt-hq");
+  });
+
+  it("give the version, licence and links, and only an account name as author", () => {
+    const repository = "https://github.com/hjun-escape/job-hunt-hq";
+    expect(plugin()).toMatchObject({ version: "0.1.0", license: json("package.json").license, repository });
+    expect(plugin().homepage).toContain("hjun-escape");
+    expect(plugin().description).toBeTruthy();
+    expect(plugin().author).toEqual({ name: "hjun-escape" });
+  });
+});
+
+describe("SKILL.md", () => {
+  it("has a name, a description of what it answers, and no permission settings", () => {
+    const { frontmatter } = skill();
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "name"]);
+    expect(frontmatter.name).toBe("company-lookup");
+    for (const word of [/sponsor/i, /H-1B/, /LMIA/, /green card/i]) expect(frontmatter.description).toMatch(word);
+    // The limit of the Agent Skills format.
+    expect(frontmatter.description.length).toBeLessThanOrEqual(1024);
+  });
+
+  it("runs the script from the plugin's folder", () => {
+    expect(skill().body).toContain('node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs"');
+  });
+
+  it("shows the commands and options that lookup.mjs has, and no others", () => {
+    const { body } = skill();
+    const real = [...usage().matchAll(/^lookup\.mjs (\w+)/gm)].map((match) => match[1]);
+    const inTable = [...body.matchAll(/^\| `(\w+) [^|]*\|/gm)].map((match) => match[1]);
+    expect(inTable.sort()).toEqual([...real].sort());
+    for (const [, command] of body.matchAll(/lookup\.mjs"? (\w+)/g)) expect(real).toContain(command);
+    for (const [option] of body.matchAll(/(?<=[\s[`])--\w[\w-]*/g)) expect(usage()).toContain(option);
+  });
+
+  it("names only JSON fields that the scripts have", () => {
+    const known = knownNames();
+    expect(known.has("moreEmployers")).toBe(true);
+    expect(known.has("moreEmployees")).toBe(false);
+    const fields = fieldsIn(skill().body);
+    expect(fields).toContain("atLeastFilings");
+    expect(fields.filter((name) => !known.has(name))).toEqual([]);
+  });
+
+  it("explains the fields that are easy to misread", () => {
+    const fields = fieldsIn(skill().body);
+    for (const name of [
+      "headline", "filings", "positions", "positionsOnFilings", "atLeastFilings", "atLeastPositions",
+      "outsideListedAreas", "noRegionGiven", "partlyOutside", "tooFew", "noBlock", "partial", "through",
+      "throughFiscalMonth", "throughQuarter", "trends", "capped", "moreEmployers", "stale", "savedAt", "builtAt",
+    ]) {
+      expect(fields).toContain(name);
+    }
+  });
+
+  it("says what to do for every error the script can print", () => {
+    const { body } = skill();
+    const script = read(`${SCRIPTS}lookup.mjs`);
+    const codes = new Set([...script.matchAll(/new Failure\(\d, "([\w-]+)"/g)].map((match) => match[1]));
+    expect(codes.size).toBeGreaterThan(5);
+    for (const code of [...codes, "unexpected"]) expect(body).toContain(`\`${code}\``);
+  });
+
+  it("holds nothing that Claude Code would replace or run when it loads the skill", () => {
+    const { body } = skill();
+    // "$1" and "$ARGUMENTS" are filled in with arguments, and an exclamation mark before a code span runs it.
+    expect(body).not.toMatch(/\$(\d|ARGUMENTS)|!`|```!/);
+  });
+});
+
+describe("README", () => {
+  it("has the section before the features", () => {
+    const readme = read("README.md");
+    expect(readme.indexOf("\n## Use it from Claude Code\n")).toBeGreaterThan(-1);
+    expect(readme.indexOf("\n## Use it from Claude Code\n")).toBeLessThan(readme.indexOf("\n## Features\n"));
+  });
+
+  it("gives install lines that match the manifests", () => {
+    const repository = new URL(plugin().repository).pathname.slice(1);
+    const lines = section("Use it from Claude Code").match(/^ *\/plugin .*$/gm)!.map((line) => line.trim());
+    expect(lines).toEqual([
+      `/plugin marketplace add ${repository}`,
+      `/plugin install ${plugin().name}@${marketplace().name}`,
+    ]);
+    expect(marketplace().plugins[0].name).toBe(plugin().name);
+  });
+
+  it("says what is needed and what is sent", () => {
+    const text = section("Use it from Claude Code");
+    expect(text).toContain("Node 18 or later");
+    expect(text).toContain("hjun-escape.github.io");
+    expect(text).toMatch(/data (was )?built \d{4}-\d{2}-\d{2}/i);
+  });
+});
+
+it("holds no email address, home path or em dash in the public files", () => {
+  const files = {
+    marketplace: read(".claude-plugin/marketplace.json"),
+    plugin: read("plugin/.claude-plugin/plugin.json"),
+    skill: read("plugin/skills/company-lookup/SKILL.md"),
+    readme: section("Use it from Claude Code"),
+  };
+  for (const [name, text] of Object.entries(files)) {
+    expect(text, name).not.toMatch(/[\w.+-]+@[\w-]+\.\w+|\/Users\/|\/home\/|\u2014/);
+  }
+});

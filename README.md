@@ -6,6 +6,29 @@ The defaults cover Canada, the United States and Korea, including Korean hiring 
 
 Built with Claude Code, test-first: about 390 tests, a written spec and four implementation plans (see [How it was built](#how-it-was-built)).
 
+## Use it from Claude Code
+
+Ask Claude Code which US and Canadian employers have sponsored foreign workers, and it answers from the [public dataset](#data) below, with the date and the source. You need Node 18 or later. You do not need the tracker, an API key or another account.
+
+    /plugin marketplace add hjun-escape/job-hunt-hq
+    /plugin install job-hunt-hq@job-hunt-hq
+
+Then ask in your own words: "Does Databricks sponsor visas?", "Who hires data engineers on H-1B in Seattle?" or "Compare Stripe and Databricks". The answer to the first one, from the data built 2026-12-21:
+
+> **Yes, Databricks has sponsored foreign workers in the US, and its filings are rising.** In Canada the data shows very little.
+>
+> - **H-1B and similar visas (LCA):** 650 certified filings in fiscal 2026 (October 2025 to September 2026), up 71.5% from 379 in fiscal 2025. At least 337 were for software engineers. The San Francisco metro area had at least 170, Seattle at least 147 and San Jose at least 135. Median offered pay was 164,000 USD a year.
+> - **Green cards (PERM):** 185 certified filings in fiscal 2026, up 63.7% from 113.
+> - **Canada (LMIA):** the data has nothing for 2025, and 3 approved positions in the first half of 2026. Many Canadian work permits need no LMIA, so this says little.
+>
+> These are past filings, renewals included: steps toward a visa or green card, not approvals, and no sign of whether the company will sponsor you.
+>
+> Source: [the Databricks file](https://hjun-escape.github.io/job-hunt-hq/data/v1/companies/databricks.com.json)
+
+It covers the United States and Canada only, and it is not legal advice.
+
+**Privacy:** the lookup script contacts one site, `hjun-escape.github.io` (GitHub Pages), to download files of the dataset. As with any download, GitHub can see your IP address and which files are requested: the name index, which is always downloaded whole, and the file of each company or role you look up. The script sends nothing else, not even the name you typed. Copies of the files are kept for a day in your system's temporary folder. An older copy is used only when the site cannot be reached, and the answer says so.
+
 ## Features
 
 - **Dashboard:** counts by open status, what's due this week, what's overdue, upcoming interviews, contacts waiting on a follow-up, and a funnel chart of stage conversion overall or grouped by channel or resume version.
