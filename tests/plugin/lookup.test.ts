@@ -718,6 +718,25 @@ describe("mistakes in the command", () => {
     expect(await ok("terms", "constructor")).toMatchObject({ roles: [], places: [] });
   });
 
+  it.each([
+    ["CA", ["Canada", "California"]],
+    ["la", ["Los Angeles-Long Beach-Anaheim, CA", "Louisiana"]],
+  ])("asks which place is meant by %s", async (code, choices) => {
+    for (const args of [["who", "--role", "swe"], ["company", "databricks.com"]]) {
+      const { code: exit, out } = await lookup([...args, "--place", code]);
+      expect(exit).toBe(2);
+      expect(out.error).toBe("unknown-place");
+      expect(out.message).toContain(`"${code}" can mean ${choices[0]} or ${choices[1]}`);
+      expect(out.closest.map((place: any) => place.label)).toEqual(choices);
+    }
+    expect((await ok("terms", code)).places.map((place: any) => place.label)).toEqual(choices);
+  });
+
+  it("takes the code of a state or province", async () => {
+    const [list] = (await ok("who", "--role", "swe", "--place", "NY")).lists;
+    expect(list.place).toEqual({ id: "US-NY", label: "New York" });
+  });
+
   it.each([["Califronia"], ["new"]])("offers the closest places for %s", async (place) => {
     const { code, out } = await lookup(["who", "--role", "swe", "--place", place]);
     expect(code).toBe(2);

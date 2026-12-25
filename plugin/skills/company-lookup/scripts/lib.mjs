@@ -136,15 +136,24 @@ export const ROLE_ALIASES = {
   tpm: ["program-manager"],
 };
 
+/** Codes that mean either of two places, so the person has to say which. @type {Record<string, string[]>} */
+const TWO_MEANINGS = {
+  ca: ["CA", "US-CA"],
+  la: ["cbsa:31080", "US-LA"],
+};
+
+/** @param {string} text */
+export const hasTwoMeanings = (text) => Object.hasOwn(TWO_MEANINGS, text.trim().toLowerCase());
+
 /** Everyday words for place ids. @type {Record<string, string[]>} */
 export const PLACE_ALIASES = {
+  ...TWO_MEANINGS,
   "bay area": ["cbsa:41860", "cbsa:41940"],
   "sf bay area": ["cbsa:41860", "cbsa:41940"],
   "silicon valley": ["cbsa:41860", "cbsa:41940"],
   sf: ["cbsa:41860"],
   nyc: ["cbsa:35620"],
   "new york city": ["cbsa:35620"],
-  la: ["cbsa:31080"],
   dc: ["cbsa:47900"],
   "washington dc": ["cbsa:47900"],
   gta: ["cma:535"],
@@ -157,8 +166,8 @@ const fold = (text) =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /**
- * The known ids a role or place word can mean: an alias, else the id or label itself, else every label
- * holding a word that starts with it.
+ * The known ids a role or place word can mean: an alias, else the id, label or state or province code itself, else
+ * every label holding a word that starts with it.
  * @param {Record<string, string>} labels
  * @param {Record<string, string[]>} aliases
  * @param {string} text
@@ -171,7 +180,8 @@ export function resolveTerm(labels, aliases, text) {
   const aliased = ((Object.hasOwn(aliases, wanted) && aliases[wanted]) || []).filter((id) => Object.hasOwn(labels, id));
   if (aliased.length) return aliased.map(term);
   const ids = Object.keys(labels);
-  const same = ids.filter((id) => fold(id) === wanted || fold(labels[id]) === wanted);
+  const codeOf = (/** @type {string} */ id) => (REGION_ID.test(id) ? fold(id.slice(3)) : "");
+  const same = ids.filter((id) => [fold(id), fold(labels[id]), codeOf(id)].includes(wanted));
   if (same.length) return same.map(term);
   return ids.filter((id) => ` ${fold(labels[id])}`.includes(` ${wanted}`)).map(term);
 }

@@ -9,6 +9,7 @@ import {
   ROLE_ALIASES,
   closest,
   countsTooLow,
+  hasTwoMeanings,
   metrosIn,
   normalize,
   rank,
@@ -146,6 +147,27 @@ describe("resolveTerm", () => {
     expect(resolveTerm(meta.places, PLACE_ALIASES, "California")).toEqual([{ id: "US-CA", label: "California" }]);
     expect(resolveTerm(meta.places, PLACE_ALIASES, "montreal")[0].id).toBe("cma:462");
     expect(resolveTerm(meta.places, PLACE_ALIASES, "seattle")[0].id).toBe("cbsa:42660");
+  });
+
+  it.each([
+    ["VT", "US-VT"], ["AK", "US-AK"], ["NY", "US-NY"], ["wa", "US-WA"], ["BC", "CA-BC"], ["QC", "CA-QC"], ["ON", "CA-ON"],
+    ["US", "US"], ["DC", "cbsa:47900"], ["SF", "cbsa:41860"],
+  ])("reads the code %s as one place", (code, id) => {
+    const akron = { ...meta.places, "cbsa:10420": "Akron, OH", "cbsa:15540": "Burlington-South Burlington, VT" };
+    expect(ids(resolveTerm(akron, PLACE_ALIASES, code))).toEqual([id]);
+  });
+
+  it("knows every state and province by its code", () => {
+    const regions = Object.keys(meta.places).filter((id) => /^(US|CA)-/.test(id));
+    const others = regions.filter((id) => ids(resolveTerm(meta.places, PLACE_ALIASES, id.slice(3)))[0] !== id);
+    // CA and LA have two meanings, and DC means the metro area.
+    expect(others.sort()).toEqual(["US-CA", "US-DC", "US-LA"]);
+  });
+
+  it("gives both meanings of a code that has two", () => {
+    expect(resolveTerm(meta.places, PLACE_ALIASES, "CA").map((t) => t.label)).toEqual(["Canada", "California"]);
+    expect(ids(resolveTerm(meta.places, PLACE_ALIASES, "la"))).toEqual(["cbsa:31080", "US-LA"]);
+    expect(["CA", " la ", "NY", "bay area", "constructor"].map(hasTwoMeanings)).toEqual([true, true, false, false, false]);
   });
 
   it("returns nothing for an unknown word", () => {

@@ -119,6 +119,13 @@ function roleFor(lib, meta, text) {
 /** The places the text means: 1 to 5 of them. */
 function placesFor(lib, meta, text) {
   const matches = lib.resolveTerm(meta.places, lib.PLACE_ALIASES, text);
+  if (matches.length > 1 && lib.hasTwoMeanings(text)) {
+    const labels = matches.map((t) => t.label).join(" or ");
+    throw new Failure(2, "unknown-place", `"${text}" can mean ${labels}. Use the full name of the one meant.`, {
+      closest: matches,
+      usage: USAGE,
+    });
+  }
   if (matches.length && matches.length <= MAX_PLACES) return matches;
   const near = matches.length ? Object.fromEntries(matches.map((t) => [t.id, t.label])) : meta.places;
   const message = matches.length
