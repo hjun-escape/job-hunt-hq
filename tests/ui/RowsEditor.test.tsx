@@ -67,7 +67,9 @@ describe("RowsEditor", () => {
     fireEvent.change(number(1), { target: { value: "1 2" } });
     fireEvent.blur(number(1));
     await act(async () => { finish[1](false); });
-    expect(number(1).value).toBe("1");
+    expect(number(1).value).toBe("1 2");
+    fireEvent.blur(number(1));
+    expect(onChange).toHaveBeenCalledTimes(3);
   });
 
   it("keeps unsaved typing with its own row when another row is removed", () => {

@@ -1,7 +1,7 @@
 import { formatForHome, isYearUnfinished, LAST_DAY, makeDeadline, toLocalInputValue } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
 import { allTimeZones } from "../../ui/timeZones";
-import { UNFINISHED, useDraft, type CommitOutcome } from "../../ui/useDraft";
+import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "../../ui/useDraft";
 
 interface Props {
   value: Deadline | undefined;
@@ -12,7 +12,7 @@ interface Props {
 
 /** Date or date-time input plus a source timezone; stores UTC with the zone (spec §4 Timezones). */
 export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
-  const { draft, edit, commit, replace } = useDraft({
+  const { draft, unsaved, edit, commit, finish, replace } = useDraft({
     name: "Deadline",
     stored: {
       date: value ? toLocalInputValue(value.at, value.tz, value.dateOnly ?? true) : "",
@@ -43,7 +43,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
       <span className="field-label">Deadline</span>
       <div className="row zoned-row">
         <input aria-label={draft.dateOnly ? "Deadline date" : "Deadline date and time"} type={draft.dateOnly ? "date" : "datetime-local"} max={draft.dateOnly ? LAST_DAY : `${LAST_DAY}T23:59`} value={draft.date} disabled={disabled}
-          onChange={(e) => change({ date: e.target.value })} />
+          onChange={(e) => change({ date: e.target.value })} onBlur={finish} onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
         <select aria-label="Deadline timezone" value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
           {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
         </select>
@@ -57,6 +57,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
         </label>
         {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => replace({ date: "", tz: homeTz, dateOnly: true }, onCommit(undefined))}>Clear</button> : null}
       </div>
+      {unsaved ? <span className="field-hint">{NOT_SAVED}</span> : null}
       {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · source ${shown.source}` : ""}</span> : null}
     </div>
   );

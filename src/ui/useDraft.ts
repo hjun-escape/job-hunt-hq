@@ -8,12 +8,17 @@ export type CommitOutcome = void | boolean | Promise<boolean | void>;
 /** What `save` returns for a draft that cannot be saved yet, such as a half-typed date. */
 export const UNFINISHED = Symbol("unfinished");
 
+/** What a field says under it when `unsaved` is true and it knows nothing more exact. */
+export const NOT_SAVED = "Not saved yet.";
+
 /** Where the fields inside it belong: text that is the same for a field each time it is on screen,
  * and differs between records. Without one, a field that is mounted again starts from storage. */
 export const DraftPlace = createContext<string | null>(null);
 
 interface Sent<T> {
   draft: T;
+  /** A button asked for this save, so there is no typing a failure could lose. */
+  byButton: boolean;
   /** Resolves once the save has finished, to whether it was saved. */
   done: Promise<boolean>;
 }
@@ -51,7 +56,8 @@ interface FieldState<T> {
   settled: T;
   /** Drafts being saved, oldest first. */
   saving: Sent<T>[];
-  /** The person changed the draft after it was last shown from storage or sent. */
+  /** The person's draft is neither stored nor on its way there: it changed after it was last shown or
+   * sent, or that save failed. */
   typed: boolean;
   lastStored: T;
   /** The stored value may differ from the draft and has not been shown yet. */
@@ -77,12 +83,19 @@ export function useDraft<T>({ name, stored, save, same = Object.is, afterSave = 
   });
   const state = useRef(initial);
   const [draft, setDraft] = useState(initial.draft);
+  /** The person was done with the draft, and it could not be saved. */
+  const [unsaved, setUnsaved] = useState(false);
   const [, lookAgain] = useReducer((n: number) => n + 1, 0);
 
   const watch = (sent: Sent<T>) => void sent.done.then((ok) => {
     const s = state.current;
+    const newest = s.saving[s.saving.length - 1] === sent;
     s.saving = s.saving.filter((other) => other !== sent);
     if (ok) s.settled = sent.draft;
+    else if (newest && !s.typed && !sent.byButton && same(s.draft, sent.draft)) {
+      s.typed = true;
+      setUnsaved(true);
+    }
     s.unseen = s.saved = true;
     lookAgain();
   });
@@ -109,43 +122,56 @@ export function useDraft<T>({ name, stored, save, same = Object.is, afterSave = 
     setDraft(next);
   };
 
-  const follow = (outcome: CommitOutcome) => {
+  /** Takes note of a save of the draft that has just been asked for. False when it was refused. */
+  const follow = (outcome: CommitOutcome, byButton: boolean): boolean => {
     const s = state.current;
     s.typed = false;
+    setUnsaved(false);
     if (isPromiseLike(outcome)) {
-      const sent = { draft: s.draft, done: outcome.then((ok) => ok !== false, () => false) };
+      const sent = { draft: s.draft, byButton, done: outcome.then((ok) => ok !== false, () => false) };
       s.saving = [...s.saving, sent];
       if (key !== null) remember(key, sent);
       watch(sent);
     } else if (outcome === false) {
+      s.typed = !byButton;
       s.unseen = true;
       lookAgain();
+      return false;
     } else {
       // No promise: the stored value follows on its own, and nothing says when.
       s.settled = s.draft;
       s.unseen = false;
     }
+    return true;
   };
 
-  /** Saves the draft, unless nothing was typed since it was last sent or shown. */
-  const commit = () => {
+  /** Saves the draft, unless it is what was last sent or shown. False when it cannot be saved. */
+  const commit = (): boolean => {
     const s = state.current;
-    if (!s.typed) return;
+    if (!s.typed) return true;
     const previous = s.saving.length > 0 ? s.saving[s.saving.length - 1].draft : s.settled;
     if (same(s.draft, previous)) {
       s.typed = false;
+      setUnsaved(false);
       lookAgain();
-      return;
+      return true;
     }
     const outcome = save(s.draft, previous);
-    if (outcome !== UNFINISHED) follow(outcome);
+    return outcome !== UNFINISHED && follow(outcome, false);
   };
 
-  /** Shows `next`, whose save the caller has already started. */
+  /** Saves the draft now that the person is done with it, and remembers to say so if that cannot be. */
+  const finish = (): boolean => {
+    const done = commit();
+    if (!done) setUnsaved(true);
+    return done;
+  };
+
+  /** Shows `next`, whose save a button has already started. When that fails, the stored value returns. */
   const replace = (next: T, outcome: CommitOutcome) => {
     edit(next);
-    follow(outcome);
+    follow(outcome, true);
   };
 
-  return { draft, edit, commit, replace };
+  return { draft, unsaved, edit, commit, finish, replace };
 }

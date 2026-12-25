@@ -1,7 +1,7 @@
 import { formatForHome, isYearUnfinished, LAST_DAY, makeZoned, toLocalInputValue } from "../domain/dates";
 import type { ZonedInstant } from "../domain/types";
 import { allTimeZones } from "./timeZones";
-import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 interface Props {
   label: string;
@@ -13,7 +13,7 @@ interface Props {
 
 /** A timed instant with its source zone; stores UTC + zone, shows the home-zone time beside it (spec §4). */
 export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Props) {
-  const { draft, edit, commit, replace } = useDraft({
+  const { draft, unsaved, edit, commit, finish, replace } = useDraft({
     name: label,
     stored: { time: value ? toLocalInputValue(value.at, value.tz, false) : "", tz: value?.tz ?? homeTz },
     same: (a, b) => a.time === b.time && a.tz === b.tz,
@@ -38,12 +38,13 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
       <span className="field-label">{label}</span>
       <div className="row zoned-row">
         <input aria-label={`${label} date and time`} type="datetime-local" max={`${LAST_DAY}T23:59`} value={draft.time} disabled={disabled}
-          onChange={(e) => change({ time: e.target.value })} />
+          onChange={(e) => change({ time: e.target.value })} onBlur={finish} onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
         <select aria-label={`${label} timezone`} value={draft.tz} disabled={disabled} onChange={(e) => change({ tz: e.target.value })}>
           {allTimeZones().map((z) => <option key={z} value={z}>{z}</option>)}
         </select>
         {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => replace({ time: "", tz: homeTz }, onCommit(undefined))}>Clear</button> : null}
       </div>
+      {unsaved ? <span className="field-hint">{NOT_SAVED}</span> : null}
       {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · ${shown.source} there` : ""}</span> : null}
     </div>
   );

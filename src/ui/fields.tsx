@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { isYearUnfinished, LAST_DAY } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
-import { UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
 
 export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
   return (
@@ -23,9 +23,9 @@ interface TextProps {
 }
 export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <input
         id={id}
         type={type}
@@ -33,9 +33,9 @@ export function TextField({ label, value, onCommit, placeholder, type = "text", 
         placeholder={placeholder}
         disabled={disabled}
         onChange={(e) => edit(e.target.value)}
-        onBlur={commit}
+        onBlur={finish}
         onKeyDown={(e) => {
-          if (e.key === "Enter") commit();
+          if (e.key === "Enter") finish();
         }}
       />
     </Field>
@@ -64,9 +64,9 @@ interface TextAreaProps {
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <textarea
         id={id}
         rows={rows}
@@ -74,7 +74,7 @@ export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabl
         placeholder={placeholder}
         disabled={disabled}
         onChange={(e) => edit(e.target.value)}
-        onBlur={commit}
+        onBlur={finish}
       />
     </Field>
   );
@@ -92,7 +92,7 @@ interface NumberProps {
 const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({
+  const { draft, unsaved, edit, finish } = useDraft({
     name: label,
     stored: value == null ? "" : String(value),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
@@ -102,10 +102,10 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled }
     },
   });
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
       <input id={id} type="number" inputMode="decimal" value={draft} min={min} max={max} step={step} disabled={disabled}
-        onChange={(e) => edit(e.target.value)} onBlur={commit}
-        onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+        onChange={(e) => edit(e.target.value)} onBlur={finish}
+        onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
     </Field>
   );
 }
@@ -146,10 +146,11 @@ const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
 /** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (date) => (isYearUnfinished(date) ? UNFINISHED : onCommit(date)) });
+  const { draft, unsaved, edit, commit, finish } = useDraft({ name: label, stored: value, save: (date) => (isYearUnfinished(date) ? UNFINISHED : onCommit(date)) });
   return (
-    <Field label={label} htmlFor={id}>
-      <input id={id} type="date" max={LAST_DAY} value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />
+    <Field label={label} htmlFor={id} hint={unsaved ? NOT_SAVED : undefined}>
+      <input id={id} type="date" max={LAST_DAY} value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled}
+        onChange={(e) => { edit(e.target.value); commit(); }} onBlur={finish} onKeyDown={(e) => { if (e.key === "Enter") finish(); }} />
     </Field>
   );
 }

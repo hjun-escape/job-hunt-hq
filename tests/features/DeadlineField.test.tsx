@@ -111,6 +111,21 @@ describe("DeadlineField while a save is on its way", () => {
     expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["", "America/Toronto", true]);
   });
 
+  it("keeps a date, a zone and \"Date only\" whose save failed, and tries again on blur", async () => {
+    const f = mount(sep(20));
+    fireEvent.change(f.date(), { target: { value: "2026-09-22" } });
+    await f.fail(0);
+    fireEvent.change(f.zone(), { target: { value: "America/Vancouver" } });
+    await f.fail(1);
+    fireEvent.click(f.only());
+    await f.fail(2);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["2026-09-22T23:59", "America/Vancouver", false]);
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    fireEvent.blur(f.date());
+    expect(f.sent[3].value).toEqual({ at: "2026-09-23T06:59:00.000Z", tz: "America/Vancouver", dateOnly: false });
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
+  });
+
   it("follows the home time zone while there is no deadline", () => {
     const field = (homeTz: string) => <DeadlineField value={undefined} homeTz={homeTz} onCommit={() => {}} />;
     const { rerender } = render(field("America/Toronto"));

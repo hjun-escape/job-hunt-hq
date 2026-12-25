@@ -96,7 +96,25 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
     expect(f.input.value).toBe("Eng");
   });
 
-  it("goes back to the stored value when the newest save fails after an older one landed", async () => {
+  it("keeps the text when its save fails, says so, and tries again on the next blur", async () => {
+    const f = mount(Field);
+    f.type("new");
+    f.blur();
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
+    await f.fail(0);
+    expect(f.input.value).toBe("new");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    f.store("from Claude");
+    expect(f.input.value).toBe("new");
+    f.blur();
+    expect(f.texts()).toEqual(["new", "new"]);
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
+    await f.land(1, "new");
+    f.store("newer");
+    expect(f.input.value).toBe("newer");
+  });
+
+  it("keeps the text when the newest save fails after an older one landed", async () => {
     const f = mount(Field);
     f.type("one");
     f.blur();
@@ -104,7 +122,22 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
     f.blur();
     await f.land(0, "one");
     await f.fail(1);
-    expect(f.input.value).toBe("one");
+    expect(f.input.value).toBe("two");
+    f.blur();
+    expect(f.texts()).toEqual(["one", "two", "two"]);
+  });
+
+  it("does not take text for unsaved when only an older save fails", async () => {
+    const f = mount(Field);
+    f.type("one");
+    f.blur();
+    f.type("two ");
+    f.blur();
+    await f.fail(0);
+    await f.land(1, "two");
+    expect(f.input.value).toBe("two");
+    f.blur();
+    expect(f.texts()).toEqual(["one", "two "]);
   });
 
   it("keeps newer typing when a save fails, and saves the text that failed if asked again", async () => {
@@ -218,19 +251,18 @@ describe("a field that leaves the screen and comes back while its save is on its
     expect(f.onCommit).toHaveBeenCalledTimes(2);
   });
 
-  it("goes back to the stored text when the save fails, unless something newer was typed", async () => {
+  it("keeps the text when that save fails, and anything newer that was typed", async () => {
     const f = mountAt("/a");
     f.send("one");
     f.leaveAndOpen("/a");
     await f.fail(0);
-    expect(f.input().value).toBe("old");
-    f.send("two");
+    expect(f.input().value).toBe("one");
+    fireEvent.blur(f.input());
+    expect(f.onCommit).toHaveBeenLastCalledWith("one");
     f.leaveAndOpen("/a");
-    f.type("two three");
+    f.type("one two");
     await f.fail(1);
-    expect(f.input().value).toBe("two three");
-    f.leaveAndOpen("/a");
-    expect(f.input().value).toBe("old");
+    expect(f.input().value).toBe("one two");
   });
 
   it("starts from storage in another place", async () => {
@@ -266,12 +298,20 @@ describe("TextField", () => {
     expect(input.value).toBe("Eng");
   });
 
-  it("goes back to the stored value when the caller refuses the text", () => {
-    render(<TextField label="Team" value="old" onCommit={() => false} />);
+  it("leaves text the caller refuses in the box, says it is not saved, and asks again", () => {
+    const onCommit = vi.fn(() => false);
+    render(<TextField label="Team" value="old" onCommit={onCommit} />);
     const input = screen.getByLabelText("Team") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
-    expect(input.value).toBe("old");
+    expect(input.value).toBe("");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    fireEvent.change(input, { target: { value: "old" } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
   });
 });
 
@@ -312,6 +352,17 @@ describe("NumberField", () => {
     expect(f.input.value).toBe("100");
     f.type("10");
     fireEvent.blur(f.input);
+    expect(f.onCommit.mock.calls).toEqual([[10], [10]]);
+  });
+
+  it("keeps a number whose save failed, and tries again on Enter", async () => {
+    const f = mountNumber(5);
+    f.type("10");
+    fireEvent.blur(f.input);
+    await f.fail(0);
+    expect(f.input.value).toBe("10");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    fireEvent.keyDown(f.input, { key: "Enter" });
     expect(f.onCommit.mock.calls).toEqual([[10], [10]]);
   });
 
@@ -358,13 +409,16 @@ describe("DateField", () => {
     expect(mount(DateField, "").input.max).toBe("9999-12-31");
   });
 
-  it("goes back to the stored date when the save fails, and can save that date again", async () => {
+  it("keeps the date when its save fails, says so, and tries again on blur and on Enter", async () => {
     const f = mount(DateField, "2026-09-01");
     f.type("2026-10-01");
     await f.fail(0);
-    expect(f.input.value).toBe("2026-09-01");
-    f.type("2026-10-01");
-    expect(f.texts()).toEqual(["2026-10-01", "2026-10-01"]);
+    expect(f.input.value).toBe("2026-10-01");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    f.blur();
+    await f.fail(1);
+    f.enter();
+    expect(f.texts()).toEqual(["2026-10-01", "2026-10-01", "2026-10-01"]);
   });
 
   it("can be cleared, and shows a date set from elsewhere", async () => {

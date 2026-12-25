@@ -17,7 +17,7 @@ describe("ZonedTimeField", () => {
     expect(onCommit).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("keeps a newer time and zone when an earlier save lands, and goes back when the last save fails", async () => {
+  it("keeps a newer time and zone when an earlier save lands, and when the last save fails", async () => {
     const sent: { value: ZonedInstant | undefined; finish: (ok: boolean) => void }[] = [];
     const onCommit = (value: ZonedInstant | undefined) => new Promise<boolean>((finish) => { sent.push({ value, finish }); });
     const field = (value: ZonedInstant | undefined) => <ZonedTimeField label="Scheduled" value={value} homeTz="America/Toronto" onCommit={onCommit} />;
@@ -30,7 +30,9 @@ describe("ZonedTimeField", () => {
     await act(async () => { rerender(field(sent[0].value)); sent[0].finish(true); });
     expect([time.value, zone.value]).toEqual(["2026-10-01T15:00", "Asia/Seoul"]);
     await act(async () => { rerender(field(sent[1].value)); sent[1].finish(true); sent[2].finish(false); });
-    expect([time.value, zone.value]).toEqual(["2026-10-01T15:00", "America/Toronto"]);
+    expect([time.value, zone.value]).toEqual(["2026-10-01T15:00", "Asia/Seoul"]);
+    fireEvent.blur(time);
+    expect(sent.map((s) => s.value?.tz)).toEqual(["America/Toronto", "America/Toronto", "Asia/Seoul", "Asia/Seoul"]);
   });
 
   it("keeps the zone while a time is half typed", async () => {
