@@ -9,6 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { PrepEditor } from "./PrepEditor";
 
@@ -21,8 +22,8 @@ export function PrepPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<PrepFilter>({ text: "", kindId: "", pattern: "", difficulty: "" });
   const openPrepKinds = pl.prepKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useState(openPrepKinds[0]?.id ?? "coding");
-  const [newTitle, setNewTitle] = useState("");
+  const [newKind, setNewKind] = useUnsent("new prep kind", openPrepKinds[0]?.id ?? "coding");
+  const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new prep title", "");
   const all = Object.values(state.prep);
   const rows = useMemo(() => filterPrep(all, filter), [all, filter]);
   const set = (p: Partial<PrepFilter>) => setFilter({ ...filter, ...p });
@@ -37,13 +38,11 @@ export function PrepPage({ parts }: PageProps) {
     { key: "updated", header: "Updated", render: (p) => formatDay(p.updatedAt), sortValue: (p) => p.updatedAt },
   ];
   const create = () => {
-    const title = newTitle.trim();
-    if (!title) return;
-    void run(async () => {
-      const p = await repo.createPrep({ kindId: newKind, title });
-      setNewTitle("");
+    if (!newTitle.trim()) return;
+    sendNewTitle((title) => run(async () => {
+      const p = await repo.createPrep({ kindId: newKind, title: title.trim() });
       navigate(`/prep/${p.id}`);
-    });
+    }));
   };
   return (
     <section>
@@ -57,7 +56,7 @@ export function PrepPage({ parts }: PageProps) {
       </div>
       <div className="toolbar">
         <label className="field"><span className="field-label">New prep kind</span><select value={newKind} onChange={(e) => setNewKind(e.target.value)}>{openPrepKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (e.key === "Enter") create(); }} /></label>
+        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add prep item</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(p) => navigate(`/prep/${p.id}`)} selectedId={parts[0]} emptyText="No prep items yet. Track coding problems, system design topics and behavioral stories here." />

@@ -53,7 +53,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
       </div>
       <MultiPick label="Interviewers" options={contacts} value={iv.interviewerContactIds} onChange={(fn) => void patch((cur) => ({ interviewerContactIds: fn(cur.interviewerContactIds) }))} disabled={ro} />
       <TextField label="Other interviewer names" value={iv.interviewerNames ?? ""} onCommit={(v) => patch({ interviewerNames: opt(v) })} placeholder="Names not in Contacts" disabled={ro} />
-      <ChecklistEditor items={iv.prepChecklist} onChange={(fn) => void patch((cur) => ({ prepChecklist: fn(cur.prepChecklist) }))} disabled={ro} />
+      <ChecklistEditor items={iv.prepChecklist} onChange={(fn) => patch((cur) => ({ prepChecklist: fn(cur.prepChecklist) }))} disabled={ro} />
 
       <div className="section">
         <h3>Afterwards</h3>

@@ -5,6 +5,7 @@ import { useApp, useAppState, useSettings } from "../../store/context";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent } from "../../ui/useUnsent";
 
 const COLORS: ColorToken[] = ["gray", "blue", "purple", "green", "red", "amber"];
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
@@ -15,8 +16,9 @@ export function PickListEditor() {
   const settings = useSettings();
   const { status, run } = useSaver();
   const toast = useToast();
-  const [name, setName] = useState<PickListName>("statuses");
-  const [label, setLabel] = useState("");
+  const [label, setLabel, sendLabel] = useUnsent("new pick list entry", "");
+  // Kept with the label, which would otherwise come back next to another list than it was typed for.
+  const [name, setName] = useUnsent<PickListName>("pick list", "statuses");
   const [addError, setAddError] = useState<string | null>(null);
   const list = settings.pickLists[name] as PickEntry[];
   const used = referencedPickIds(state, name);
@@ -45,14 +47,13 @@ export function PickListEditor() {
     // slugId/stageRank are computed inside the updater, from the list as it stands at write
     // time -- not the rendered `list` -- so two concurrent adds never generate the same id
     // or stageRank from a copy of the list read before the other's write settled.
-    void commit((curList) => {
+    sendLabel(() => commit((curList) => {
       const id = slugId(text, curList);
       const entry = isStatus
         ? { id, label: text, color: "gray" as const, group: "open" as const, stageRank: Math.max(0, ...(curList as StatusEntry[]).filter((s) => s.group === "open").map((s) => s.stageRank)) + 1 }
         : { id, label: text, color: "gray" as const };
       return addEntry(curList, entry as PickEntry);
-    });
-    setLabel("");
+    }));
   };
 
   return (
@@ -66,7 +67,7 @@ export function PickListEditor() {
         </label>
         <label className="field">
           <span className="field-label">New entry</span>
-          <input value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
+          <input value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
         <button type="button" className="btn primary" onClick={add} disabled={repo.readOnly}>Add</button>
         <SaveIndicator status={status} />

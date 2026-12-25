@@ -9,6 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { AnswerEditor } from "./AnswerEditor";
 
@@ -21,8 +22,8 @@ export function AnswersPage({ parts }: PageProps) {
   const pl = settings.pickLists;
   const [filter, setFilter] = useState<AnswerFilter>({ text: "", kindId: "", themeId: "", language: "" });
   const openAnswerKinds = pl.answerKinds.filter((k) => !k.archived);
-  const [newKind, setNewKind] = useState(openAnswerKinds[0]?.id ?? "answer");
-  const [newTitle, setNewTitle] = useState("");
+  const [newKind, setNewKind] = useUnsent("new answer kind", openAnswerKinds[0]?.id ?? "answer");
+  const [newTitle, setNewTitle, sendNewTitle] = useUnsent("new answer title", "");
   const apps = Object.values(state.applications);
   const rows = useMemo(() => filterAnswers(Object.values(state.answers), filter), [state.answers, filter]);
   const set = (p: Partial<AnswerFilter>) => setFilter({ ...filter, ...p });
@@ -35,13 +36,11 @@ export function AnswersPage({ parts }: PageProps) {
     { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
   ];
   const create = () => {
-    const title = newTitle.trim();
-    if (!title) return;
-    void run(async () => {
-      const a = await repo.createAnswer({ kindId: newKind, title });
-      setNewTitle("");
+    if (!newTitle.trim()) return;
+    sendNewTitle((title) => run(async () => {
+      const a = await repo.createAnswer({ kindId: newKind, title: title.trim() });
       navigate(`/answers/${a.id}`);
-    });
+    }));
   };
   return (
     <section>
@@ -55,7 +54,7 @@ export function AnswersPage({ parts }: PageProps) {
       </div>
       <div className="toolbar">
         <label className="field"><span className="field-label">New answer kind</span><select value={newKind} onChange={(e) => setNewKind(e.target.value)}>{openAnswerKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-        <label className="field"><span className="field-label">New answer title</span><input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Why this company, STAR: outage, 지원동기…" onKeyDown={(e) => { if (e.key === "Enter") create(); }} /></label>
+        <label className="field"><span className="field-label">New answer title</span><input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Why this company, STAR: outage, 지원동기…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add answer</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(a) => navigate(`/answers/${a.id}`)} selectedId={parts[0]} emptyText="No answers yet. Store the answers, STAR stories and email templates you reuse." />

@@ -38,8 +38,8 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
         <UrlField label="Source URL" value={item.sourceUrl ?? ""} onCommit={(v) => patch({ sourceUrl: opt(v) })} placeholder="https://leetcode.com/problems/…" disabled={ro} />
         <SelectField label="Difficulty" value={item.difficulty ?? ""} options={DIFFICULTIES} onChange={(v) => void patch({ difficulty: (v || null) as PrepItem["difficulty"] })} disabled={ro} />
       </div>
-      <TagInput label="Patterns" value={item.patterns} onChange={(fn) => void patch((cur) => ({ patterns: fn(cur.patterns) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
-      <TagInput label="Company tags" value={item.companyTags} onChange={(fn) => void patch((cur) => ({ companyTags: fn(cur.companyTags) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
+      <TagInput label="Patterns" value={item.patterns} onChange={(fn) => patch((cur) => ({ patterns: fn(cur.patterns) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
+      <TagInput label="Company tags" value={item.companyTags} onChange={(fn) => patch((cur) => ({ companyTags: fn(cur.companyTags) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
       <div className="row" style={{ alignItems: "end" }}>
         <RatingField label="Confidence" value={item.confidence} onChange={(v) => void patch({ confidence: v as Rating | null })} disabled={ro} />
         <div className="field">

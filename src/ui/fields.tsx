@@ -1,9 +1,10 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { rawDate } from "../domain/dates";
 import type { PickEntry, Rating } from "../domain/types";
 import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
 import { boxDate, useDateDraft } from "./useDateDraft";
-import { NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { DraftPlace, NOT_SAVED, UNFINISHED, useDraft, type CommitOutcome } from "./useDraft";
+import { isEnter, useUnsent } from "./useUnsent";
 
 export function Field({ label, children, hint, htmlFor }: { label: string; children: ReactNode; hint?: string; htmlFor?: string }) {
   return (
@@ -189,7 +190,8 @@ export function RatingField({ label, value, onChange, disabled }: RatingProps) {
 interface TagProps {
   label: string;
   value: string[];
-  onChange: (update: (current: string[]) => string[]) => void;
+  /** Return the save's promise, so that a tag that could not be saved is put back in the box. */
+  onChange: (update: (current: string[]) => string[]) => CommitOutcome;
   placeholder?: string;
   suggestions?: string[];
   disabled?: boolean;
@@ -197,16 +199,25 @@ interface TagProps {
 export function TagInput({ label, value, onChange, placeholder = "Add and press Enter", suggestions, disabled }: TagProps) {
   const id = useId();
   const listId = useId();
-  const [draft, setDraft] = useState("");
+  const place = useContext(DraftPlace);
+  const [draft, setDraft, sendDraft] = useUnsent(place === null ? null : `${place} ${label}`, "");
+  /** The person has typed since this box came on screen or last sent a tag. */
+  const typed = useRef(false);
   const add = () => {
     if (disabled) return;
-    const tag = draft.trim();
-    setDraft("");
-    if (!tag) return;
-    // Re-checked against `current` at write time, so a tag a concurrent write already added
-    // is never duplicated.
-    onChange((current) => (current.includes(tag) ? current : [...current, tag]));
+    typed.current = false;
+    if (!draft.trim()) return setDraft("");
+    sendDraft((text) => {
+      const tag = text.trim();
+      // Re-checked against `current` at write time, so a tag a concurrent write already added
+      // is never duplicated.
+      return onChange((current) => (current.includes(tag) ? current : [...current, tag]));
+    });
   };
+  // Leaving the box adds the tag, also when a page change takes the box away with the cursor still in it.
+  const leave = useRef(() => {});
+  useLayoutEffect(() => { leave.current = () => { if (typed.current) add(); }; });
+  useLayoutEffect(() => () => leave.current(), []);
   return (
     <Field label={label} htmlFor={id}>
       <div className="tags">
@@ -218,9 +229,9 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
         ))}
         <input id={id} value={draft} placeholder={placeholder} list={suggestions ? listId : undefined}
           disabled={disabled}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); }
+            if (isEnter(e) || e.key === ",") { e.preventDefault(); add(); }
             else if (e.key === "Backspace" && draft === "" && value.length && !disabled) onChange((current) => current.slice(0, -1));
           }}
           onBlur={add} />

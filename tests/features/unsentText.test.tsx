@@ -4,13 +4,15 @@ import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany } from "../../src/domain/factories";
+import { buildApplication, buildCompany, buildInterview } from "../../src/domain/factories";
+import type { Settings } from "../../src/domain/types";
 import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 type Db = ReturnType<typeof createFakeDb>;
 const put = (db: Db, path: string, doc: object) => db.doc(path).set(doc as Record<string, unknown>);
 const read = async <T,>(db: Db, path: string) => (await db.doc(path).get()).data() as unknown as T;
+const names = async (db: Db, collection: string, key: string) => (await db.collection(collection).get()).docs.map((d) => String(d.data()?.[key]));
 
 /** Finds by label without role queries, which are slow on a page that lists every time zone. */
 const box = (label: string): HTMLInputElement => {
@@ -34,13 +36,30 @@ interface Adding {
   /** What has been stored of `fields` or `more`. */
   stored: (db: Db) => Promise<unknown[]>;
 }
+const record = (hash: string, label: string, button: string, collection: string, key: string): Adding => ({
+  hash, button, fields: { [label]: "first" }, more: { [label]: "second" }, stored: async (db) => (await names(db, collection, key)).filter((n) => ["first", "second"].includes(n)),
+});
 const NOTE: Adding = {
   hash: "#/applications/app_1", tab: "Activity", fields: { "New note": "first" }, more: { "New note": "second" },
   stored: async (db) => (await read<{ activity: { text: string }[] }>(db, "applications/app_1")).activity.map((a) => a.text),
 };
+const TAG: Adding = { hash: "#/applications/app_1", fields: { Tags: "first" }, more: { Tags: "second" }, stored: async (db) => (await read<{ tags: string[] }>(db, "applications/app_1")).tags };
 const KEPT: [string, Adding][] = [
   ["a note on an application", NOTE],
+  ["a checklist item", { hash: "#/interviews/iv_1", button: "Add item", fields: { "New checklist item": "first" }, more: { "New checklist item": "second" }, stored: async (db) => (await read<{ prepChecklist: { text: string }[] }>(db, "interviews/iv_1")).prepChecklist.map((c) => c.text) }],
+  ["a source of a company", {
+    hash: "#/companies/co_1", button: "Add source", fields: { "Source label": "Blog", "Source URL": "https://a.example" }, more: { "Source label": "News", "Source URL": "https://b.example" },
+    stored: async (db) => (await read<{ sources: object[] }>(db, "companies/co_1")).sources,
+  }],
+  ["an entry of a pick list", { hash: "#/settings", button: "Add", fields: { "New entry": "first" }, more: { "New entry": "second" }, stored: async (db) => (await read<Settings>(db, "settings/main")).pickLists.statuses.map((s) => s.label).filter((l) => ["first", "second"].includes(l)) }],
+  ["an exchange rate", { hash: "#/settings", button: "Add rate", fields: { "Currency code": "usd", Rate: "1.36" }, more: { "Currency code": "eur", Rate: "1.5" }, stored: async (db) => Object.keys((await read<Settings>(db, "settings/main")).fxRates) }],
+  ["a new contact", record("#/contacts", "New contact name", "Add contact", "contacts", "name")],
+  ["a new company", record("#/companies", "New company", "Add company", "companies", "name")],
+  ["a new answer", record("#/answers", "New answer title", "Add answer", "answers", "title")],
+  ["a new prep item", record("#/prep", "New prep title", "Add prep item", "prep", "title")],
+  ["a new asset", record("#/assets", "New asset name", "Add asset", "assets", "name")],
 ];
+const ALL: [string, Adding][] = [...KEPT, ["a tag", TAG]];
 
 async function open(what: Adding) {
   const db = createFakeDb();
@@ -50,6 +69,7 @@ async function open(what: Adding) {
   for (const [id, title] of [["app_1", "Backend Engineer"], ["app_2", "Data Engineer"]]) {
     await put(db, `applications/${id}`, buildApplication({ companyId: "co_1", title, countryId: "CA", channelId: "linkedin", statusId: "applied" }, id, NOW));
   }
+  await put(db, "interviews/iv_1", buildInterview({ applicationId: "app_1", roundTypeId: "coding" }, "iv_1", NOW));
   const slow = heldDb(db);
   window.location.hash = what.hash;
   render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db) }} />);
@@ -77,7 +97,7 @@ describe("text for something new", () => {
     expect(await stored()).toEqual([]);
   });
 
-  it.each(KEPT)("%s: is back in its box when it could not be saved, and can be added again", async (_name, what) => {
+  it.each(ALL)("%s: is back in its box when it could not be saved, and can be added again", async (_name, what) => {
     const { slow, fill, typed, add, stored } = await open(what);
     fill(what.fields);
     add();
@@ -90,7 +110,7 @@ describe("text for something new", () => {
     expect(typed()).toEqual(blank(what));
   });
 
-  it.each(KEPT)("%s: is added once when the person asks for it twice", async (_name, what) => {
+  it.each(ALL)("%s: is added once when the person asks for it twice", async (_name, what) => {
     const { slow, fill, typed, add, stored } = await open(what);
     fill(what.fields);
     add();
@@ -101,7 +121,7 @@ describe("text for something new", () => {
     expect(typed()).toEqual(blank(what));
   });
 
-  it.each(KEPT)("%s: what is typed while it is being saved stays, and can be added next", async (_name, what) => {
+  it.each(ALL)("%s: what is typed while it is being saved stays, and can be added next", async (_name, what) => {
     const { slow, fill, typed, add, stored } = await open(what);
     fill(what.fields);
     add();
@@ -168,5 +188,31 @@ describe("text for something new", () => {
     await act(slow.release);
     await act(slow.release);
     expect(await stored()).toEqual(["안녕하세요"]);
+  });
+
+  it("saves a tag still being typed when the browser's Back button closes the drawer", async () => {
+    const { slow, fill, stored } = await open(TAG);
+    box("Tags").focus();
+    fill({ Tags: "referral" });
+    await go("#/applications");
+    await act(slow.release);
+    expect(await stored()).toEqual(["referral"]);
+  });
+
+  it("shows a new application's form as it was left, and keeps what is typed while it is being saved", async () => {
+    const { slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
+    press("New application");
+    type("Role title", "Platform Engineer");
+    type("Company", "Acme");
+    await go("#/");
+    await go("#/applications");
+    press("New application");
+    expect([box("Role title").value, box("Company").value]).toEqual(["Platform Engineer", "Acme"]);
+    press("Create");
+    type("Posting URL", "https://a.example");
+    await act(slow.release);
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/applications\/app_/));
+    press("New application");
+    expect(box("Posting URL").value).toBe("https://a.example");
   });
 });

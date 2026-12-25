@@ -1,9 +1,9 @@
-import { useState } from "react";
 import { navigate } from "../../app/router";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Drawer } from "../../ui/Drawer";
 import { Field } from "../../ui/fields";
 import { useSaver } from "../../ui/useSaver";
+import { isEnter, useUnsent } from "../../ui/useUnsent";
 
 export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { repo } = useApp();
@@ -13,8 +13,8 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const pl = settings.pickLists;
   const countries = pl.countries.filter((c) => !c.archived);
   const channels = pl.channels.filter((c) => !c.archived);
-  const blank = () => ({ title: "", company: "", url: "", countryId: countries[0]?.id ?? "", channelId: channels[0]?.id ?? "", statusId: "saved" });
-  const [form, setForm] = useState(blank);
+  const blank = { title: "", company: "", url: "", countryId: countries[0]?.id ?? "", channelId: channels[0]?.id ?? "", statusId: "saved" };
+  const [form, setForm] = useUnsent("new application", blank);
   const companies = Object.values(state.companies);
   const openStatuses = pl.statuses.filter((s) => s.group === "open" && !s.archived);
   const canSubmit = openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && status !== "saving";
@@ -31,7 +31,8 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
         companyId: company.id, title, countryId: form.countryId, channelId: form.channelId, statusId,
         ...(form.url.trim() ? { url: form.url.trim() } : {}),
       });
-      setForm(blank());
+      // Not `send`: the form stays filled in until the drawer closes. What was typed meanwhile is kept.
+      setForm((now) => (now === form ? blank : now));
       onClose();
       navigate(`/applications/${app.id}`);
     });
@@ -42,7 +43,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
       footer={<><span className="muted">{status === "saving" ? "Saving…" : ""}</span><button type="button" className="btn primary" onClick={submit} disabled={!canSubmit}>Create</button></>}>
       {openStatuses.length === 0 ? <p className="banner banner-warn" role="alert">There is no open status to file this under. Unarchive one in Settings › Pick lists first.</p> : null}
       <Field label="Role title" htmlFor="qa-title">
-        <input id="qa-title" value={form.title} autoFocus onChange={(e) => setForm({ ...form, title: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
+        <input id="qa-title" value={form.title} autoFocus onChange={(e) => setForm({ ...form, title: e.target.value })} onKeyDown={(e) => { if (isEnter(e)) submit(); }} />
       </Field>
       <Field label="Company" htmlFor="qa-company" hint="Pick an existing company or type a new name">
         <input id="qa-company" list="qa-companies" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />

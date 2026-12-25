@@ -58,7 +58,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
         <SelectField label="Language" value={answer.language} options={LANGUAGES} onChange={(v) => { if (v) void patch({ language: v as Answer["language"] }); }} allowEmpty={false} disabled={ro} />
       </div>
       <MultiPick label="Themes" options={pl.answerThemes} value={answer.themeIds} onChange={(fn) => void patch((cur) => ({ themeIds: fn(cur.themeIds) }))} disabled={ro} />
-      <TagInput label="Tags" value={answer.tags} onChange={(fn) => void patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
+      <TagInput label="Tags" value={answer.tags} onChange={(fn) => patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="row">
           <button type="button" className={preview ? "btn" : "btn primary"} onClick={() => setPreview(false)} aria-pressed={!preview}>Edit</button>
