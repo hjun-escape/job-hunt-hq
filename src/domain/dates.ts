@@ -20,6 +20,14 @@ export function rawDate(value: unknown): string {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+/** The time in a stored deadline or scheduled time as text, for showing and sorting. An import may
+ * have written it as bare text, a number or a list; that is then the text itself, since `at` on text
+ * or a list is a built-in function and not a stored time. */
+export function rawAt(value: unknown): string {
+  const wrapped = typeof value === "object" && value !== null && !Array.isArray(value);
+  return rawDate(wrapped ? (value as { at?: unknown }).at : value);
+}
+
 /** Orders stored dates by their text, for sorts that must survive a date that is not text. */
 export const compareDates = (a: unknown, b: unknown): number => rawDate(a).localeCompare(rawDate(b));
 
@@ -55,7 +63,7 @@ export function formatDay(value: unknown, tz = "utc"): string {
 }
 
 export function formatForHome(z: ZonedInstant & { dateOnly?: boolean }, homeTz: string): { home: string; source: string | null } {
-  if (!readDate(z.at)) return { home: rawDate(z.at), source: null };
+  if (!readDate(z.at)) return { home: rawAt(z), source: null };
   if (z.dateOnly) return { home: formatInstant(z.at, z.tz, { dateOnly: true }), source: null };
   const home = formatInstant(z.at, homeTz);
   const source = z.tz !== homeTz ? formatInstant(z.at, z.tz) : null;

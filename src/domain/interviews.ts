@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { compareDates, formatForHome, rawDate, readDate } from "./dates";
+import { compareDates, formatForHome, rawAt, readDate } from "./dates";
 import type { Interview, ZonedInstant } from "./types";
 
 export type Bucket = "today" | "thisWeek" | "nextWeek" | "later" | "unscheduled" | "past";
@@ -43,7 +43,7 @@ export function roundsFor(applicationId: string, interviews: Interview[]): Inter
 }
 
 export function formatSlot(scheduledAt: ZonedInstant | undefined, homeTz: string): string {
-  if (!scheduledAt || !rawDate(scheduledAt.at)) return "Not scheduled";
+  if (!scheduledAt || !rawAt(scheduledAt)) return "Not scheduled";
   const f = formatForHome(scheduledAt, homeTz);
   return f.source ? `${f.home} · ${f.source} there` : f.home;
 }

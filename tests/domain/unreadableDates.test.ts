@@ -92,6 +92,27 @@ describe.each(BAD)("a date stored as %s", (_name, bad) => {
   });
 });
 
+/** `at` on text or a list is a built-in function of JavaScript, not a stored time. */
+describe.each([["bare text", "2026-12-20", "2026-12-20"], ["a list", ["2026-12-20"], '["2026-12-20"]'], ["a bare number", 20261220, "20261220"]] as [string, unknown, string][])(
+  "a deadline or scheduled time stored as %s", (_name, bad, raw) => {
+    it("is written out as it was stored", () => {
+      expect(formatForHome(bad as never, TZ)).toEqual({ home: raw, source: null });
+      expect(formatSlot(bad as never, TZ)).toBe(raw);
+    });
+
+    it("is left out of the agenda and counts as not scheduled", () => {
+      const records = {
+        applications: { bad: app("bad", { deadline: bad }) }, companies: {}, contacts: {},
+        interviews: { bad: interview("bad", { applicationId: "bad", scheduledAt: bad }) },
+      };
+      const soon = DateTime.fromISO("2026-12-19T13:00:00.000Z", { zone: "utc" });
+      expect(dueThisWeek(records, settings, soon)).toEqual([]);
+      expect(overdue(records, settings, soon.plus({ years: 1 }))).toEqual([]);
+      expect(bucketFor(bad as never, TZ, soon)).toBe("unscheduled");
+    });
+  },
+);
+
 describe("a readable date", () => {
   it("formatDay shows the day in the home zone", () => {
     expect(formatDay("2026-09-14T02:00:00.000Z", TZ)).toBe("2026-09-13");

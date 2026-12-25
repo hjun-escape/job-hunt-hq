@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
+import { rawAt } from "../../domain/dates";
 import { BUCKET_LABELS, BUCKET_ORDER, formatSlot, groupInterviews } from "../../domain/interviews";
 import type { ColorToken, Interview } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -29,7 +30,7 @@ export function InterviewsPage({ parts }: PageProps) {
   const groups = useMemo(() => groupInterviews(all, settings.homeTz), [all, settings.homeTz]);
   const appLabel = (i: Interview) => { const a = state.applications[i.applicationId]; return a ? `${state.companies[a.companyId]?.name ?? "?"} · ${a.title}` : "(deleted application)"; };
   const columns: Column<Interview>[] = [
-    { key: "when", header: "When", render: (i) => formatSlot(i.scheduledAt, settings.homeTz), sortValue: (i) => i.scheduledAt?.at ?? null },
+    { key: "when", header: "When", render: (i) => formatSlot(i.scheduledAt, settings.homeTz), sortValue: (i) => rawAt(i.scheduledAt) },
     { key: "app", header: "Application", render: (i) => appLabel(i), sortValue: (i) => appLabel(i) },
     { key: "type", header: "Round", render: (i) => <PickChip list={pl.roundTypes} id={i.roundTypeId} />, sortValue: (i) => i.roundTypeId },
     { key: "outcome", header: "Outcome", render: (i) => <Chip color={OUTCOME_COLOR[i.outcome]}>{i.outcome}</Chip>, sortValue: (i) => i.outcome },

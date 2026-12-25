@@ -43,6 +43,7 @@ async function open(hash: string) {
   // Two more shapes of a broken deadline, and a closed application with a broken closing date.
   await put("applications/noAt", { ...buildApplication({ ...application, title: "No at" }, "noAt", NOW), deadline: { tz: TZ, dateOnly: true } });
   await put("applications/plain", { ...buildApplication({ ...application, title: "Plain text deadline" }, "plain", NOW), deadline: "2026-12-20" });
+  await put("interviews/plain", { ...buildInterview({ applicationId: "plain", roundTypeId: "coding" }, "plain", NOW), scheduledAt: "2026-12-21T10:00" });
   await put("applications/closed", { ...buildApplication({ ...application, title: "Closed role", statusId: "rejected" }, "closed", NOW), closedAt: 20261220 });
   window.location.hash = hash;
   render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db) }} />);
@@ -68,6 +69,7 @@ describe("records with dates that cannot be read", () => {
     ["#/profile", "Work authorization"],
     ["#/applications/bad0", "Delete application"],
     ["#/applications/noAt", "Delete application"],
+    ["#/applications/plain", "Delete application"],
     ["#/applications/closed", "Closed on 20261220"],
     ["#/contacts/bad2", "Delete contact"],
     ["#/contacts/bad5", "Delete contact"],
@@ -80,7 +82,7 @@ describe("records with dates that cannot be read", () => {
     const text = document.body.textContent ?? "";
     expect(text).not.toMatch(/could not be shown|Storage is unavailable/);
     expect(text).toContain(expected);
-    expect(text).not.toMatch(/NaN|Invalid DateTime|null|undefined|\[object/);
+    expect(text).not.toMatch(/NaN|Invalid DateTime|null|undefined|\[object|native code/);
   });
 
   it("keeps the good entries on the dashboard and leaves the bad ones out", async () => {
@@ -99,6 +101,18 @@ describe("records with dates that cannot be read", () => {
     const next = within(row).getByText("12/20/2026", { selector: "span:not(.chip-gray)" });
     expect(next.className).toBe("muted");
     expect((screen.getByText("Role 2").closest("tr") as HTMLElement).textContent).toContain("Follow up 20261220");
+  });
+
+  it.each([
+    ["#/applications", "2026-12-20"],
+    ["#/applications?view=board", "2026-12-20"],
+    ["#/applications/plain", "2026-12-20"],
+    ["#/interviews", "2026-12-21T10:00"],
+    ["#/interviews/plain", "2026-12-21T10:00"],
+  ])("%s shows a deadline or time stored as bare text", async (hash, stored) => {
+    await open(hash);
+    const scope = document.querySelector<HTMLElement>("[role=dialog]") ?? document.body;
+    expect(scope.textContent).toContain(stored);
   });
 
   it("shows an unreadable date as an empty date field, ready for a new one", async () => {

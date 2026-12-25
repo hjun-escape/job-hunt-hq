@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { allTags, emptyFilter, filterApplications, type AppFilter, type SponsorshipFilter } from "../../domain/applicationFilters";
-import { daysUntil, formatDay, formatForHome, isPastDate, rawDate, urgency, type Urgency } from "../../domain/dates";
+import { daysUntil, formatDay, formatForHome, isPastDate, rawAt, rawDate, urgency, type Urgency } from "../../domain/dates";
 import { priorityScore } from "../../domain/scoring";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -68,7 +68,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
         const u = urgency(daysUntil(a.deadline.at, tz));
         return <Chip color={URGENCY_COLOR[u]} title={f.source ?? undefined}>{f.home}</Chip>;
       },
-      sortValue: (a) => a.deadline?.at ?? null,
+      sortValue: (a) => rawAt(a.deadline),
     },
     {
       key: "next", header: "Next action",
