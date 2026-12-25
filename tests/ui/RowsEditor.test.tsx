@@ -97,4 +97,46 @@ describe("RowsEditor", () => {
     rerender(editor([{ label: "CA (home)", value: "1" }, { label: "", value: "" }], () => {}));
     expect([number(1).value, number(2).value]).toEqual(["11", ""]);
   });
+
+  // Another tab or Claude can change the whole list while someone is typing in one of its rows.
+  const [ca, kr, us]: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }, { label: "US", value: "3" }];
+  it.each<[string, Row[], Row[], number]>([
+    ["a row is added above it", [ca, kr], [us, ca, kr], 3],
+    ["the rows change places", [ca, kr], [kr, ca], 1],
+    ["a row is added above it and its own label changes", [ca, kr], [us, ca, { label: "KR (home)", value: "2" }], 3],
+    ["another row is removed and its own label changes", [ca, kr, us], [ca, { label: "KR (home)", value: "2" }], 2],
+    ["its label changes and it moves to the top", [ca, us, kr], [{ label: "KR (home)", value: "2" }, ca, us], 1],
+  ])("keeps unsaved typing with its own row when %s", (_name, before, after, place) => {
+    const onChange = vi.fn();
+    const { rerender } = render(editor(before, onChange));
+    const at = before.indexOf(kr) + 1;
+    fireEvent.change(number(at), { target: { value: "typed" } });
+    rerender(editor(after.map((row) => ({ ...row })), onChange));
+    const shown = after.map((_, i) => number(i + 1).value);
+    expect(shown).toEqual(after.map((row, i) => (i === place - 1 ? "typed" : row.value)));
+    fireEvent.blur(number(place));
+    expect(onChange.mock.lastCall![0](after)).toEqual(after.map((row, i) => (i === place - 1 ? { ...row, value: "typed" } : row)));
+  });
+
+  it("does not hand unsaved typing to a different row that has taken the place of its own", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(editor([ca, kr], onChange));
+    fireEvent.change(number(2), { target: { value: "typed" } });
+    rerender(editor([ca, us], onChange));
+    expect([number(1).value, number(2).value]).toEqual(["1", "3"]);
+    fireEvent.blur(number(2));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the focus and the typing in one of two empty rows while its first cell is saved and changed", () => {
+    const empty: Row = { label: "", value: "" };
+    const { rerender } = render(editor([empty, empty], () => {}));
+    const first = number(1);
+    first.focus();
+    fireEvent.change(first, { target: { value: "2" } });
+    rerender(editor([{ label: "KR", value: "" }, empty], () => {}));
+    rerender(editor([{ label: "KR (home)", value: "" }, empty], () => {}));
+    expect(document.activeElement).toBe(number(1));
+    expect([number(1).value, number(2).value]).toEqual(["2", ""]);
+  });
 });

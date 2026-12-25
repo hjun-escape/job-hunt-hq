@@ -22,7 +22,7 @@ interface TextProps {
 }
 export function TextField({ label, value, onCommit, placeholder, type = "text", disabled }: TextProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ stored: value, save: (text) => onCommit(text) });
+  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id}>
       <input
@@ -63,7 +63,7 @@ interface TextAreaProps {
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ stored: value, save: (text) => onCommit(text) });
+  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (text) => onCommit(text) });
   return (
     <Field label={label} htmlFor={id}>
       <textarea
@@ -92,6 +92,7 @@ const toNumber = (text: string): number | null => (text.trim() === "" ? null : N
 export function NumberField({ label, value, onCommit, min, max, step, disabled }: NumberProps) {
   const id = useId();
   const { draft, edit, commit } = useDraft({
+    name: label,
     stored: value == null ? "" : String(value),
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
     save: (text) => {
@@ -144,7 +145,7 @@ const INPUT_DATE = /^\d{4,}-\d\d-\d\d$/;
 /** Saves on every change, since picking a date with the mouse never blurs the input. */
 export function DateField({ label, value, onCommit, disabled }: DateProps) {
   const id = useId();
-  const { draft, edit, commit } = useDraft({ stored: value, save: (date) => onCommit(date) });
+  const { draft, edit, commit } = useDraft({ name: label, stored: value, save: (date) => onCommit(date) });
   return (
     <Field label={label} htmlFor={id}>
       <input id={id} type="date" value={INPUT_DATE.test(draft) ? draft : ""} disabled={disabled} onChange={(e) => { edit(e.target.value); commit(); }} />

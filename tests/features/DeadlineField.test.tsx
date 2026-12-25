@@ -95,4 +95,17 @@ describe("DeadlineField while a save is on its way", () => {
     await f.land(1);
     expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["", "America/Toronto", true]);
   });
+
+  it("follows the home time zone while there is no deadline", () => {
+    const field = (homeTz: string) => <DeadlineField value={undefined} homeTz={homeTz} onCommit={() => {}} />;
+    const { rerender } = render(field("America/Toronto"));
+    rerender(field("Asia/Seoul"));
+    expect((screen.getByLabelText("Deadline timezone") as HTMLSelectElement).value).toBe("Asia/Seoul");
+  });
+
+  it("goes back to an empty field in the home time zone when the deadline is removed elsewhere", () => {
+    const f = mount({ at: "2026-09-20T05:00:00.000Z", tz: "Asia/Seoul", dateOnly: false });
+    f.store(undefined);
+    expect([f.date().value, f.zone().value, f.only().checked]).toEqual(["", "America/Toronto", true]);
+  });
 });

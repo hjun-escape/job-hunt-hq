@@ -44,4 +44,14 @@ describe("ZonedTimeField", () => {
     fireEvent.change(screen.getByLabelText("Scheduled date and time"), { target: { value: "2026-10-01T09:00" } });
     expect(onCommit).toHaveBeenLastCalledWith({ at: "2026-10-01T00:00:00.000Z", tz: "Asia/Seoul" });
   });
+
+  it("follows the home time zone when there is no time, also after the time is removed elsewhere", () => {
+    const field = (value: ZonedInstant | undefined, homeTz: string) => <ZonedTimeField label="Scheduled" value={value} homeTz={homeTz} onCommit={() => {}} />;
+    const { rerender } = render(field({ at: "2026-10-01T05:00:00.000Z", tz: "Asia/Seoul" }, "America/Toronto"));
+    const zone = screen.getByLabelText("Scheduled timezone") as HTMLSelectElement;
+    rerender(field(undefined, "America/Toronto"));
+    expect(zone.value).toBe("America/Toronto");
+    rerender(field(undefined, "America/Vancouver"));
+    expect(zone.value).toBe("America/Vancouver");
+  });
 });

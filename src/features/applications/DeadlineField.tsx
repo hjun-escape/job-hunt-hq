@@ -13,6 +13,7 @@ interface Props {
 /** Date or date-time input plus a source timezone; stores UTC with the zone (spec §4 Timezones). */
 export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
   const { draft, edit, commit, replace } = useDraft({
+    name: "Deadline",
     stored: {
       date: value ? toLocalInputValue(value.at, value.tz, value.dateOnly ?? true) : "",
       tz: value?.tz ?? homeTz,
@@ -21,7 +22,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
     same: (a, b) => a.date === b.date && a.tz === b.tz && a.dateOnly === b.dateOnly,
     // A half-typed date counts as none, and nothing else is stored without a date: leave the chosen
     // zone and "Date only" as they are.
-    show: (stored, onScreen) => (stored.date ? stored : { ...onScreen, date: "" }),
+    afterSave: (stored, sent) => (stored.date ? stored : { ...sent, date: "" }),
     save: ({ date, tz, dateOnly }, previous) => {
       if (!date) return previous.date ? onCommit(undefined) : UNFINISHED;
       let deadline: Deadline;

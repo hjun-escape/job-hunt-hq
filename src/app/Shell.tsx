@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAppState } from "../store/context";
+import { DraftPlace } from "../ui/useDraft";
 import { navigate, useRoute } from "./router";
 import { NAV, PAGES } from "./routes";
 
@@ -37,7 +38,10 @@ export function Shell() {
         {!state.ready ? (
           <div className="boot">Connecting to storage…</div>
         ) : Page ? (
-          <Page parts={route.parts.slice(1)} query={route.query} />
+          // The address names the page and the record that is open on it.
+          <DraftPlace value={route.path}>
+            <Page parts={route.parts.slice(1)} query={route.query} />
+          </DraftPlace>
         ) : (
           <div className="empty">
             <h2>Nothing at {route.path}</h2>

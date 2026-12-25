@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { useLayoutEffect, type ComponentType, type ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateField, NumberField, TextArea, TextField } from "../../src/ui/fields";
+import { DraftPlace } from "../../src/ui/useDraft";
 
 interface FieldProps {
   label: string;
@@ -184,6 +185,61 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
       Object.defineProperty(HTMLInputElement.prototype, "value", real);
       Object.defineProperty(HTMLTextAreaElement.prototype, "value", realArea);
     }
+  });
+});
+
+describe("a field that leaves the screen and comes back while its save is on its way", () => {
+  function mountAt(place: string) {
+    const finish: ((ok: boolean) => void)[] = [];
+    const onCommit = vi.fn((_text: string) => new Promise<boolean>((resolve) => { finish.push(resolve); }));
+    const page = (on: string, shown: boolean, value: string) => <DraftPlace value={on}>{shown ? <TextField label="Team" value={value} onCommit={onCommit} /> : null}</DraftPlace>;
+    const { rerender } = render(page(place, true, "old"));
+    const input = () => screen.getByLabelText("Team") as HTMLInputElement;
+    const type = (value: string) => fireEvent.change(input(), { target: { value } });
+    return {
+      input, type, onCommit,
+      send: (value: string) => { type(value); fireEvent.blur(input()); },
+      leaveAndOpen: (on: string, value = "old") => { rerender(page(on, false, value)); rerender(page(on, true, value)); },
+      land: (n: number, on: string, stored: string) => act(async () => { rerender(page(on, true, stored)); finish[n](true); }),
+      fail: (n: number) => act(async () => { finish[n](false); }),
+    };
+  }
+
+  it("shows the newest text sent, and then what was stored", async () => {
+    const f = mountAt("/a");
+    f.send("one");
+    f.send("two ");
+    f.leaveAndOpen("/a");
+    expect(f.input().value).toBe("two ");
+    await f.land(0, "/a", "one");
+    expect(f.input().value).toBe("two ");
+    await f.land(1, "/a", "two");
+    expect(f.input().value).toBe("two");
+    expect(f.onCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes back to the stored text when the save fails, unless something newer was typed", async () => {
+    const f = mountAt("/a");
+    f.send("one");
+    f.leaveAndOpen("/a");
+    await f.fail(0);
+    expect(f.input().value).toBe("old");
+    f.send("two");
+    f.leaveAndOpen("/a");
+    f.type("two three");
+    await f.fail(1);
+    expect(f.input().value).toBe("two three");
+    f.leaveAndOpen("/a");
+    expect(f.input().value).toBe("old");
+  });
+
+  it("starts from storage in another place", async () => {
+    const f = mountAt("/a");
+    f.send("one");
+    f.leaveAndOpen("/b", "other");
+    expect(f.input().value).toBe("other");
+    await f.land(0, "/b", "other");
+    expect(f.input().value).toBe("other");
   });
 });
 
