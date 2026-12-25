@@ -233,6 +233,17 @@ it("\"Date only\" ticked right after a two-digit year keeps the date", () => {
   expect(box.shown()).toBe("2027-02-03T23:59");
 });
 
+// A two-digit year is saved when the person leaves the box, so between pressing the mouse button on
+// "Date only" and letting go. In Chrome the row then moved, and the tick was lost.
+it.each([
+  ["DeadlineField", <DeadlineField value={undefined} homeTz={HOME} onCommit={() => {}} />],
+  ["ZonedTimeField", <ZonedTimeField label="Scheduled" value={undefined} homeTz={HOME} onCommit={() => {}} />],
+])("%s keeps room for Clear while there is nothing to clear", (_name, field) => {
+  render(field);
+  expect(screen.getByText("Clear").style.visibility).toBe("hidden");
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+});
+
 describe("the other parts of a deadline and an interview time while the date is half typed", () => {
   const zoneBox = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
 

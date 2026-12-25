@@ -197,7 +197,7 @@ async function play(kind: Kind, seed: number) {
     else if (roll < 0.9) { if (!find("textarea")) await person("Enter", mine, true, () => { fireEvent.keyDown(input(), { key: "Enter" }); }); }
     else {
       const [select, only] = [find<HTMLSelectElement>("select"), find("[type=checkbox]")];
-      const clear = [...container.querySelectorAll("button")].find((button) => button.textContent === "Clear");
+      const clear = [...container.querySelectorAll("button")].find((button) => button.style.visibility === "visible");
       const which = pick([select, only, clear].filter((one) => !!one));
       if (which && which === select) {
         const zone = pick(ZONES.filter((other) => other !== mine.zone));

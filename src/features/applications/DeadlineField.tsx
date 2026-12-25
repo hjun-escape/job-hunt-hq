@@ -41,7 +41,8 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
           <input type="checkbox" checked={draft.dateOnly} disabled={disabled} onChange={(e) => setDateOnly(e.target.checked)} />
           Date only
         </label>
-        {value ? <button type="button" className="btn ghost" disabled={disabled} onClick={() => clear({ date: "", tz: "", dateOnly: true }, onCommit(undefined))}>Clear</button> : null}
+        {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
+        <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "", dateOnly: true }, onCommit(undefined))}>Clear</button>
       </div>
       {hint ? <span className="field-hint">{hint}</span> : null}
       {shown ? <span className="field-hint">{shown.home}{shown.source ? ` · source ${shown.source}` : ""}</span> : null}
