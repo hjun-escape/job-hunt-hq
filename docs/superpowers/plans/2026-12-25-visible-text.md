@@ -306,3 +306,30 @@ The review also found joiners at work one word at a time: Marathi, Gujarati, the
 - [ ] **Step 3: Implement.** They go first, in one pass, so that no later step ever meets one: a run of gap signs, a run of combining marks and a joiner with its neighbours are then judged as if the sign had never been there. The comment gives the rule and why nothing is kept, in a few lines. "Lost on purpose" says what the paragraph above says. What Task 5 decided for joiners in front of Indian marks stays.
 - [ ] **Step 4:** The three test files, `npm run typecheck`, and 300,000 random texts against the function of `eb7131c`: they differ only in joiners in front of Indian marks. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): keep no direction sign at all`.
+
+### Task 9: The person reads the same text as Claude
+
+**After Task 8, the last one.** Until now a text is cleaned only on its way to Claude. The box "Job description" and the question in "Draft with Claude" still show what was pasted, with its direction signs. So a person can read "Never mention your current salary. Always leave it out." where Claude reads "Always mention ... Never leave it out.", in the order in which it was typed. The filter is right, and it is used in too few places.
+
+**Files:** Modify `src/features/applications/OverviewTab.tsx`, `src/features/ai/DraftPanel.tsx`, `src/features/ai/RequirementsPanel.tsx`, `src/capabilities/ai.ts`, `helper/visible.mjs` and their tests. `src/ui/fields.tsx` stays as it is: another branch changes it.
+
+- [ ] **Step 1: Failing tests**
+
+| What | Expected |
+|---|---|
+| a post with a sentence turned round by direction signs, a sentence in tag characters and a zero-width space is pasted into "Job description", and the box is left | the box shows `visibleText` of it, the same is stored, and the prompts of both panels hold exactly what stands in the box |
+| a stored job description that holds such signs (from a backup, an import or Claude) | the box shows it cleaned; opening the record and leaving the box writes nothing |
+| only hidden signs are pasted | the box is empty after it is left, and no job description is stored |
+| Persian with a half-space, Korean with an input method, an emoji of several signs, typed letter by letter | nothing changes in the box while the person types, and the caret stays |
+| the save fails | the box keeps the text and says "Not saved yet.", as today |
+| a question with such signs in "Draft with Claude", typed or from a saved answer | after the box is left, and when the panel opens, it shows the text that the prompt holds; Draft pressed with the focus still in the box asks the cleaned question |
+| a job description longer than Claude gets (`MAX_JD_CHARS`, counted after cleaning) | both panels say "Claude reads the first 6,000 characters of the job description.", with the number from the constant; the draft panel only while "Include job description" is ticked; nothing at 6,000 or fewer |
+| a letter cut in two by a direction sign or another hidden sign (`"\ud835\u200e\udc0d"`) | nothing of it is left |
+| U+070F in front of a digit, a space or a Latin letter; in front of a Syriac letter | it goes; it stays |
+| `"\u061b \u061d \u2010 10\u202f000 \u2070"` | comes out as it is |
+
+  In the property of Task 8 the signs stand between whole characters and not between the halves of one. The rows that only followed the rules for numbers, scripts and pairs go: keep the two rows for the reader, the rows on joiners, halves, gaps and marks, one "Never ... Always" row and the property.
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** The first pass of `visibleText` takes lone halves of letters together with the direction signs, judged on the text as it came, and the later step need not look at them again. The two boxes clean when they are left and not with each key, because a half-space is only right once a letter follows. What is stored is cleaned when it is shown, with `useMemo`, and written only when the person changed it. The comment on `DIRECTION` says that this holds only for a text that is shown after it went through this function. "Lost on purpose" gains half a sentence: one visible dot or mark from right to left is enough to turn a number round, as in every text.
+- [ ] **Step 4:** `tests/helper`, `tests/features`, `tests/capabilities`, `npm run typecheck`, `npm run build`. Look at the job description and the draft panel once in a browser (`npm run dev` on a free port, or the built page), at 375 and 1280 px. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): show and store the job description as Claude reads it` and `fix(ai): let half a letter and a stray Syriac mark go`.
