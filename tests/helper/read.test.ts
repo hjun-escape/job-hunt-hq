@@ -882,6 +882,8 @@ describe("htmlToText", () => {
       [`<${drawing}><${drawing}/></${drawing}><p>Requirements</p>`, "Requirements"],
       [`<${drawing}><${tag}>a</${tag}></${drawing}>Requirements`, "Requirements"],
       [`<${drawing}></${drawing}></${drawing}><${drawing}><${tag}/></${drawing}>Requirements`, "Requirements"],
+      // The end of the drawing would also end the tag. So only words before that end show that the tag has ended itself.
+      [`<${drawing}><${tag}/><g>a</g></${drawing}>Requirements`, "aRequirements"],
     ]);
     // The page of jsdom runs no scripts, so there a noscript holds tags like any other.
     if (tag === "noscript") return;
@@ -1004,6 +1006,8 @@ describe("the text of a stranger", () => {
   const markup = [
     "<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>", "&amp", "&noti",
     "<template>", "<template></template>", "<title>", "<title></title>", "<title></iframe>",
+    // Words on lines of their own, as in every post. Without them hardly anything is written.
+    "<p>a</p>",
     // Here everything stands in everything, and the last one ends nothing.
     "<svg></math>", "<svg><title>", "<svg><g><p>", "<math><style></svg>",
   ];
