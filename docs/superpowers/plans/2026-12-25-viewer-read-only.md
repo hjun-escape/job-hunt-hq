@@ -53,3 +53,24 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 4: Documents.** README, "Sharing": people the page is shared with can look at everything except the private pages, and change nothing; to let somebody change records, make them an Editor, who then sees the private pages too; a copy that was put online before this change keeps the old rule until it is put online again together with the new `capabilities.json`. Say plainly that until then everybody who can open it can change and delete its applications, companies, interviews, prep items and settings. The design document gets the same in its own words.
 - [ ] **Step 5:** Run `tests/app`, `tests/store`, `tests/features`, `tests/capabilities`, then the whole suite in two halves, `npm run typecheck` and `npm run build`. Expected: PASS.
 - [ ] **Step 6: Commit** `fix(sharing): let viewers look at a shared tracker without changing it`.
+
+### Task 2: A viewer reads everything, and sees why nothing can be changed
+
+**After Task 1.** Its review found that switched-off text boxes cannot be reached with the keyboard: Tab passes over them, so whatever lies below the last visible row of the notes or the job description cannot be read that way. And an open record covers the line that explains why nothing can be changed, while its fields look usable.
+
+**Files:** Modify `src/ui/fields.tsx` (`TextField`, `TextArea`), `src/ui/Drawer.tsx`, `src/app/Shell.tsx`, `src/styles/app.css`, `src/features/applications/KanbanBoard.tsx`, the empty texts of `CompaniesPage.tsx`, `InterviewsPage.tsx`, `InterviewsTab.tsx`, `README.md`, `tests/app/viewer.test.tsx`, `tests/store/repository.test.ts`, the test of the fields.
+
+**Interfaces:** the props stay as they are. `disabled` on `TextField`, `UrlField` and `TextArea` now means: the box can be reached, scrolled and copied from, and takes no change. All other fields stay switched off, because they show their whole value.
+
+- [ ] **Step 1: Failing tests**
+  - `TextField`, `UrlField` and `TextArea` with `disabled`: the box has `readOnly` and not `disabled`, Tab reaches it, and a change event, Enter and leaving it call neither `onCommit` nor leave a draft behind.
+  - The walk through the app counts such a box as off, and expects no `textarea` of a viewer to be `disabled`. A box that is neither fails it, as today.
+  - A viewer opens an application, a company, an interview and a prep item by its address: inside the drawer stands `You can look at this tracker but not change it. Only its owner and Editors can.` An editor whose storage failed reads the line about storage there. An editor with working storage reads neither, and the drawer is as it was.
+  - An empty column of the board says "Drop here" to an editor and nothing to a viewer. No empty text asks a viewer to add something.
+  - The test that presses every control also presses `[role="button"]`, `[contenteditable]`, `a[href]`, `tr[tabindex]` and `article[tabindex]`, without a list of names: nothing is written.
+  - The own fields of a new `Repository` are exactly the known ones, so that a method written as a field is caught as well.
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** One small component says why nothing can be changed. It reads the state, and `Shell` and `Drawer` both show it. Boxes that take no change get a muted look with the colours that exist: `input`, `select` and `textarea` when `:disabled`, and `input` and `textarea` with `[readonly]`, in one rule. The text keeps the contrast of normal text, because it is there to be read.
+- [ ] **Step 4: README.** The part about a copy that is already online says in steps what to do: get the new version, run `npm run build`, ask Claude to put it online under the same link as before (a new link would be a second, empty tracker, and the old one would stay open to changes), with what stands in `capabilities.json`. Until that is done, sharing can be turned off. "It is the one with the path" becomes "The rule is the one with the path".
+- [ ] **Step 5:** `tests/app`, `tests/ui`, `tests/store`, `tests/features`, then the whole suite in two halves, `npm run typecheck`, `npm run build`. Expected: PASS.
+- [ ] **Step 6: Commit** `fix(sharing): let viewers read long texts with the keyboard, and say why nothing can be changed`.
