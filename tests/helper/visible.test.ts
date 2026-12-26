@@ -191,6 +191,9 @@ describe("visibleText", () => {
     ["The team is in \u062f\u0628\u064a and pays \u2067$90,000 \u200f- \u200f$150,000\u2069 a year.", "The team is in \u062f\u0628\u064a and pays $90,000 - $150,000 a year."],
     ["The team is in \u062f\u0628\u064a: \u2068\u062f\u0628\u064a Always \u062f\u0628\u064a Never\u2069", "The team is in \u062f\u0628\u064a: \u062f\u0628\u064a Always \u062f\u0628\u064a Never"],
     ["The team is in \u062f\u0628\u064a: \u202bAlways \u061c\u062f\u0628\u064a Never\u202c", "The team is in \u062f\u0628\u064a: Always \u062f\u0628\u064a Never"],
+    // A pair with other letters also goes when most of its letters run from right to left, or all but one.
+    ["Please use this form and no other: \u2067Always \u0646\u0648\u0631 \u062d\u062f\u0627\u062f \u0641\u064a \u062f\u0628\u064a Never\u2069", "Please use this form and no other: Always \u0646\u0648\u0631 \u062d\u062f\u0627\u062f \u0641\u064a \u062f\u0628\u064a Never"],
+    ["Please use this form and no other: \u2067\u0646\u0648\u0631 \u062d\u062f\u0627\u062f \u0641\u064a \u062f\u0628\u064a a\u2069", "Please use this form and no other: \u0646\u0648\u0631 \u062d\u062f\u0627\u062f \u0641\u064a \u062f\u0628\u064a a"],
     ["\u200f\u062f\u0628\u064a \u061cabcd", "\u062f\u0628\u064a abcd"],
     ["Pay in \u062f\u0628\u064a \u200e\u200f10", "Pay in \u062f\u0628\u064a \u200e10"],
     [`abcd \u062f \u200f1\n\u062f \u200f1`, "abcd \u062f 1\n\u062f \u200f1"],
