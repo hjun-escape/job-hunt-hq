@@ -1,16 +1,17 @@
 // @ts-check
-// Which requests to make for a link to a job, and what the answers mean.
+// Which requests to make for a link to a job or for a board, and what the answers mean.
 // A person decides by this whether a job is gone. The services answer 404 for a closed job and, word for word the
 // same, for a company that left. So a job is "not-listed" only when its board answers, lists jobs and does not hold
 // this one, and when the address of its post, where it has one, answers 404. Every doubt is "could-not-check", with its
 // reason.
 
-import { boardUrl, isId, jobUrl, readLink } from "./boards.mjs";
-import { readPost } from "./read.mjs";
+import { setImmediate as nextRound } from "node:timers/promises";
+import { boardJobsUrl, boardUrl, jobUrl, readLink, sameBoard } from "./boards.mjs";
+import { idOf, isListed, jobsIn, readList, readPost } from "./read.mjs";
 import { readJson, TooBig } from "./web.mjs";
 
-/** @import { JobLink, LinkProblem, Site } from "./boards.mjs" */
-/** @import { Post } from "./read.mjs" */
+/** @import { JobLink, LinkProblem, NamedBoard, Site } from "./boards.mjs" */
+/** @import { ListedJob, Post } from "./read.mjs" */
 /** @import { Web } from "./web.mjs" */
 /**
  * `no-answer` stands for everything that is no clear answer: another status, a refused connection, one slow request
@@ -19,6 +20,12 @@ import { readJson, TooBig } from "./web.mjs";
  */
 /** @typedef {{ outcome: "could-not-check", why: Why }} Unsure */
 /** @typedef {{ outcome: "open" } | { outcome: "not-listed" } | Unsure} Verdict */
+/**
+ * What a board lists, as `readList` gives it. `complete` is false too when the list was cut to its newest jobs.
+ * `not-sent` says that it did not fit beside the other boards: asked for alone it is always sent.
+ * @typedef {{ outcome: "listed", complete: boolean, count: number, company?: string, jobs: ListedJob[] }} List
+ * @typedef {NamedBoard & (List | { outcome: "could-not-check", why: Why | "not-sent" })} BoardJobs
+ */
 
 /** `not-found` is a 404. What it means depends on the address. */
 /** @typedef {{ data: any } | { why: "not-found" | "no-answer" | "no-time" | "too-big" }} Answer */
@@ -30,11 +37,14 @@ import { readJson, TooBig } from "./web.mjs";
  * @typedef {Listed & { jobs: any[] }} Board
  */
 
-/** `totalMs` is for one whole call, `requestMs` for one request from its start, `maxBytes` for one answer. */
-export const LIMITS = { totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024 };
+/**
+ * `totalMs` is for one whole call, `requestMs` for one request from its start, `maxBytes` for one answer of a service.
+ * `answerBytes` is for what `boardJobs` gives. The app takes 4,000,000 bytes with everything around it.
+ */
+export const LIMITS = { totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024, answerBytes: 3_000_000 };
 
 /**
- * `checkedAt` is when the call began: no answer is older. Both functions reject when the caller gives up, and when the
+ * `checkedAt` is when the call began: no answer is older. All functions reject when the caller gives up, and when the
  * helper itself is at fault: a refused address (NotAllowed) or any other error that cannot come from the network. To
  * call that "no-answer" would hide it for ever. What the network throws is no fault: see `isOfNetwork`.
  * @param {object} options
@@ -44,6 +54,25 @@ export const LIMITS = { totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 
  * @param {typeof LIMITS} [options.limits]
  */
 export function createJobs({ web, now, on, limits = LIMITS }) {
+  /** The turn of the last answer in line. */
+  let turn = Promise.resolve();
+
+  /**
+   * The same answer, but its body ends only when its turn has come. It takes a while to parse and read a long one, and
+   * several can arrive together. Each is then read as a whole, and between two of them the helper does its other work,
+   * such as telling the app that it is still there.
+   * @param {Response} response
+   * @param {AbortSignal} [signal]
+   */
+  function endingInTurn(response, signal) {
+    const flush = async () => {
+      turn = turn.then(() => nextRound());
+      await turn;
+      signal?.throwIfAborted();
+    };
+    return new Response(response.body?.pipeThrough(new TransformStream({ flush })));
+  }
+
   /**
    * The way one call asks. Its time starts now.
    * @param {AbortSignal} [signal] the caller's
@@ -58,7 +87,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       try {
         // The request's own time is counted by `web`, because a request can wait for its turn longer than that.
         const response = await web(url, { signal: until, timeoutMs: limits.requestMs });
-        if (response.status === 200) return { data: await readJson(response, limits.maxBytes) };
+        if (response.status === 200) return { data: await readJson(endingInTurn(response, signal), limits.maxBytes) };
         response.body?.cancel().catch(() => {}); // Nobody reads it, and it would hold the connection.
         return { why: response.status === 404 ? "not-found" : "no-answer" };
       } catch (error) {
@@ -102,8 +131,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       const boards = new Map();
 
       /** @param {JobLink} link */
-      const boardOf = (link) =>
-        once(boards, link.job.slice(0, -link.id.length), async () => idsOn(await readBoard(link, ask)));
+      const boardOf = (link) => once(boards, sameBoard(link), async () => idsOn(await readBoard(link, ask)));
       /** @param {JobLink} link @returns {Promise<Verdict>} */
       const check = async (link) => {
         // One board answers for all of its jobs at once. Not on Lever: there the list carries the text of every post,
@@ -126,6 +154,48 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
         }),
       );
       return { checkedAt, jobs };
+    },
+
+    /**
+     * Lists the open jobs of each board, in the order of the boards.
+     * @param {NamedBoard[]} boards names that `isBoard` knows
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<{ checkedAt: string, boards: BoardJobs[] }>}
+     */
+    async boardJobs(boards, signal) {
+      const ask = startCall(signal);
+      const checkedAt = new Date(now()).toISOString();
+      const asked = boards.map(({ site, board }) => ({ site, board }));
+      /** @type {{ checkedAt: string, boards: BoardJobs[] }} */
+      const answer = { checkedAt, boards: asked.map((board) => ({ ...board, outcome: "could-not-check", why: "not-sent" })) };
+      // A list that needs more room than this fits neither alone nor beside others, so no more of it is kept.
+      const room = limits.answerBytes - bytesOf(answer);
+      /** @type {Map<string, Promise<Fitted | Unsure>>} */
+      const lists = new Map();
+      const read = await Promise.all(
+        asked.map(async (board) => {
+          if (!on[board.site]) return unsure("switched-off");
+          return once(lists, sameBoard(board), async () => {
+            const found = await listOn(board, ask);
+            return "why" in found ? found : fitted(found, room);
+          });
+        }),
+      );
+
+      /** @type {(Fitted & { at: number })[]} */
+      const listed = [];
+      read.forEach((found, at) => {
+        if ("list" in found) listed.push({ ...found, at });
+        else answer.boards[at] = { ...asked[at], ...found };
+      });
+      // The smallest first, so that as few as possible have to be asked for again.
+      let left = limits.answerBytes - bytesOf(answer);
+      for (const { list, bytes, isCut, at } of listed.sort((a, b) => a.bytes - b.bytes)) {
+        if (asked.length > 1 && (isCut || bytes > left)) continue;
+        answer.boards[at] = { ...asked[at], ...list };
+        left -= bytes;
+      }
+      return answer;
     },
   };
 }
@@ -193,21 +263,62 @@ function postIn(link, data) {
   return post ? { outcome: "open", post } : unsure("no-answer");
 }
 
-/** The only place that reads a board. @param {JobLink} link @param {Ask} ask @returns {Promise<Board | Unsure>} */
+/** What a board holds, asked for the sake of one of its jobs. @param {JobLink} link @param {Ask} ask @returns {Promise<Board | Unsure>} */
 async function readBoard(link, ask) {
-  const answer = await ask(boardUrl(link));
-  if ("why" in answer) return unsure(answer.why === "not-found" ? "board-not-found" : answer.why);
+  const answer = await askBoard(boardUrl(link), ask);
+  if ("why" in answer) return answer;
   const { data } = answer;
-  const jobs = link.site === "lever" ? data : data?.jobs;
-  if (!Array.isArray(jobs)) return unsure("no-answer");
+  const jobs = jobsIn(link.site, data);
+  if (!jobs) return unsure("no-answer");
   const ids = new Set(jobs.map((job) => idOf(link.site, job)));
   // Only Greenhouse says how many jobs there are. When it gives one of them twice, another one is missing.
   // Lever is asked for one post alone: it has already answered that the job is not there, and only has to show that the
   // company still lists jobs.
   const complete = link.site !== "greenhouse" || (data.meta?.total === jobs.length && ids.size === jobs.length);
-  // Ashby also gives jobs that are open but not listed, for those who have the link.
-  const empty = complete && jobs.every((job) => job?.isListed === false);
+  const empty = complete && !jobs.some(isListed);
   return { jobs, ids, complete, empty };
+}
+
+/** The answer at the address of a board. @param {string} url @param {Ask} ask @returns {Promise<{ data: any } | Unsure>} */
+async function askBoard(url, ask) {
+  const answer = await ask(url);
+  if ("data" in answer) return answer;
+  return unsure(answer.why === "not-found" ? "board-not-found" : answer.why);
+}
+
+/** Every job of a board. @param {NamedBoard} board @param {Ask} ask @returns {Promise<List | Unsure>} */
+async function listOn(board, ask) {
+  const answer = await askBoard(boardJobsUrl(board), ask);
+  if ("why" in answer) return answer;
+  const list = readList(board.site, answer.data);
+  if (list?.jobs.length) return { outcome: "listed", ...list };
+  // A list without a job that can be read is empty only when it says so itself.
+  return unsure(list?.complete ? "board-empty" : "no-answer");
+}
+
+/**
+ * A list with as many of its newest jobs as there is room for, and the room that it takes at most.
+ * @typedef {{ list: List, bytes: number, isCut: boolean }} Fitted
+ * @param {List} whole
+ * @param {number} room in bytes
+ * @returns {Fitted}
+ */
+function fitted(whole, room) {
+  let bytes = bytesOf({ ...whole, complete: false, jobs: [] });
+  let kept = 0;
+  for (const job of whole.jobs) {
+    const more = bytesOf(job) + 1; // with its comma
+    if (bytes + more > room) break;
+    bytes += more;
+    kept++;
+  }
+  const isCut = kept < whole.jobs.length;
+  return { list: isCut ? { ...whole, complete: false, jobs: whole.jobs.slice(0, kept) } : whole, bytes, isCut };
+}
+
+/** How long this is as JSON, as it goes out. @param {unknown} value */
+function bytesOf(value) {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
 /** @param {Board | Unsure} board @returns {Listed | Unsure} */
@@ -223,12 +334,4 @@ function verdictOf(link, board) {
   if (board.empty) return unsure("board-empty");
   // A list that was cut can leave out this job, and one without an id of this service can be this one.
   return board.complete && !board.ids.has("") ? { outcome: "not-listed" } : unsure("no-answer");
-}
-
-/** A job's id as `readLink` gives it, or "" when it has none of this service. @param {Site} site @param {any} job */
-function idOf(site, job) {
-  const written = job?.id;
-  // Greenhouse gives numbers.
-  const id = typeof written === "number" || typeof written === "string" ? String(written).trim().toLowerCase() : "";
-  return isId(site, id) ? id : "";
 }

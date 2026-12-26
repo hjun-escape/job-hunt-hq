@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { boardUrl, isId, jobUrl, readLink, type JobLink } from "../../helper/boards.mjs";
+import { boardJobsUrl, boardUrl, isBoard, isId, jobUrl, readLink, type JobLink } from "../../helper/boards.mjs";
 // The form filling skill and the tracker page run the same rows. A row is never changed to suit one program.
 import examples from "../job-links.json";
 
@@ -23,7 +23,7 @@ describe("the shared examples", () => {
     expect(links.length).toBeGreaterThan(0);
     expect(links).toHaveLength(rows.filter(({ problem }) => !problem).length);
     for (const link of links) {
-      for (const address of [link.page, boardUrl(link), jobUrl(link) ?? link.page]) {
+      for (const address of [link.page, boardUrl(link), boardJobsUrl(link), jobUrl(link) ?? link.page]) {
         expect(new URL(address).href).toBe(address);
       }
     }
@@ -175,6 +175,22 @@ describe("isId", () => {
   });
 });
 
+describe("isBoard", () => {
+  it("takes the board of every link", () => {
+    const links = rows.map(({ link }) => readLink(link)).filter((read): read is JobLink => !("problem" in read));
+    for (const { site, board } of links) expect([site, board, isBoard(site, board)]).toEqual([site, board, true]);
+  });
+
+  it.each([
+    ["workday", "a"], ["constructor", "a"], ["toString", "a"], ["Ashby", "a"], ["", "a"], [undefined, "a"], [null, "a"], [["ashby"], "a"],
+    ["ashby", undefined], ["ashby", null], ["ashby", ["a"]], ["ashby", { a: 1 }], ["greenhouse", 5], ["ashby", ""], ["ashby", "%20"],
+    ["ashby", "../a"], ["ashby", ".."], ["ashby", "a/b"], ["ashby", "a?b"], ["ashby", "a#b"], ["ashby", "a b"], ["ashby", "a\n"],
+    ["ashby", "a%2Fb"], ["lever", "a".repeat(101)], ["greenhouse", "embed"], ["greenhouse", "a%20b"], ["greenhouse", "a.b"],
+  ])("%j with the name %j is no board", (site, board) => {
+    expect(isBoard(site, board)).toBe(false);
+  });
+});
+
 describe("Greenhouse's embed address", () => {
   it.each([
     ["for without token", "?for=cloverlegal", "no-job"],
@@ -216,4 +232,14 @@ it("builds the job boards' addresses", () => {
     `https://api.lever.co/v0/postings/OakLine/${U}`,
     "https://api.lever.co/v0/postings/OakLine?mode=json&limit=1",
   ]);
+});
+
+it("asks Lever for the whole list", () => {
+  expect(boardJobsUrl({ site: "lever", board: "OakLine" })).toBe("https://api.lever.co/v0/postings/OakLine?mode=json");
+});
+
+it("asks the others where their boards are asked for one job", () => {
+  for (const site of ["ashby", "greenhouse"] as const) {
+    expect(boardJobsUrl({ site, board: "fernway" })).toBe(boardUrl({ site, board: "fernway" }));
+  }
 });

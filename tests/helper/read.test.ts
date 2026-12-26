@@ -2,7 +2,7 @@
 // @ts-expect-error It brings no types.
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { htmlToText, oneLine, readPost } from "../../helper/read.mjs";
+import { htmlToText, oneLine, readList, readPost } from "../../helper/read.mjs";
 import { visibleText } from "../../helper/visible.mjs";
 import ashbyBoard from "./samples/ashby-board.json";
 import greenhousePost from "./samples/greenhouse-job.json";
@@ -247,6 +247,200 @@ describe("the places of a post", () => {
     expect(ashby(...around.map((town): [string, string | null] => [town, town && "Norway"]))).toMatchObject({
       places, countries: Array(50).fill("Norway"),
     });
+  });
+});
+
+/** The id of the nth job on Ashby or Lever. */
+const uuid = (n: number) => `0a1b2c3d-4e5f-4a6b-8c7d-${String(n).padStart(12, "0")}`;
+
+describe("readList", () => {
+  const OLD = "2026-11-02T09:00:00-05:00";
+  const NEW = "2026-12-20T09:00:00-05:00";
+  const CLOSES = "2027-01-15T23:59:00-05:00";
+  const [ashbyJob] = ashbyBoard.jobs;
+
+  /** A list of that service. Greenhouse says how many jobs there are. */
+  const answer = (site: "ashby" | "greenhouse" | "lever", jobs: unknown[], total: unknown = jobs.length) =>
+    site === "lever" ? jobs : { jobs, ...(site === "greenhouse" && { meta: { total } }) };
+  const greenhouse = (...jobs: object[]) =>
+    readList("greenhouse", answer("greenhouse", jobs.map((job, i) => ({ id: i + 1, title: `Job ${i + 1}`, ...job }))))!;
+
+  it("reads a list without the posts' texts", () => {
+    expect(readList("greenhouse", { meta: { total: 3 }, jobs: [
+      { id: 1, title: " Data\u202E Analyst ", company_name: "Clover Legal", location: { name: "Austin, TX" }, first_published: OLD, updated_at: NEW, absolute_url: "https://cloverlegal.example/jobs?gh_jid=1" },
+      { id: 2, title: "Counsel", location: { name: "Seoul, South Korea" }, first_published: NEW, application_deadline: CLOSES, absolute_url: "https://job-boards.greenhouse.io/cloverlegal/jobs/2" },
+    ] })).toEqual({ count: 2, complete: false, company: "Clover Legal", jobs: [
+      { id: "2", title: "Counsel", places: ["Seoul, South Korea"], countries: [null], postedAt: NEW, closesAt: CLOSES },
+      { id: "1", title: "Data Analyst", places: ["Austin, TX"], countries: [null], postedAt: OLD, ownPage: "https://cloverlegal.example/jobs?gh_jid=1" },
+    ] });
+  });
+
+  it("reads a list of Ashby and one of Lever", () => {
+    expect(readList("ashby", ashbyBoard)).toEqual({ count: 1, complete: true, jobs: [{
+      id: ashbyJob.id, title: "Product Manager", places: ["Toronto", "Remote, Canada"], countries: ["Canada", "Canada"],
+      postedAt: "2026-12-01T09:00:00.000+00:00",
+    }] });
+    expect(readList("lever", [leverPost])).toEqual({ count: 1, complete: true, jobs: [{
+      id: leverPost.id, title: "Platform Engineer", places: ["Berlin", "Lyon, France"], countries: ["DE", null],
+      postedAt: "2026-12-01T09:00:00.000Z",
+    }] });
+  });
+
+  it("gives each place with what the board says of it", () => {
+    expect(readList("lever", [{ ...leverPost, country: "DE", categories: { location: "Berlin", allLocations: ["Berlin", "Lyon, France", "London"] } }])!.jobs[0])
+      .toMatchObject({ places: ["Berlin", "Lyon, France", "London"], countries: ["DE", null, null] });
+  });
+
+  it("says of a job what its post says", () => {
+    for (const [site, job] of [["ashby", ashbyJob], ["greenhouse", greenhousePost], ["lever", leverPost]] as const) {
+      const { board, text, company, ...post } = readPost(site, job, "b")!;
+      const list = readList(site, answer(site, [job]))!;
+      expect(list.jobs[0]).toMatchObject(post);
+      expect(list.company).toBe(company);
+    }
+  });
+
+  it("does not look at the text of a post", () => {
+    const fields = ["content", "descriptionPlain", "descriptionHtml", "description", "lists", "additional", "additionalPlain"];
+    const silent = (job: object) => Object.defineProperties({ ...job }, Object.fromEntries(fields.map((name) => [name, {
+      get() {
+        throw new Error(`${name} was read`);
+      },
+    }])));
+    for (const [site, job] of [["ashby", ashbyJob], ["greenhouse", greenhousePost], ["lever", leverPost]] as const) {
+      expect(readList(site, answer(site, [silent(job)]))).toHaveProperty("jobs.length", 1);
+    }
+  });
+
+  it("takes the day a job came out, and never the one of its last edit", () => {
+    const { jobs } = greenhouse({ updated_at: NEW }, { first_published: OLD, updated_at: NEW });
+    expect(jobs.map(({ id, postedAt }) => [id, postedAt])).toEqual([["2", OLD], ["1", undefined]]);
+  });
+
+  it("puts the newest first by the time itself, and what has no time last, in the order of the board", () => {
+    const times = [undefined, "2026-12-20T09:00:00+09:00", "2026-12-20T01:00:00Z", "soon", "2026-12-20T01:00:00+00:00", "1969-01-01T00:00:00Z"];
+    expect(greenhouse(...times.map((first_published) => ({ first_published }))).jobs.map(({ id }) => id)).toEqual(["3", "5", "2", "6", "1", "4"]);
+  });
+
+  it("leaves out a time that cannot be read, and keeps its job", () => {
+    const bad = [null, 5, "", "soon", "2026-12-20", "2026-02-30T10:00:00Z", {}, [NEW]];
+    expect(greenhouse(...bad.map((first_published) => ({ first_published, application_deadline: first_published })))).toEqual({
+      count: 8, complete: true, jobs: bad.map((_, i) => ({ id: `${i + 1}`, title: `Job ${i + 1}`, places: [], countries: [] })),
+    });
+    for (const publishedAt of bad) {
+      expect(readList("ashby", { jobs: [{ id: uuid(1), title: "A", publishedAt }] })!.jobs).toEqual([{ id: uuid(1), title: "A", places: [], countries: [] }]);
+    }
+    for (const createdAt of [null, "1796115600000", NEW, NaN, Infinity, 1e300, -1e300, 8.64e15, {}, [5]]) {
+      expect(readList("lever", [{ id: uuid(1), text: "A", createdAt }])!.jobs).toEqual([{ id: uuid(1), title: "A", places: [], countries: [] }]);
+    }
+  });
+
+  it("does not count what Ashby does not list", () => {
+    const job = (n: number, isListed?: unknown) => ({ id: uuid(n), title: "A", isListed });
+    expect(readList("ashby", { jobs: [job(1, false), job(2, true), job(3), job(4, null), job(5, "false"), job(6, 0)] })).toMatchObject({
+      count: 5, complete: true, jobs: [2, 3, 4, 5, 6].map((n) => ({ id: uuid(n) })),
+    });
+    expect(readList("ashby", { jobs: [job(1, false)] })).toEqual({ count: 0, complete: true, jobs: [] });
+  });
+
+  // A job that is left out may be one that the person has saved. On a list that calls itself whole it would look closed.
+  it.each([
+    ["ashby", { id: uuid(2) }], ["ashby", { id: uuid(2), title: " \u200b" }], ["ashby", { title: "A" }], ["ashby", { id: "posting_1", title: "A" }],
+    ["ashby", null], ["ashby", 5], ["ashby", []], ["lever", { id: uuid(2), title: "A" }], ["lever", { id: 5, text: "A" }],
+    ["greenhouse", { id: uuid(2), title: "A" }], ["greenhouse", { id: 0, title: "A" }], ["greenhouse", { id: 2 }], ["greenhouse", "x"],
+  ] as const)("%s, %j: counts, is left out, and the list is not whole", (site, odd) => {
+    const good = { id: site === "greenhouse" ? 1 : uuid(1), title: "Counsel", text: "Counsel" };
+    expect(readList(site, answer(site, [odd, good]))).toEqual({
+      count: 2, complete: false, jobs: [{ id: `${good.id}`, title: "Counsel", places: [], countries: [] }],
+    });
+  });
+
+  it("gives a job once that stands there twice, and does not call that list whole", () => {
+    const twice = [{ id: 1, title: "Old", first_published: OLD }, { id: " 1 ", title: "New", first_published: NEW }];
+    expect(readList("greenhouse", answer("greenhouse", twice))).toMatchObject({ count: 2, complete: false, jobs: [{ id: "1", title: "New" }] });
+    const capitals = [{ id: uuid(1), text: "A" }, { id: uuid(1).toUpperCase(), text: "B" }];
+    expect(readList("lever", capitals)).toMatchObject({ count: 2, complete: false, jobs: [{ id: uuid(1), title: "A" }] });
+  });
+
+  it("believes a Greenhouse list only when it says how long it is", () => {
+    const at = (total: unknown) => readList("greenhouse", { jobs: [{ id: 1, title: "A" }], meta: { total } })!.complete;
+    expect([1, 2, 0, "1", null, undefined].map(at)).toEqual([true, false, false, false, false, false]);
+    for (const meta of [undefined, null, 5, "x", []]) expect(readList("greenhouse", { jobs: [{ id: 1, title: "A" }], meta })).toHaveProperty("complete", false);
+  });
+
+  it("takes the first name that a Greenhouse job gives for the company", () => {
+    expect(greenhouse({ company_name: 5 }, { company_name: "\u200b" }, { company_name: " Clover\nLegal " }, { company_name: "Fernway" })).toHaveProperty("company", "Clover Legal");
+    expect(greenhouse({})).not.toHaveProperty("company");
+    expect(readList("ashby", { jobs: [{ id: uuid(1), title: "A", company_name: "Fernway" }] })).not.toHaveProperty("company");
+  });
+
+  const page = (absolute_url: unknown) => greenhouse({ absolute_url }).jobs[0].ownPage;
+  it.each([
+    "https://cloverlegal.example/jobs?gh_jid=1", "http://cloverlegal.example/1", "https://notgreenhouse.io/1", "https://greenhouse.io.example/1",
+    `https://cloverlegal.example/${"a".repeat(1_972)}`,
+  ])("keeps the company's own page %j", (address) => expect(page(address)).toBe(address));
+
+  it.each([
+    "https://boards.greenhouse.io/cloverlegal/jobs/1", "https://job-boards.eu.greenhouse.io/cloverlegal/jobs/1", "https://Greenhouse.IO/1",
+    "https://boards.greenhouse.io./cloverlegal/jobs/1", "https://boards.greenhouse.io:443/1", "https://x@boards.greenhouse.io/1",
+    "https:\\\\boards.greenhouse.io\\1", "https://boards.gr\teenhouse.io/1",
+    "javascript:alert(1)", "data:text/html,x", "ftp://cloverlegal.example/1", "//cloverlegal.example/1", "cloverlegal.example", "https://", "", null, 5, {},
+    ["https://cloverlegal.example/1"], `https://cloverlegal.example/${"a".repeat(1_973)}`, `https://cloverlegal.example/${"\u{1f600}".repeat(200)}`,
+    `https://cloverlegal.example/${"../".repeat(700)}`,
+  ])("takes no page from %j", (address) => expect(page(address)).toBeUndefined());
+
+  it("writes a page as browsers do, so that it hides nothing", () => {
+    expect(page(` https://cloverlegal.example/서울\u202e${hide("one")}`)).toMatch(/^https:\/\/cloverlegal\.example\/%EC%84%9C%EC%9A%B8[!-~]*$/);
+  });
+
+  it("is null for what is no list of that service", () => {
+    for (const data of [null, undefined, 5, "x", {}, { jobs: {} }, { jobs: null }, { error: "x" }]) {
+      for (const site of ["ashby", "greenhouse", "lever"] as const) expect(readList(site, data)).toBeNull();
+    }
+    expect(readList("ashby", [ashbyJob])).toBeNull();
+    expect(readList("lever", { jobs: [leverPost] })).toBeNull();
+  });
+
+  it("survives fields of the wrong kind", () => {
+    for (const it of [null, 5, "x", [], {}, [null], [[]], { name: {} }]) {
+      const job = {
+        location: it, address: it, secondaryLocations: it, categories: it, country: { it }, company_name: { it }, publishedAt: it,
+        first_published: it, application_deadline: it, createdAt: { it }, absolute_url: it, content: it, lists: it,
+      };
+      for (const site of ["ashby", "greenhouse", "lever"] as const) {
+        const id = site === "greenhouse" ? 1 : uuid(1);
+        expect(readList(site, answer(site, [{ ...job, id, title: "A", text: "A" }]))).toMatchObject({ count: 1, complete: true, jobs: [{ id: `${id}`, title: "A" }] });
+        expect(readList(site, answer(site, [{ ...job, id: it, title: it, text: it }]))).toMatchObject({ count: 1, complete: false, jobs: [] });
+      }
+    }
+  });
+
+  it("gives a title and a place as one line of 300 characters, without what nobody can see", () => {
+    const hidden = `\u202e${hide("one")}`;
+    expect(greenhouse({ title: ` Data\n${hidden}\u2028 Analyst${hidden}`, location: { name: `Seoul${hidden}\r\nKorea` } }).jobs[0])
+      .toMatchObject({ title: "Data Analyst", places: ["Seoul Korea"] });
+    const long = `${"x".repeat(299)}\u{1f600}`;
+    expect(greenhouse({ title: long, location: { name: long } }).jobs[0]).toMatchObject({ title: "x".repeat(299), places: ["x".repeat(299)] });
+  });
+
+  it("reads 50,000 jobs of a list without end, and does not call it whole", () => {
+    const jobs = Array.from({ length: 50_001 }, (_, i) => ({ id: i + 1, title: `Job ${i + 1}` }));
+    const list = readList("greenhouse", answer("greenhouse", jobs))!;
+    expect([list.count, list.complete, list.jobs.length]).toEqual([50_001, false, 50_000]);
+    const whole = readList("greenhouse", answer("greenhouse", jobs.slice(1)))!;
+    expect([whole.count, whole.complete, whole.jobs.length]).toEqual([50_000, true, 50_000]);
+  });
+
+  it.each([
+    ["jobs with nothing in them", {}], ["nulls", null], ["short titles", { id: 1, title: "a" }],
+    ["dates", { id: 1, title: "a", first_published: NEW, application_deadline: NEW }],
+    ["hidden signs", { id: 1, title: "\u200b".repeat(300), company_name: "\u200b".repeat(300), location: { name: "\u200b".repeat(300) } }],
+    ["pages", { id: 1, title: "a", absolute_url: `https://cloverlegal.example/${"\u{1f600}".repeat(400)}` }],
+  ])("is quick with 5 MB of %s", (_, job) => {
+    const jobs = Array.from({ length: 5_000_000 / JSON.stringify(job).length }, (_, i) => job && ("id" in job ? { ...job, id: i + 1 } : { ...job }));
+    const started = performance.now();
+    readList("greenhouse", answer("greenhouse", jobs));
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 

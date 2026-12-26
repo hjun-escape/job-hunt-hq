@@ -10,6 +10,7 @@
  * `page` is the post's own page.
  * @typedef {{ site: Site, board: string, id: string, job: string, page: string }} JobLink
  */
+/** A board, by its name as it stands in a link. @typedef {{ site: Site, board: string }} NamedBoard */
 /** @typedef {"not-supported" | "linkedin" | "no-job" | "no-board" | "region"} LinkProblem */
 
 const LONGEST_LINK = 2000;
@@ -72,10 +73,17 @@ export function readLink(text) {
   if (!board || !id || !isBoard(site, board) || !isId(site, id)) return { problem: "no-job" };
 
   id = id.toLowerCase();
-  // Ashby and Greenhouse take a board's name in capitals or small letters. Lever does not.
-  const sameBoard = site === "lever" ? board : board.toLowerCase();
   const page = `https://${home}/${board}/${site === "greenhouse" ? "jobs/" : ""}${id}`;
-  return { site, board, id, job: `${site}/${sameBoard}/${id}`, page };
+  return { site, board, id, job: `${sameBoard({ site, board })}/${id}`, page };
+}
+
+/**
+ * Names the same board in the same way, however its link was written. Ashby and Greenhouse take a board's name in
+ * capitals or small letters. Lever does not.
+ * @param {NamedBoard} board
+ */
+export function sameBoard({ site, board }) {
+  return `${site}/${site === "lever" ? board : board.toLowerCase()}`;
 }
 
 /** Whether this text is an id of that service, as it stands in its links. @param {Site} site @param {string} id */
@@ -83,9 +91,15 @@ export function isId(site, id) {
   return RULES[site].id.test(id);
 }
 
-/** @param {Site} site @param {string} name */
-function isBoard(site, name) {
-  return RULES[site].board.test(name) && /[A-Za-z0-9]/.test(name.replaceAll("%20", ""));
+/**
+ * Whether this is the name of a board of that service, as it stands in its links. Both can be anything, because a
+ * program can ask for a board without a link.
+ * @param {unknown} site
+ * @param {unknown} name
+ */
+export function isBoard(site, name) {
+  if (typeof site !== "string" || !Object.hasOwn(RULES, site) || typeof name !== "string") return false;
+  return RULES[/** @type {Site} */ (site)].board.test(name) && /[A-Za-z0-9]/.test(name.replaceAll("%20", ""));
 }
 
 /**
@@ -111,9 +125,14 @@ export function jobUrl({ site, board, id }) {
   return null;
 }
 
-/** The address that shows what the board lists. For Lever one post is enough to see that it does. @param {JobLink} link */
+/** The address that shows what the board lists. For Lever one post is enough to see that it does. @param {NamedBoard} board */
 export function boardUrl({ site, board }) {
   if (site === "greenhouse") return `https://boards-api.greenhouse.io/v1/boards/${board}/jobs`;
   if (site === "lever") return `https://api.lever.co/v0/postings/${board}?mode=json&limit=1`;
   return `https://api.ashbyhq.com/posting-api/job-board/${board}`;
+}
+
+/** The address of all the jobs of a board. For Lever that is every post in full. @param {NamedBoard} board */
+export function boardJobsUrl({ site, board }) {
+  return site === "lever" ? `https://api.lever.co/v0/postings/${board}?mode=json` : boardUrl({ site, board });
 }

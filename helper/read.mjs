@@ -1,9 +1,10 @@
 // @ts-check
-// One post as a job board gives it, turned into plain fields.
+// One post or one list as a job board gives it, turned into plain fields.
 // The answer is written by strangers. A person reads it, Claude may read it, and the page fills a form with it.
 // So a field of the wrong kind counts as missing, and nothing goes over the same text again and again: a post made
 // of a million < must not keep the helper busy.
 
+import { isId } from "./boards.mjs";
 import { visibleText } from "./visible.mjs";
 
 /** @import { Site } from "./boards.mjs" */
@@ -15,7 +16,14 @@ import { visibleText } from "./visible.mjs";
  * @typedef {{ title: string, company?: string, board: string, places: string[], countries: (string | null)[],
  *             closesAt?: string, text: string, textCut?: true }} Post
  */
-/** @typedef {{ title: unknown, company?: unknown, closesAt?: unknown, text: string }} Fields */
+/**
+ * One job of a list, without its text. `places` and `countries` are those of its Post. `postedAt` is when it came out,
+ * with the board's own offset. `ownPage` is its address on the company's own site, which only Greenhouse gives.
+ * @typedef {{ id: string, title: string, places: string[], countries: (string | null)[],
+ *             postedAt?: string, closesAt?: string, ownPage?: string }} ListedJob
+ */
+/** `text` is made only for a post. It is most of what a board sends. */
+/** @typedef {{ title: unknown, company?: unknown, postedAt: unknown, closesAt?: unknown, page?: unknown, text: () => string }} Fields */
 /** One place as a board gives it. @typedef {{ name: unknown, country?: unknown }} Place */
 
 const LONGEST_LINE = 300;
@@ -24,27 +32,36 @@ const LONGEST_TEXT = 50_000;
 const MOST_PLACES = 50;
 /** A list of places is read up to here, because it can hold the same one a million times. */
 const MOST_LISTED = 1_000;
+/** A list of jobs is read up to here. A big board has several thousand. One made to hang the helper can have millions. */
+const MOST_JOBS = 50_000;
+const LONGEST_ADDRESS = 2_000;
 
 /** What each board calls its fields, seen in real answers. @type {Record<Site, (job: any) => Fields>} */
 const FIELDS = {
   greenhouse: (job) => ({
     title: job.title,
     company: job.company_name,
+    // Not `updated_at`, which changes with every edit.
+    postedAt: job.first_published,
     closesAt: job.application_deadline,
+    page: job.absolute_url,
     // The HTML is escaped once as a whole.
-    text: htmlToText(decode(textOf(job.content))),
+    text: () => htmlToText(decode(textOf(job.content))),
   }),
   ashby: (job) => ({
     title: job.title,
-    text: plainText(job.descriptionPlain),
+    postedAt: job.publishedAt,
+    text: () => plainText(job.descriptionPlain),
   }),
   lever: (job) => ({
     title: job.text,
-    text: joined("\n\n", [
-      plainText(job.descriptionPlain),
-      ...listOf(job.lists).map((list) => joined("\n", [oneLine(list?.text), htmlToText(textOf(list?.content))])),
-      plainText(job.additionalPlain),
-    ]),
+    postedAt: isoTime(job.createdAt),
+    text: () =>
+      joined("\n\n", [
+        plainText(job.descriptionPlain),
+        ...listOf(job.lists).map((list) => joined("\n", [oneLine(list?.text), htmlToText(textOf(list?.content))])),
+        plainText(job.additionalPlain),
+      ]),
   }),
 };
 
@@ -99,16 +116,99 @@ export function readPost(site, data, board) {
   if (!title) return null;
 
   const company = shortLine(fields.company);
-  const closesAt = textOf(fields.closesAt);
+  const closesAt = momentOf(fields.closesAt);
+  const text = fields.text();
   return {
     title,
     ...(company && { company }),
     board,
     ...placesOf(site, data),
-    ...(isMoment(closesAt) && { closesAt }),
-    text: cut(fields.text, LONGEST_TEXT),
-    ...(fields.text.length > LONGEST_TEXT && { textCut: true }),
+    ...(closesAt && { closesAt }),
+    text: cut(text, LONGEST_TEXT),
+    ...(text.length > LONGEST_TEXT && { textCut: true }),
   };
+}
+
+/**
+ * The jobs in a board's answer as they came, or null when it is no list of that service.
+ * @param {Site} site
+ * @param {any} data
+ * @returns {any[] | null}
+ */
+export function jobsIn(site, data) {
+  const jobs = site === "lever" ? data : data?.jobs;
+  return Array.isArray(jobs) ? jobs : null;
+}
+
+/** Whether the company lists this job. Ashby also gives those that are open only for who has their link. @param {any} job */
+export function isListed(job) {
+  return job?.isListed !== false;
+}
+
+/** A job's id as `readLink` gives it, or "" when it has none of this service. @param {Site} site @param {any} job */
+export function idOf(site, job) {
+  const written = job?.id;
+  // Greenhouse gives numbers.
+  const id = typeof written === "number" || typeof written === "string" ? String(written).trim().toLowerCase() : "";
+  return isId(site, id) ? id : "";
+}
+
+/**
+ * The jobs that a board lists, the newest first, without the posts' texts, or null when the answer is no list.
+ * `count` is how many the board lists. `complete` is true only when each of them stands in `jobs`: a person takes a job
+ * for closed when it is missing on a whole list. So a job without a title or an id, or one that stands there twice,
+ * counts, and the list is not whole. Neither is one of Greenhouse that says another number, nor one that was cut.
+ * @param {Site} site
+ * @param {unknown} data
+ * @returns {{ count: number, complete: boolean, company?: string, jobs: ListedJob[] } | null}
+ */
+export function readList(site, data) {
+  const listed = jobsIn(site, data)?.filter(isListed);
+  if (!listed) return null;
+  const newestFirst = listed
+    .slice(0, MOST_JOBS)
+    .map((job) => {
+      const fields = FIELDS[site](job ?? {});
+      const postedAt = momentOf(fields.postedAt);
+      const time = postedAt ? Date.parse(postedAt) : -Number.MAX_VALUE; // Nobody knows how old it is, so it stands last.
+      return { job, fields, postedAt, time };
+    })
+    .sort((a, b) => b.time - a.time);
+
+  let company = "";
+  /** @type {Map<string, ListedJob>} */
+  const jobs = new Map();
+  for (const { job, fields, postedAt } of newestFirst) {
+    company ||= shortLine(fields.company);
+    const id = idOf(site, job);
+    const title = shortLine(fields.title);
+    if (!id || !title || jobs.has(id)) continue;
+    const closesAt = momentOf(fields.closesAt);
+    const ownPage = ownPageOf(fields.page);
+    jobs.set(id, {
+      id,
+      title,
+      ...placesOf(site, job),
+      ...(postedAt && { postedAt }),
+      ...(closesAt && { closesAt }),
+      ...(ownPage && { ownPage }),
+    });
+  }
+  const count = listed.length;
+  const complete = jobs.size === count && (site !== "greenhouse" || /** @type {any} */ (data).meta?.total === count);
+  return { count, complete, ...(company && { company }), jobs: [...jobs.values()] };
+}
+
+/**
+ * The address of a job on the company's own site, as a browser writes it: then no sign in it is hidden.
+ * @param {unknown} value
+ */
+function ownPageOf(value) {
+  const written = textOf(value);
+  if (written.length > LONGEST_ADDRESS || !URL.canParse(written)) return "";
+  const { protocol, hostname, href } = new URL(written);
+  const isOwn = /^https?:$/.test(protocol) && !/(^|\.)greenhouse\.io\.?$/.test(hostname);
+  return isOwn && href.length <= LONGEST_ADDRESS ? href : "";
 }
 
 /** @param {unknown} value */
@@ -126,19 +226,27 @@ function joined(between, parts) {
   return parts.filter(Boolean).join(between);
 }
 
-/** A day with its time and offset. @param {string} text */
-function isMoment(text) {
+/** A day with its time and offset, as it is written, or "" when the field says none. @param {unknown} value */
+function momentOf(value) {
+  const text = textOf(value);
   const [, day] = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(text) ?? [];
-  if (!day || Number.isNaN(Date.parse(text))) return false;
+  if (!day || Number.isNaN(Date.parse(text))) return "";
   // Date.parse takes February 30 for March 2.
-  return new Date(`${day}T00:00Z`).toISOString().startsWith(day);
+  return new Date(`${day}T00:00Z`).toISOString().startsWith(day) ? text : "";
+}
+
+/** Milliseconds since 1970 as text, or "" when they are no time. @param {unknown} value */
+function isoTime(value) {
+  const time = new Date(typeof value === "number" ? value : NaN);
+  return Number.isNaN(time.getTime()) ? "" : time.toISOString();
 }
 
 // ---- Plain text ----
 
-/** A field as `visibleText` gives it. @param {unknown} value */
+/** A field as `visibleText` gives it. A long list has many that are missing, and they cost nothing. @param {unknown} value */
 function seen(value) {
-  return visibleText(textOf(value));
+  const text = textOf(value);
+  return text && visibleText(text);
 }
 
 /** The text of a field in one line, without what nobody can see. @param {unknown} value */
@@ -148,12 +256,17 @@ export function oneLine(value) {
 
 /** @param {unknown} value */
 function shortLine(value) {
-  return cut(oneLine(value), LONGEST_LINE);
+  return startOfLine(oneLine(value), LONGEST_LINE);
 }
 
 /** @param {unknown} value */
 function countryLine(value) {
-  return cut(oneLine(value), LONGEST_COUNTRY);
+  return startOfLine(oneLine(value), LONGEST_COUNTRY);
+}
+
+/** A line that is not cut needs no second look, and a list has thousands of them. @param {string} line @param {number} longest */
+function startOfLine(line, longest) {
+  return line.length > longest ? cut(line, longest) : line;
 }
 
 /**

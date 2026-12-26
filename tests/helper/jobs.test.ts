@@ -27,6 +27,13 @@ const BOARD: Record<Site, string> = {
   ashby: "https://api.ashbyhq.com/posting-api/job-board/sablemedia",
   lever: "https://api.lever.co/v0/postings/OakLine?mode=json&limit=1",
 };
+/** Where all the jobs of the same boards stand. */
+const LIST: Record<Site, string> = { ...BOARD, lever: "https://api.lever.co/v0/postings/OakLine?mode=json" };
+
+/** The same boards, as `boardJobs` takes them. */
+const GREENHOUSE = { site: "greenhouse", board: "cloverlegal" } as const;
+const ASHBY = { site: "ashby", board: "sablemedia" } as const;
+const LEVER = { site: "lever", board: "OakLine" } as const;
 
 /**
  * What stands at an address: a status, a body as text or as JSON, a whole response, "never" for no answer at all,
@@ -40,6 +47,7 @@ const ALL_OPEN: Record<string, Answer> = {
   [BOARD.ashby]: ashbyBoard,
   [POST.lever]: leverPost,
   [BOARD.lever]: [leverPost],
+  [LIST.lever]: [leverPost],
 };
 
 /** The address of every request, in order. */
@@ -86,6 +94,12 @@ const jobsWith = (
 const withAnswers = (site: Site, post: Answer, board: Answer) =>
   jobsWith({ ...(site !== "ashby" && { [POST[site]]: post }), [BOARD[site]]: board });
 const switchedOff = (site: Site) => jobsWith({}, { on: { ...ON, [site]: false } });
+/** Services that answer at once and services that never do. */
+const withLimits = (limits: Partial<typeof LIMITS>, how: Partial<Record<Site, "quick" | "never">>) => {
+  const silent = Object.entries(how).filter(([, speed]) => speed === "never").map(([site]) => site as Site);
+  const addresses = silent.flatMap((site) => [BOARD[site], LIST[site], ...(site === "ashby" ? [] : [POST[site]])]);
+  return jobsWith(Object.fromEntries(addresses.map((url) => [url, "never"])), { limits });
+};
 
 /** What `posting` and `stillOpen` say about the same link. */
 async function bothSay(jobs: ReturnType<typeof createJobs>, link: string) {
@@ -546,17 +560,10 @@ describe("a fault", () => {
 });
 
 it("has the limits that the design names", () => {
-  expect(LIMITS).toEqual({ totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024 });
+  expect(LIMITS).toEqual({ totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024, answerBytes: 3_000_000 });
 });
 
 describe("time and size", () => {
-  /** Services that answer at once and services that never do. */
-  const withLimits = (limits: Partial<typeof LIMITS>, how: Partial<Record<Site, "quick" | "never">>) => {
-    const silent = Object.entries(how).filter(([, speed]) => speed === "never").map(([site]) => site as Site);
-    const addresses = silent.flatMap((site) => [BOARD[site], ...(site === "ashby" ? [] : [POST[site]])]);
-    return jobsWith(Object.fromEntries(addresses.map((url) => [url, "never"])), { limits });
-  };
-
   // The tools always pass a signal. A call that misses its own time still says "no-time" once its request ends, after
   // 40 seconds here. So the test holds by its own limit of 5 seconds, and `requestMs` has to stay above that.
   it.each([
@@ -674,5 +681,240 @@ describe("a link that is not asked", () => {
     expect(await jobsWith().posting(link)).toEqual({ ...unsure(why), checkedAt: "2026-12-25T12:00:00.000Z" });
     expect((await jobsWith().stillOpen([link])).jobs).toEqual([unsure(why)]);
     expect(requests).toEqual([]);
+  });
+});
+
+describe("what boards list", () => {
+  const AT = "2026-12-25T12:00:00.000Z";
+  const withBoard = (site: Site, answer: Answer) => jobsWith({ [LIST[site]]: answer });
+  /** The bytes of an answer as it goes out. */
+  const size = (answer: unknown) => Buffer.byteLength(JSON.stringify(answer));
+  const uuid = (n: number) => `0a1b2c3d-4e5f-4a6b-8c7d-${String(n).padStart(12, "0")}`;
+
+  /** A list of Ashby with this many jobs, the newest one last. */
+  const manyJobs = (count: number, title = "Data Analyst") => ({
+    jobs: Array.from({ length: count }, (_, i) => ({
+      id: uuid(i), title: i === count - 1 ? "Newest" : `${title} ${i}`, location: "Toronto",
+      publishedAt: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString(),
+    })),
+  });
+  const ashbyAt = (board: string) => `https://api.ashbyhq.com/posting-api/job-board/${board}`;
+  const tenBoards = Array.from({ length: 10 }, (_, i) => ({ site: "ashby" as const, board: `sablemedia${i || ""}` }));
+  /** Ten boards on Ashby, each of them with this list. */
+  const withList = (list: Answer, limits?: Partial<typeof LIMITS>) =>
+    jobsWith(Object.fromEntries(tenBoards.map(({ board }) => [ashbyAt(board), list])), { limits });
+  const withJobs = (count: number) => withList(manyJobs(count));
+
+  it("gives the jobs of each board, in the order of the boards", async () => {
+    const greenhouse = { jobs: [greenhousePost], meta: { total: 1 } };
+    expect(await jobsWith({ [LIST.greenhouse]: greenhouse }).boardJobs([LEVER, ASHBY, GREENHOUSE])).toEqual({ checkedAt: AT, boards: [
+      { ...LEVER, outcome: "listed", complete: true, count: 1, jobs: [
+        { id: U, title: "Platform Engineer", places: ["Berlin", "Lyon, France"], countries: ["DE", null], postedAt: "2026-12-01T09:00:00.000Z" },
+      ] },
+      { ...ASHBY, outcome: "listed", complete: true, count: 1, jobs: [
+        { id: U, title: "Product Manager", places: ["Toronto", "Remote, Canada"], countries: ["Canada", "Canada"], postedAt: "2026-12-01T09:00:00.000+00:00" },
+      ] },
+      { ...GREENHOUSE, outcome: "listed", complete: true, count: 1, company: "Clover Legal", jobs: [
+        { id: "4012345", title: "Data Analyst", places: ["Seoul, South Korea"], countries: [null], postedAt: "2026-12-01T04:00:00-05:00", closesAt: "2026-12-28T02:45:00-05:00" },
+      ] },
+    ] });
+    expect(new Set(requests)).toEqual(new Set(Object.values(LIST)));
+    expect(requests).toHaveLength(3);
+  });
+
+  it.each([
+    [404, "board-not-found"], [500, "no-answer"], ["not JSON", "no-answer"], [{ error: "x" }, "no-answer"], [{ jobs: [] }, "board-empty"],
+  ])("a board that answers %j reads %s", async (answer, why) => {
+    expect((await withBoard("ashby", answer).boardJobs([ASHBY])).boards).toEqual([{ ...ASHBY, outcome: "could-not-check", why }]);
+  });
+
+  it.each([
+    ["greenhouse", { jobs: [], meta: { total: 0 } }, "board-empty"],
+    ["greenhouse", { jobs: [], meta: { total: 3 } }, "no-answer"], // it has jobs and gives none
+    ["greenhouse", { jobs: [] }, "no-answer"],
+    ["greenhouse", { jobs: { 0: { id: 1 } }, meta: { total: 1 } }, "no-answer"],
+    ["lever", [], "board-empty"],
+    ["lever", { ok: false, error: "Document not found" }, "no-answer"],
+    ["lever", [{}], "no-answer"], // nothing in it can be read
+    ["ashby", { jobs: [{ id: U, title: "A", isListed: false }] }, "board-empty"],
+    ["ashby", { jobs: [null, { id: "x", title: "A" }, { id: U }] }, "no-answer"],
+    ["ashby", null, "no-answer"],
+    ["ashby", "", "no-answer"],
+  ] as [Site, Answer, string][])("%s, %j: %s", async (site, answer, why) => {
+    const board = { greenhouse: GREENHOUSE, ashby: ASHBY, lever: LEVER }[site];
+    expect((await withBoard(site, answer).boardJobs([board])).boards).toEqual([{ ...board, ...unsure(why) }]);
+  });
+
+  it("gives what came of a list that is not whole", async () => {
+    const jobs = withBoard("greenhouse", { jobs: [{ id: 1, title: "Counsel" }], meta: { total: 9 } });
+    expect((await jobs.boardJobs([GREENHOUSE])).boards).toMatchObject([{ outcome: "listed", complete: false, count: 1, jobs: [{ id: "1" }] }]);
+  });
+
+  it("asks nothing of a service that is off, and still asks the others", async () => {
+    const { boards } = await switchedOff("lever").boardJobs([LEVER, ASHBY]);
+    expect(boards).toMatchObject([{ ...LEVER, ...unsure("switched-off") }, { ...ASHBY, outcome: "listed" }]);
+    expect(requests).toEqual([LIST.ashby]);
+  });
+
+  it("asks a board once that is named twice, and answers twice", async () => {
+    const capitals = { site: "ashby", board: "SableMedia" } as const;
+    const { boards } = await jobsWith().boardJobs([ASHBY, LEVER, capitals, ASHBY]);
+    expect(boards.map(({ site, board, outcome }) => [site, board, outcome])).toEqual([
+      ["ashby", "sablemedia", "listed"], ["lever", "OakLine", "listed"], ["ashby", "SableMedia", "listed"], ["ashby", "sablemedia", "listed"],
+    ]);
+    expect(boards[2]).toEqual({ ...boards[0], board: "SableMedia" });
+    expect(requests).toHaveLength(2);
+    // On Lever another name is another board.
+    const other = { site: "lever", board: "oakline" } as const;
+    expect((await jobsWith({ [LIST.lever.replace("OakLine", "oakline")]: 404 }).boardJobs([LEVER, other])).boards)
+      .toMatchObject([{ outcome: "listed" }, { ...other, ...unsure("board-not-found") }]);
+  });
+
+  it("answers no board with no board", async () => {
+    expect(await jobsWith().boardJobs([])).toEqual({ checkedAt: AT, boards: [] });
+  });
+
+  it("keeps what came when the time is up", async () => {
+    const { boards } = await withLimits({ totalMs: 50 }, { ashby: "quick", lever: "never" }).boardJobs([LEVER, ASHBY]);
+    expect(boards).toMatchObject([{ why: "no-time" }, { outcome: "listed" }]);
+  });
+
+  it("gives one request 40 seconds and everything together 90", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await jobsWith().boardJobs([LEVER, ASHBY, GREENHOUSE]);
+    expect(timesGiven).toEqual([40_000, 40_000, 40_000]);
+    expect(timeout.mock.calls).toEqual([[90_000]]);
+  });
+
+  it("says when a board is too big, and ends its request", async () => {
+    let ended = 0;
+    const endless = new ReadableStream({ pull: (body) => body.enqueue(new Uint8Array(50)), cancel: () => void ended++ });
+    const jobs = jobsWith({ [LIST.ashby]: new Response(endless), [LIST.lever]: [] }, { limits: { maxBytes: 100 } });
+    expect((await jobs.boardJobs([ASHBY, LEVER])).boards).toMatchObject([unsure("too-big"), unsure("board-empty")]);
+    await vi.waitFor(() => expect(ended).toBe(1));
+  });
+
+  it("stops with the caller, for the caller's own reason", async () => {
+    const reason = new Error("gone");
+    await expect(jobsWith().boardJobs([ASHBY], AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(requests).toEqual([]);
+    const stop = new AbortController();
+    const asked = withLimits({}, { lever: "never" }).boardJobs([ASHBY, LEVER], stop.signal);
+    setTimeout(() => stop.abort(reason), 20);
+    await expect(asked).rejects.toBe(reason);
+  });
+
+  it("reads no further board for a caller who gave up while they were read", async () => {
+    const reason = new Error("gone");
+    const stop = new AbortController();
+    const { parse } = JSON;
+    const read = vi.spyOn(JSON, "parse").mockImplementation((text) => {
+      stop.abort(reason);
+      return parse(text);
+    });
+    await expect(withJobs(1).boardJobs(tenBoards, stop.signal)).rejects.toBe(reason);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a fault of the helper to the caller as it is", async () => {
+    const fault = new NotAllowed("The helper does not ask this address.");
+    const jobs = createJobs({ web: async () => Promise.reject(fault), now: () => NOON, on: ON });
+    await expect(jobs.boardJobs([ASHBY])).rejects.toBe(fault);
+  });
+
+  // The helper has one thread, and the app takes one that does not answer for a while as lost.
+  it("reads one board after the other and lets other work in between, when all have answered at once", async () => {
+    let round = 0;
+    let next = setImmediate(function count() {
+      round++;
+      next = setImmediate(count);
+    });
+    const done: string[] = [];
+    vi.spyOn(JSON, "parse").mockImplementation((text) => {
+      done.push(`parse ${text} in ${round}`);
+      return { get jobs() {
+        done.push(`read ${text} in ${round}`);
+        return [];
+      } };
+    });
+    const texts = tenBoards.map(({ board }, i) => [ashbyAt(board), `${i}`]);
+    try {
+      await jobsWith(Object.fromEntries(texts)).boardJobs(tenBoards);
+    } finally {
+      clearImmediate(next);
+    }
+    const rounds = done.map((line) => Number(line.split(" in ")[1]));
+    expect(done.map((line) => line.split(" in ")[0])).toEqual(texts.flatMap(([, i]) => [`parse ${i}`, `read ${i}`]));
+    expect(new Set(rounds).size).toBe(10);
+  });
+
+  it("cuts one huge board to its newest jobs, and leaves out whole what does not fit beside others", async () => {
+    const alone = await withJobs(40_000).boardJobs([ASHBY]);
+    expect(size(alone)).toBeLessThan(3_000_000);
+    const [first] = alone.boards;
+    if (first.outcome !== "listed") throw new Error(first.why);
+    expect(first).toMatchObject({ complete: false, count: 40_000 });
+    expect(first.jobs[0].title).toBe("Newest");
+    const ten = await withJobs(4_000).boardJobs(tenBoards);
+    expect(size(ten)).toBeLessThan(3_000_000);
+    expect(new Set(ten.boards.map((b) => (b.outcome === "listed" ? "listed" : b.why)))).toEqual(new Set(["listed", "not-sent"]));
+    // Those that were sent are whole.
+    for (const board of ten.boards) if (board.outcome === "listed") expect(board).toMatchObject({ complete: true, count: 4_000, jobs: { length: 4_000 } });
+  });
+
+  // For each list that goes out, the count still holds the words "not-sent", whose place it took.
+  const SPARE = 50;
+
+  it("counts bytes and not letters, and leaves no room for one more job", async () => {
+    for (const title of ["Data Analyst", "데이터 분석가", "\"\\\" 👩‍💻"]) {
+      const list = manyJobs(100, title);
+      for (let answerBytes = 2_000; answerBytes < 2_300; answerBytes += 7) {
+        const answer = await withList(list, { answerBytes }).boardJobs([ASHBY]);
+        const [read] = answer.boards;
+        if (read.outcome !== "listed") throw new Error(read.why);
+        expect(read).toMatchObject({ complete: false, count: 100 });
+        const more = size({ id: uuid(0), title: `${title} 50`, places: ["Toronto"], countries: [null], postedAt: AT });
+        expect(size(answer)).toBeLessThan(answerBytes);
+        expect(size(answer) + more + SPARE).toBeGreaterThan(answerBytes);
+      }
+    }
+  });
+
+  it("does not cut a list that just fits, and says that it is whole", async () => {
+    const jobs = (limits?: Partial<typeof LIMITS>) => withList(manyJobs(20), limits);
+    const whole = await jobs().boardJobs([ASHBY]);
+    expect(whole.boards).toMatchObject([{ complete: true, jobs: { length: 20 } }]);
+    expect(await jobs({ answerBytes: size(whole) + SPARE }).boardJobs([ASHBY])).toEqual(whole);
+    expect((await jobs({ answerBytes: size(whole) }).boardJobs([ASHBY])).boards).toMatchObject([{ complete: false, count: 20, jobs: { length: 19 } }]);
+  });
+
+  it("always sends a board that is asked alone, and never cuts one beside others", async () => {
+    const answers = { [LIST.ashby]: manyJobs(20), [LIST.lever]: 404 };
+    const jobs = (answerBytes: number) => jobsWith(answers, { limits: { answerBytes } });
+    expect((await jobs(10).boardJobs([ASHBY])).boards).toEqual([{ ...ASHBY, outcome: "listed", complete: false, count: 20, jobs: [] }]);
+    expect((await jobs(1_000).boardJobs([ASHBY, LEVER])).boards).toEqual([{ ...ASHBY, ...unsure("not-sent") }, { ...LEVER, ...unsure("board-not-found") }]);
+  });
+
+  it("never goes over the limit with several boards, and leaves none out for which there is room", async () => {
+    const boards = tenBoards.map(({ site }, i) => ({ site, board: `${"a".repeat(98)}${i}` }));
+    const lists = Object.fromEntries(boards.map(({ board }) => [ashbyAt(board), manyJobs(5)]));
+    const { site, board, ...list } = (await jobsWith(lists).boardJobs(boards)).boards[0];
+    const sent = new Set<number>();
+    for (let answerBytes = 3_000; answerBytes < 13_000; answerBytes += 97) {
+      const answer = await jobsWith(lists, { limits: { answerBytes } }).boardJobs(boards);
+      const listed = answer.boards.filter(({ outcome }) => outcome === "listed");
+      sent.add(listed.length);
+      expect(size(answer)).toBeLessThan(answerBytes);
+      if (listed.length < 10) expect(size(answer) + size(list) + SPARE * (listed.length + 1)).toBeGreaterThan(answerBytes);
+    }
+    expect([...sent]).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it("makes room for as many boards as it can, so that few are asked again", async () => {
+    // The first one fits too, but then only one of the others would.
+    const lists = [40, 10, 5, 10].map((count, i) => [ashbyAt(tenBoards[i].board), manyJobs(count)]);
+    const { boards } = await jobsWith(Object.fromEntries(lists), { limits: { answerBytes: 9_000 } }).boardJobs(tenBoards.slice(0, 4));
+    expect(boards.map((board) => (board.outcome === "listed" ? board.count : board.why))).toEqual(["not-sent", 10, 5, 10]);
   });
 });
