@@ -58,7 +58,7 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 
 **After Task 1.** Its review found that switched-off text boxes cannot be reached with the keyboard: Tab passes over them, so whatever lies below the last visible row of the notes or the job description cannot be read that way. And an open record covers the line that explains why nothing can be changed, while its fields look usable.
 
-**Files:** Modify `src/ui/fields.tsx` (`TextField`, `TextArea`), `src/ui/Drawer.tsx`, `src/app/Shell.tsx`, `src/styles/app.css`, `src/features/applications/KanbanBoard.tsx`, the empty texts of `CompaniesPage.tsx`, `InterviewsPage.tsx`, `InterviewsTab.tsx`, `README.md`, `tests/app/viewer.test.tsx`, `tests/store/repository.test.ts`, the test of the fields.
+**Files:** Modify `src/ui/fields.tsx` (`TextField`, `TextArea`), `src/ui/Drawer.tsx`, `src/app/Shell.tsx`, `src/styles/app.css`, `src/features/applications/KanbanBoard.tsx`, the empty texts of `ApplicationsPage.tsx`, `CompaniesPage.tsx`, `InterviewsPage.tsx`, `InterviewsTab.tsx` and `PrepPage.tsx`, the places of `src/features` that name contacts, assets or answers (`CompanyEditor.tsx`, `OverviewTab.tsx`, `AnswersTab.tsx`, `InterviewEditor.tsx`), `README.md`, `tests/app/viewer.test.tsx`, `tests/store/repository.test.ts`, the test of the fields.
 
 **Interfaces:** the props stay as they are. `disabled` on `TextField`, `UrlField` and `TextArea` now means: the box can be reached, scrolled and copied from, and takes no change. All other fields stay switched off, because they show their whole value.
 
@@ -66,7 +66,7 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
   - `TextField`, `UrlField` and `TextArea` with `disabled`: the box has `readOnly` and not `disabled`, Tab reaches it, and a change event, Enter and leaving it call neither `onCommit` nor leave a draft behind.
   - The walk through the app counts such a box as off, and expects no `textarea` of a viewer to be `disabled`. A box that is neither fails it, as today.
   - A viewer opens an application, a company, an interview and a prep item by its address: inside the drawer stands `You can look at this tracker but not change it. Only its owner and Editors can.` An editor whose storage failed reads the line about storage there. An editor with working storage reads neither, and the drawer is as it was.
-  - An empty column of the board says "Drop here" to an editor and nothing to a viewer. No empty text asks a viewer to add something.
+  - An empty column of the board says "Drop here" to an editor and nothing to a viewer. No empty text asks a viewer to add something. A viewer reads nothing about records that are hidden from them as if there were none: no "No contacts at this company yet", no "None yet" for a resume that the application has, no link to a page they cannot open. Where a hidden record is named by an application or a round, the place says `Hidden from you`. Without one it stays as it is.
   - The test that presses every control also presses `[role="button"]`, `[contenteditable]`, `a[href]`, `tr[tabindex]` and `article[tabindex]`, without a list of names: nothing is written.
   - The own fields of a new `Repository` are exactly the known ones, so that a method written as a field is caught as well.
 - [ ] **Step 2:** FAIL.
