@@ -994,6 +994,44 @@ board_jobs  Lists the open jobs of up to 10 public job boards on Greenhouse, Ash
 - [ ] **Step 4: Run** `npx vitest run tests/helper` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(helper): add the five lookup tools`.
 
+### Task 5d: What the reviews of Tasks 5a, 5c and 5b left
+
+**After Task 6, before 6b.**
+
+**Files:** Modify `helper/read.mjs`, `helper/jobs.mjs`, and `read.test.ts`, `jobs.test.ts`.
+
+- [ ] **Step 1: Tests of time that a busy computer passes.** On 2026-12-26 thirteen of them failed on a Mac with a load of 40, and all but one passed alone. A limit in milliseconds says more about the computer than about the code. So measure how the time grows, in the same run: the best of three with 1 MB and the best of three with 5 MB, and the second is less than 12 times the first (work in proportion gives about 5, a quadratic one 25). For the rows of `readList` that a fix has already made quick, also count: with 5 MB of equal places `visibleText` is called once for each different line. Beside that one wide limit of 5 seconds for each row, against a hang. Put a quadratic loop into `htmlToText` and one into `readList` in a scratch copy: both must fail.
+  The numbers this plan promises are these, on a Mac that is not busy: a post of 5 MB under 1 second, a list of 5 MB under 0.2.
+- [ ] **Step 2: Places, failing tests first.**
+  - A line break between two words of a place becomes `; `, because it stands between two places there: "London\nParis, France" is "London; Paris, France".
+  - A post gets `placesCut: true` when a place was cut at 300 characters, or places were left out behind the 50th or the 1,000th entry. With exactly 50 it has no such field. The comment on `Post` says that the page then asks for the country.
+  - A place that is cut ends before a sign of several parts (a flag, a family), by `Intl.Segmenter` over its last 40 letters.
+  - Tests only: "Toronto" with and without Canada stays two entries on Ashby. A different place as entry 1,000 is read and one as entry 1,001 is not.
+- [ ] **Step 3: Lists, failing tests first.** A list of more than 50,000 jobs is sorted by its dates before it is cut, so that the newest stay. A job that stands twice makes `complete` false only on Greenhouse, where the total counts it. The comment on `complete` says what else makes it false (a job without a title or an id) and that Lever can cut a list without a word, so that `still_open` is asked before a job there counts as gone. Tests for the two breaks nobody noticed: titles of mixed lengths with `break` turned into `continue`, and several boards of which some answer 404 with the rest of the room not counted anew.
+- [ ] **Step 4: What is asked, failing tests first.** When one link of a call fails by the helper's own fault, the requests that still wait are not sent: every call has an `AbortController` of its own. A Greenhouse board without any job is asked for the post as well, as one that does not list it: 200 with this job is `open`, 404 keeps `board-empty`.
+- [ ] **Step 5: Text, failing tests first,** compared with jsdom: within `svg` and `math` what is not drawn also ends at `</svg>` and `</math>`, and a `p`, `div`, `ul`, `ol`, `li`, `h1` to `h6`, `table` or `br` ends the drawing. The names `ensp`, `emsp`, `thinsp`, `minus`, `le`, `ge`, `rarr`, `larr`, `check`, `bdquo`, `sbquo`, `oelig`, `OElig`, `scaron`, `Scaron` and `infin` are read with their semicolon, and `AMP`, `LT`, `GT`, `QUOT`, `COPY`, `REG` like their small ones. Tests only, each for a break that was not noticed: a word on its own line behind a picture without `]`, then a line that ends in `=`; a line of 39 and one of 40 signs there; another sign on the first line and `]` on the next; `<svg><svg/><title/></svg>`; the whole list of what is never drawn.
+- [ ] **Step 6:** `tests/helper` and `npm run typecheck` pass. **Commit** `fix(helper): keep the newest of a long list, and say when places were cut`.
+
+### Task 6b: What the reviews of Task 6 left
+
+**After Task 5d.** Its first step is a fault that both reviewers called important.
+
+**Files:** Modify `helper/company.mjs`, `helper/tools.mjs`, `helper/protocol.mjs`, `plugin/skills/company-lookup/scripts/data.mjs`, and `company`, `tools`, `protocol` and the plugin's data tests.
+
+- [ ] **Step 1: The helper's own faults in the company lookup are errors too, failing tests first.** Only the word `unavailable` is `no-answer`. Every other word that is not in the list (`unexpected`) is thrown on, so that the tool answers `failed` and leaves one note. Look into `error.cause` of an `Unavailable` as `isOfNetwork` does in `jobs.mjs`, with the same function: a refused address (`NotAllowed`) or a `TypeError` that no network throws is a fault. With the real `lookup.mjs` and a made-up web: `answer` throws a `TypeError`; the door refuses the address; a web that calls the bare `performance.now`. Each gives `failed` and one note, and the next name in line is still searched. A broken connection stays `no-answer`.
+- [ ] **Step 2: A wrong answer of our own site is not kept for a day, failing tests first,** in `data.mjs`. `get` takes only an object, and for `meta.json` one whose `schemaVersion` is a number. Anything else is not saved, and an older copy is used in its place. So one `[]` for `meta.json` no longer blocks every lookup for a day with "update the helper". This changes the plugin: raise its version, and the test that names it, if the one on master is the same.
+- [ ] **Step 3: Waiting in line, failing tests first.** `byName(name, signal)` and `byId(id, signal)`: a search whose caller has given up is skipped when its turn comes, and one that waited 90 seconds answers `no-time` without starting. Eight names on a network that hangs, the first seven cancelled: the eighth starts at once.
+- [ ] **Step 4: Small things, failing tests first.**
+  - `log` of `createTools` has to be given, as in `createProtocol`.
+  - An id that is refused causes no request: the newest version is looked for after the answer, and not after `refused`.
+  - `status` makes no folder. `newest()` answers undefined until a lookup has run in this process.
+  - `board_jobs` says in its sentence what its data say: "Listed 1 board with 3 jobs. 1 list is not complete. 1 board could not be checked." Its description says that the jobs themselves are in the data.
+  - The descriptions of `posting`, `still_open` and `board_jobs` name `hjun-escape.github.io` too, where the number of the newest version is read.
+  - An answer that cannot be sent leaves a note and no uncaught rejection. An id that is used twice keeps the second call cancellable.
+  - A name has at most 200 signs, counted as a schema does, so 200 emoji pass.
+  - Test only: a version `v1.0.0` and `rm 1.0.0` do not count.
+- [ ] **Step 5:** `tests/helper`, `tests/plugin` and `npm run typecheck` pass. **Commit** `fix(helper): call its own faults by their name, also in the company lookup`.
+
 ### Task 7: The file to install, its page and the newest version
 
 **Files:**
@@ -1071,7 +1109,7 @@ it("leaves no rejection uncaught when requests fail or are cancelled, and ends w
 });
 it("uses nothing it should not", () => {
   const used = helperFiles().flatMap((f) => [...read(f).matchAll(/from "(node:[^"]+)"/g)].map((m) => m[1]));
-  expect(new Set(used)).toEqual(new Set(["node:fs", "node:string_decoder"]));
+  expect(new Set(used)).toEqual(new Set(["node:fs", "node:string_decoder", "node:timers/promises"]));
   const code = (f: string) => read(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");      // without comments
   for (const f of helperFiles()) if (f !== "server.mjs") expect(code(f)).not.toMatch(/\bglobalThis\b|\bprocess\b|\bimport\(/);
 });
@@ -1089,7 +1127,7 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
 - [ ] **Step 2: Run** `npx vitest run tests/helper/built.test.ts tests/pipeline/write.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - **Manifest:** the fields above, `version` `0.1.0`, `license` MIT, server type `node`, arguments `["${__dirname}/server.mjs"]`. Three settings, passed on as `JHH_GREENHOUSE`, `JHH_ASHBY` and `JHH_LEVER`, each with a title such as "Read posts on Lever" and the description "Turn this off and the helper asks Lever nothing." The app refuses the whole file when a title or a description is missing. A board is off only when its value is exactly `false`. `documentation` and the one entry in `privacy_policies` point to `helper/README.md` on GitHub, `support` to the issues page. The schema is strict: one unknown field and the app refuses the file.
-  - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. The door (`createWeb`) gets `() => performance.now()`, a clock that only runs forward; `createJobs` and `createCompany` get `Date.now`. Never the bare `performance.now`: without its object it throws, the type check does not see it, and every request to a job board would fail. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
+  - **`server.mjs`:** reads the version from its manifest, wires the parts and writes to standard output. `createTools` and `createProtocol` get the same `log`, which writes one line to standard error; `send` adds the line end. The door (`createWeb`) gets `() => performance.now()`, a clock that only runs forward; `createJobs` and `createCompany` get `Date.now`. Never the bare `performance.now`: without its object it throws, the type check does not see it, and every request to a job board would fail. It adds no handler for uncaught rejections: the app has its own, which ends the helper, and starts it anew with the next call. So none may happen, and the test above looks for them. It uses `fetch` on the main thread only. It ends when its input ends, but does not rely on that: in the app the input never ends.
   - **Packing:** jszip with sorted names, `date: new Date(Date.UTC(1980, 0, 1))`, `createFolders: false`, `unixPermissions: 0o644`, `platform: "UNIX"`, DEFLATE level 9.
   - **`helper/README.md`** and the manifest's `long_description` (a short form) carry the design's "What we say at install", without the points about starting a session, which this version cannot do. It says what `not-listed` means: the job is not on the company's public list, and an Ashby job that is shared only by its link can read so while it is still open. The privacy part has one line for each host with what it can see: the internet address of the computer and which files, board, list or post are asked for, and never the words a person looks for. It says that European Lever boards cannot be read. It also says that the names and descriptions of the tools reach Claude like any other tool's, and that inputs and answers do too when Claude uses one. "Removing it" lists the extension and the copies of the public data, with the command `rm -r /tmp/job-hunt-hq-$(id -u)`. The app names no temporary folder to its extensions, so the copies are not in the person's own one, where the skill keeps its copies.
   - **`CONTRIBUTING.md`,** a section "Changing the helper" after "Changing the plugin": raise `version` in `helper/manifest.json` with every change that is released; the release is tagged `helper-v<version>`; raise `site-static/helper.json` only after the file can be downloaded.
