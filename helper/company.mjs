@@ -12,6 +12,7 @@ import { isOfNetwork } from "./web.mjs";
 /** @typedef {Pick<typeof import("../plugin/skills/company-lookup/scripts/lookup.mjs"), "answer" | "failureOf">} Lookup */
 /** @typedef {Pick<typeof import("../plugin/skills/company-lookup/scripts/data.mjs"), "createStore" | "defaultDir">} Data */
 /** `readAt` is when it was read from the site. @typedef {{ version: string, readAt: string }} Newest */
+/** Is told of a fault of the helper, also when the answer does not show it. @typedef {(fault: unknown) => void} Note */
 
 /** Also handed to the lookup, so that everything here is kept in one place and comes from one site. */
 const DATASET = "https://hjun-escape.github.io/job-hunt-hq/data/v1/";
@@ -33,6 +34,7 @@ const WHY = new Map([
 
 /**
  * `byName` and `byId` reject when the caller gives up, and when the helper itself is at fault: see `whyNot`.
+ * A `note` can be told of one fault several times.
  * @param {object} options
  * @param {Lookup} options.lookup handed in, because its place is another one in a built helper
  * @param {Data} options.data
@@ -51,16 +53,33 @@ export function createCompany({ lookup, data, web, now, dir }) {
   let lookedAt = -Infinity;
 
   /**
+   * `web` for a store, which gives an old copy, if it has one, whatever ends a request. Its answer then says only that
+   * the copy is old, so a fault of the helper is told from here.
+   * @param {Note} [note]
+   * @returns {Web}
+   */
+  const webNoting = (note) => async (url, init) => {
+    try {
+      return await web(url, init);
+    } catch (error) {
+      if (!isOfNetwork(error)) note?.(error);
+      throw error;
+    }
+  };
+
+  /**
    * @param {"find" | "company"} command
    * @param {string} word
    * @param {(found: any) => object} read
    * @param {AbortSignal} [signal] the caller's. It ends the requests, and with them the lookup.
+   * @param {Note} [note]
    * @returns {Promise<any>}
    */
-  async function ask(command, word, read, signal) {
+  async function ask(command, word, read, signal, note) {
     signal?.throwIfAborted();
+    const door = webNoting(note);
     /** @type {Web} */
-    const fetch = (url, init) => web(url, { ...init, signal: eitherOf(signal, init?.signal) });
+    const fetch = (url, init) => door(url, { ...init, signal: eitherOf(signal, init?.signal) });
     try {
       const found = await lookup.answer({ command, words: [word] }, { baseUrl: DATASET, fetch, dir: folder(), now });
       const { builtAt, savedAt, stale, sources } = found;
@@ -84,6 +103,20 @@ export function createCompany({ lookup, data, web, now, dir }) {
     // The store takes whatever ends a request for a site that cannot be reached, and keeps the error in `cause`.
     if (error.cause !== undefined && !isOfNetwork(error.cause)) throw error.cause;
     return unsure(why);
+  }
+
+  /**
+   * Notes the fault behind an error of the store, if there is one, for a question whose answer goes on without it.
+   * @param {any} error
+   * @param {Note} [note]
+   */
+  function noteFaultIn(error, note) {
+    if (error?.name === "NotFound") return; // The site has no such file.
+    try {
+      whyNot(error);
+    } catch (fault) {
+      note?.(fault);
+    }
   }
 
   /**
@@ -115,41 +148,50 @@ export function createCompany({ lookup, data, web, now, dir }) {
      * The employers that this can be the name of. One search at a time.
      * @param {string} name
      * @param {AbortSignal} [signal]
+     * @param {Note} [note]
      */
-    byName: (name, signal) => inLine(() => ask("find", name, candidatesIn, signal)),
+    byName: (name, signal, note) => inLine(() => ask("find", name, candidatesIn, signal, note)),
 
-    /** The record of one employer, by the id of a candidate. @param {string} id @param {AbortSignal} [signal] */
-    byId: (id, signal) => ask("company", id, recordIn, signal),
+    /**
+     * The record of one employer, by the id of a candidate.
+     * @param {string} id
+     * @param {AbortSignal} [signal]
+     * @param {Note} [note]
+     */
+    byId: (id, signal, note) => ask("company", id, recordIn, signal, note),
 
     /**
      * Reads the newest version from the site, if its copy is over a day old. Whatever comes of it, the next look is an
      * hour away: the store keeps no copy of a missing file and would ask with every lookup.
+     * @param {Note} [note]
      * @returns {Promise<void>} it never rejects
      */
-    async refreshNewest() {
+    async refreshNewest(note) {
       const passed = now() - lookedAt;
       if (passed >= 0 && passed < HOUR_MS) return; // Below zero the clock was set back.
       lookedAt = now();
       try {
-        await store(folder(), web).get("helper.json");
-      } catch {
-        // Nobody asked for it. `newest` goes on with the copy that it has.
+        await store(folder(), webNoting(note)).get("helper.json");
+      } catch (error) {
+        noteFaultIn(error, note); // Nobody asked for it. `newest` goes on with the copy that it has.
       }
     },
 
     /**
      * The newest version, if a lookup has run in this process and a copy is there. It asks nobody and makes no folder.
+     * @param {Note} [note]
      * @returns {Promise<Newest | undefined>}
      */
-    async newest() {
+    async newest(note) {
       if (usedFolder === undefined) return undefined;
-      const nobody = () => Promise.reject(new Error("Only a saved copy counts."));
+      const nobody = async () => Response.error(); // A site that does not answer: only a saved copy counts.
       try {
         const { data: file, savedAt } = await store(usedFolder, nobody).get("helper.json");
         const version = file?.version;
         if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) return undefined;
         return { version, readAt: new Date(savedAt).toISOString() };
-      } catch {
+      } catch (error) {
+        noteFaultIn(error, note);
         return undefined;
       }
     },

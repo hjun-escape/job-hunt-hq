@@ -40,20 +40,24 @@ const ANSWERS = {
 /** The tools on parts that give these answers. A function is called for its answer. */
 function toolsWith(answers: { [part in keyof typeof ANSWERS]?: object | (() => unknown) } = {}, on = ON) {
   const part = (name: keyof typeof ANSWERS) => async (...args: any[]) => {
-    const said = args.filter((arg) => !(arg instanceof AbortSignal));
+    const said = args.filter((arg) => !(arg instanceof AbortSignal) && typeof arg !== "function");
     if (name !== "newest") asked.push([name, ...said.filter((arg) => arg !== undefined)]);
     signals.push(args.find((arg) => arg instanceof AbortSignal));
     const answer = answers[name] ?? ANSWERS[name];
     return typeof answer === "function" ? answer() : answer;
   };
   const refreshNewest = () => (refreshed++, new Promise<void>(() => {})); // never over
-  return createTools({
+  const tools = createTools({
     version: "0.1.0",
     company: { byName: part("byName"), byId: part("byId"), newest: part("newest"), refreshNewest } as any,
     jobs: { posting: part("posting"), stillOpen: part("stillOpen"), boardJobs: part("boardJobs") } as any,
     on,
     log: (line) => logged.push(line),
   });
+  /** As the app asks: every call has the signal of its caller. */
+  return {
+    call: (name: unknown, args: unknown, signal = new AbortController().signal) => tools.call(name, args, signal),
+  };
 }
 
 const LOOKUPS: [string, object][] = [

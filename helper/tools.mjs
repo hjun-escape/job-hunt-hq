@@ -6,7 +6,7 @@
 import { isBoard } from "./boards.mjs";
 
 /** @import { Site } from "./boards.mjs" */
-/** @import { createCompany } from "./company.mjs" */
+/** @import { createCompany, Note } from "./company.mjs" */
 /** @import { BoardJobs, createJobs } from "./jobs.mjs" */
 /** @typedef {"status" | "company" | "posting" | "still_open" | "board_jobs"} ToolName */
 /**
@@ -204,18 +204,22 @@ const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
  * @param {ReturnType<typeof createCompany>} options.company
  * @param {ReturnType<typeof createJobs>} options.jobs
  * @param {Record<Site, boolean>} options.on the job boards that may be asked
- * @param {(line: string) => void} options.log takes a note on every fault of the helper, which is noted nowhere else
+ * @param {(line: string) => void} options.log takes one note for each call in which the helper was at fault, also when
+ *   the call was answered all the same. It is noted nowhere else.
  */
 export function createTools({ version, company, jobs, on, log }) {
-  /** @type {Record<ToolName, (args: any, signal?: AbortSignal) => Promise<ToolResult>>} */
+  /**
+   * `note` is for a fault that does not stop the tool.
+   * @type {Record<ToolName, (args: any, signal: AbortSignal | undefined, note: Note) => Promise<ToolResult>>}
+   */
   const run = {
-    async status() {
-      const newest = await company.newest();
+    async status(_, signal, note) {
+      const newest = await company.newest(note);
       const tools = TOOLS.map(({ name }) => name);
       return answered({ outcome: "ok", version, ...(newest && { newest }), tools, boards: on });
     },
-    async company({ name, id }, signal) {
-      const found = await (name === undefined ? company.byId(id, signal) : company.byName(name, signal));
+    async company({ name, id }, signal, note) {
+      const found = await (name === undefined ? company.byId(id, signal, note) : company.byName(name, signal, note));
       return found.outcome === "refused" ? notDone("refused", TAKES.company) : answered(found);
     },
     async posting({ link }, signal) {
@@ -241,16 +245,27 @@ export function createTools({ version, company, jobs, on, log }) {
     async call(name, args, signal) {
       if (!isTool(name)) return notDone("refused", "The helper has no such tool.");
       if (!hasOnly(args, FIELDS[name]) || !FITS[name](args)) return notDone("refused", TAKES[name]);
+      let isNoted = false;
+      /** One fault can end all 28 requests of a search. @param {string} what @param {unknown} fault */
+      const noteOnce = (what, fault) => {
+        if (!isNoted) log(noteOn(what, fault));
+        isNoted = true;
+      };
+      /** @type {Note} */
+      const note = (fault) => {
+        if (!signal?.aborted) noteOnce(name, fault); // What ends a call after its caller has given up is no fault.
+      };
       let result;
       try {
-        result = await run[name](args, signal);
+        result = await run[name](args, signal, note);
       } catch (error) {
-        if (!signal?.aborted) log(noteOn(name, error));
+        note(error);
         result = FAILED;
       }
       // Only now, because only the lookup knows whether it refuses an id, and then nobody is asked at all.
       const isLookup = name !== "status" && result.structuredContent.outcome !== "refused";
-      if (isLookup) company.refreshNewest(); // Nobody waits for it, and it never rejects.
+      // Nobody waits for it, and it never rejects.
+      if (isLookup) company.refreshNewest((fault) => noteOnce("the look for the newest version", fault));
       return result;
     },
   };

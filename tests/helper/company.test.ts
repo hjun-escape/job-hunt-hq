@@ -331,18 +331,33 @@ describe("a fault of the helper itself", () => {
   let looks: Promise<void>[];
   beforeEach(() => void ([logged, looks] = [[], []]));
   afterEach(async () => void (await Promise.all(looks)));
-  const refreshing = (company: ReturnType<typeof createCompany>) => () => {
-    looks.push(company.refreshNewest());
+  const refreshing = (company: ReturnType<typeof createCompany>): typeof company.refreshNewest => (note) => {
+    looks.push(company.refreshNewest(note));
     return looks.at(-1)!;
   };
-  const toolsOn = (company: ReturnType<typeof createCompany>) =>
-    createTools({
+  /** The folder with copies of everything, two days old. */
+  async function withOldCopies() {
+    const dir = join(tmp, "one");
+    const company = companyWith({}, { dir });
+    await company.byName("databricks");
+    await company.byId("databricks.com");
+    await company.refreshNewest();
+    clock += 48 * HOUR;
+    return dir;
+  }
+  /** The tools as the app asks them: every call has the signal of its caller. */
+  const toolsOn = (company: ReturnType<typeof createCompany>) => {
+    const tools = createTools({
       version: "0.1.0",
       company: { ...company, refreshNewest: refreshing(company) },
       jobs: {} as any,
       on: { ashby: true, greenhouse: true, lever: true },
       log: (line) => logged.push(line),
     });
+    return {
+      call: (name: string, args: object, signal = new AbortController().signal) => tools.call(name, args, signal),
+    };
+  };
 
   const door = createWeb({ version: "0.1.0", now, fetch: async () => Promise.reject(new Error("This is never asked.")) });
   /** What goes wrong at the first request, and the note on it. */
@@ -360,13 +375,37 @@ describe("a fault of the helper itself", () => {
   ];
 
   const FAILED = { isError: true, structuredContent: { outcome: "failed" } };
+  const BOTH = [{ name: "databricks" }, { id: "databricks.com" }];
 
   it.each(FAULTS)("is an answer of its own and one note, for a name and for an id: %s", async (_, web, note) => {
-    for (const args of [{ name: "Oakline" }, { id: "databricks.com" }]) {
+    for (const args of BOTH) {
       logged = [];
       expect(await toolsOn(companyWith({}, { web })).call("company", args)).toMatchObject(FAILED);
+      await Promise.all(looks); // They fail in the same way and leave no second note.
       expect(logged).toEqual([expect.stringMatching(note)]);
     }
+  });
+
+  it.each(FAULTS)("is noted too when old copies are given in place of the data: %s", async (_, web, note) => {
+    const dir = await withOldCopies();
+    for (const args of BOTH) {
+      logged = [];
+      const result = await toolsOn(companyWith({}, { dir, web })).call("company", args);
+      expect(result.structuredContent).toMatchObject({ outcome: "found", stale: true });
+      await Promise.all(looks);
+      expect(logged).toEqual([expect.stringMatching(note)]);
+    }
+  });
+
+  it("is noted too when the answer speaks of another file, which could not be reached", async () => {
+    const works = webWith({ "index/A.json": null });
+    const web: Web = async (url, init) => {
+      if (url.endsWith("/Q.json")) throw new RangeError("Maximum call stack size exceeded");
+      return works(url, init);
+    };
+    const result = await toolsOn(companyWith({}, { web })).call("company", { name: "databricks" });
+    expect(result.structuredContent).toEqual(unsure("no-answer"));
+    expect(logged).toEqual([expect.stringMatching(/^company failed: RangeError at /)]);
   });
 
   it.each(FAULTS)("does not hold up the next name in line: %s", async (_, broken, note) => {
@@ -411,14 +450,60 @@ describe("a fault of the helper itself", () => {
     await expect(companyWith({ "meta.json": { schemaVersion: 1 } }).byName("databricks")).rejects.toThrow(TypeError);
   });
 
-  it("is not what a broken connection or a caller who gave up is", async () => {
-    const { signal } = new AbortController();
+  it("is not what a broken connection or a caller who gave up is, with old copies and without", async () => {
     const cut = toolsOn(companyWith(REFUSED_CONNECTIONS));
-    for (const args of [{ name: "databricks" }, { id: "databricks.com" }]) {
-      expect((await cut.call("company", args, signal)).structuredContent).toEqual(unsure("no-answer"));
+    const cutWithCopies = toolsOn(companyWith(REFUSED_CONNECTIONS, { dir: await withOldCopies() }));
+    for (const args of BOTH) {
+      expect((await cut.call("company", args)).structuredContent).toEqual(unsure("no-answer"));
+      expect((await cutWithCopies.call("company", args)).structuredContent).toMatchObject({ outcome: "found", stale: true });
       await toolsOn(companyWith()).call("company", args, AbortSignal.abort());
     }
+    await Promise.all(looks);
     expect(logged).toEqual([]);
+  });
+
+  describe("in the look for the newest version", () => {
+    const slip = () => {
+      throw new TypeError("x is not a function");
+    };
+    /** Only the look for the newest version goes wrong. */
+    const WRONG: [string, Partial<Parameters<typeof createCompany>[0]>][] = [
+      ["in a request", { web: async (url, init) => (url.endsWith("/helper.json") ? slip() : webWith({})(url, init)) }],
+      ["in the store", { data: { ...data, createStore: slip } }],
+    ];
+
+    it.each(WRONG)("is noted, and the lookup is answered as ever: %s", async (_, options) => {
+      for (const dir of [join(tmp, "none"), await withOldCopies()]) {
+        logged = [];
+        const result = await toolsOn(companyWith({}, { ...options, dir })).call("company", { id: "databricks.com" });
+        await Promise.all(looks);
+        expect(result.structuredContent).toMatchObject({ outcome: "found", stale: false });
+        expect(logged).toEqual([expect.stringMatching(/^the look for the newest version failed: TypeError at /)]);
+      }
+    });
+
+    it("is noted although the caller has given up by then", async () => {
+      await toolsOn(companyWith({}, WRONG[1][1])).call("company", { id: "databricks.com" }, AbortSignal.abort());
+      await Promise.all(looks);
+      expect(logged).toEqual([expect.stringMatching(/^the look for the newest version failed: TypeError at /)]);
+    });
+
+    it("is noted when status reads the copy, and status is answered as ever", async () => {
+      const tools = toolsOn(companyWith({}, WRONG[1][1]));
+      await tools.call("company", { id: "databricks.com" });
+      await Promise.all(looks);
+      logged = [];
+      expect((await tools.call("status", {})).structuredContent).toMatchObject({ outcome: "ok" });
+      expect(logged).toEqual([expect.stringMatching(/^status failed: TypeError at /)]);
+    });
+
+    it.each([[404], [500], [null], [[]], [{}]])("is not that the site answers %j", async (answer) => {
+      const tools = toolsOn(companyWith({ "helper.json": answer }));
+      await tools.call("company", { id: "databricks.com" });
+      await Promise.all(looks);
+      expect((await tools.call("status", {})).structuredContent).not.toHaveProperty("newest");
+      expect(logged).toEqual([]);
+    });
   });
 
   it("is not an id of no known form, for which nobody is asked", async () => {
