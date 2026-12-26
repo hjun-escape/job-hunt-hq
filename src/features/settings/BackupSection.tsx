@@ -1,8 +1,7 @@
 import { useContext, useRef, useState } from "react";
 import { saveText } from "../../capabilities/downloads";
-import { buildBackup, inWords, leftOutOf, leftOutSays, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
+import { buildBackup, inWords, leftOutOf, leftOutSays, missingIn, partsAre, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
-import { HIDDEN_LISTS } from "../../domain/hidden";
 import { nowIso } from "../../domain/ids";
 import { COLLECTIONS, type CollectionName } from "../../domain/types";
 import { useApp, useAppState, useProfile, useSettings } from "../../store/context";
@@ -40,7 +39,11 @@ export function BackupSection() {
   const toast = useToast();
   const confirm = useConfirm();
   const unsent = useContext(UnsentContext);
-  const [csvCollection, setCsvCollection] = useState<CollectionName>("applications");
+  const missing = missingIn({ ...state, profile });
+  const toExport = COLLECTIONS.filter((c) => !missing.includes(c));
+  const [chosenCsv, setCsvCollection] = useState<CollectionName>("applications");
+  // The last record of the chosen list may go while the page is open, and the list with it.
+  const csvCollection = toExport.includes(chosenCsv) ? chosenCsv : toExport[0];
   const [pending, setPending] = useState<{ backup: Backup; fileName: string } | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [mode, setMode] = useState<RestoreMode>("merge");
@@ -109,6 +112,7 @@ export function BackupSection() {
   };
 
   const left = pending ? leftOutOf(pending.backup) : [];
+  const deletes = left.some((part) => part !== "profile") ? "current records of the other lists that the file does not contain" : "current records the file does not contain";
   return (
     <div>
       <h3>Export</h3>
@@ -117,14 +121,14 @@ export function BackupSection() {
           <button type="button" className="btn primary" onClick={() => void downloadBackup()}>Download backup (JSON)</button>
           <Field label="Collection to export" htmlFor="csv-collection">
             <select id="csv-collection" value={csvCollection} onChange={(e) => setCsvCollection(e.target.value as CollectionName)}>
-              {COLLECTIONS.filter((c) => state.canEdit || !HIDDEN_LISTS.includes(c)).map((c) => <option key={c} value={c}>{LABELS[c]}</option>)}
+              {toExport.map((c) => <option key={c} value={c}>{LABELS[c]}</option>)}
             </select>
           </Field>
           <button type="button" className="btn" onClick={() => void downloadCsv()}>Export CSV</button>
         </div>
       )}
-      <p className="muted">{state.canEdit ? "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are."
-        : "An export holds the records you can see and the settings. Contacts, assets, answers and the profile are hidden from you."}</p>
+      <p className="muted">{missing.length ? `An export holds the records you can see and the settings. ${partsAre(missing)} hidden from you.`
+        : "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are."}</p>
 
       <h3>Restore</h3>
       <Field label="Restore from backup" htmlFor="restore-file" hint="A backup JSON downloaded from this app.">
@@ -141,7 +145,7 @@ export function BackupSection() {
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "merge"} onChange={() => setMode("merge")} /> Merge into current data</label>
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> Replace everything</label>
           </div>
-          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
+          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes {deletes}. {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
           <button type="button" className={mode === "replace" ? "btn danger" : "btn primary"} onClick={() => void restore()} disabled={busy || repo.readOnly}>Restore</button>
           {progress ? <p aria-live="polite">{progress.done} of {progress.total} steps done</p> : null}
         </div>

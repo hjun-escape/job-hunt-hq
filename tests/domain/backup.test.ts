@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildBackup, leftOutOf, leftOutSays, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../src/domain/backup";
+import { buildBackup, leftOutOf, leftOutSays, missingIn, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../src/domain/backup";
 import { SCHEMA_VERSION, defaultPickLists, defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
 import type { Application, PickLists, Profile, RecordSets, Settings } from "../../src/domain/types";
@@ -268,7 +268,10 @@ describe("the backup of somebody who does not get everything", () => {
   });
 
   it.each(PARTS)("does not name %s when only that is there", (part) => {
-    expect(buildBackup({ ...state(), [part]: filled()[part], canEdit: false }, NOW).leftOut).toEqual(PARTS.filter((other) => other !== part));
+    const holds = { ...state(), [part]: filled()[part], canEdit: false };
+    const others = PARTS.filter((other) => other !== part);
+    expect(buildBackup(holds, NOW).leftOut).toEqual(others);
+    expect(missingIn(holds)).toEqual(others);
   });
 
   it("names nothing when all four are there, and is then the backup of an editor", () => {
@@ -293,6 +296,7 @@ describe("the backup of somebody who does not get everything", () => {
   it("is not that of an editor, whose file names nothing", () => {
     expect(buildBackup({ ...state(), canEdit: true }, NOW)).not.toHaveProperty("leftOut");
     expect(buildBackup(state(), NOW)).not.toHaveProperty("leftOut");
+    expect([missingIn({ ...state(), canEdit: true }), missingIn(state())]).toEqual([[], []]);
   });
 
   it("leaves the owner's profile, contacts, assets and answers alone in a merge and in a replace", () => {
@@ -340,6 +344,19 @@ describe("the backup of somebody who does not get everything", () => {
     expect(settingsAfter(whole, "replace").pickLists).toEqual(file.settings.pickLists);
   });
 
+  it("brings the label and the order of its own entries in a replace, as in a merge", () => {
+    const file = state();
+    file.settings.pickLists.channels = [{ id: "newsletter", label: "Newsletter" }, { id: "linkedin", label: "LinkedIn jobs" }];
+    const here = owner();
+    here.settings.pickLists.channels = [{ id: "linkedin", label: "LinkedIn" }, { id: "fair", label: "Job fair" }, { id: "newsletter", label: "Weekly letter" }];
+    for (const leftOut of [[...PARTS], ...PARTS.map((part) => [part])]) {
+      for (const mode of MODES) {
+        const after = settingsOf(planRestore({ ...buildBackup(file, NOW), leftOut }, here, mode, { now: NOW }));
+        expect(after.pickLists.channels, `${leftOut} ${mode}`).toEqual([{ id: "newsletter", label: "Newsletter" }, { id: "linkedin", label: "LinkedIn jobs" }, { id: "fair", label: "Job fair" }]);
+      }
+    }
+  });
+
   it("changes nothing with what it does not know", () => {
     const whole = buildBackup({ ...state(), ...filled() }, NOW);
     whole.settings.pickLists.channels.push({ id: "newsletter", label: "Newsletter" });
@@ -367,7 +384,7 @@ describe("the backup of somebody who does not get everything", () => {
   });
 
   it.each([
-    [["contacts", "assets", "answers", "profile"], "This file was saved by a viewer. Contacts, assets, answers and the profile are not in it, so a restore leaves yours as they are."],
+    [["contacts", "assets", "answers", "profile"], "Contacts, assets, answers and the profile are not in this file, so a restore leaves yours as they are."],
     [["contacts", "assets", "answers"], "Contacts, assets and answers are not in this file, so a restore leaves yours as they are."],
     [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are."],
     [["answers", "profile"], "Answers and the profile are not in this file, so a restore leaves yours as they are."],

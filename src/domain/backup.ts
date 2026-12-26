@@ -50,14 +50,18 @@ export const leftOutOf = (backup: Pick<Backup, "leftOut">): Part[] => KEPT_FROM_
 /** "contacts, assets and answers" */
 export const inWords = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join());
 
+/** The lists hold many, the profile is one. */
+const isOne = (parts: Part[]): boolean => parts.length === 1 && parts[0] === "profile";
+/** How a sentence about these parts begins: "Assets and answers are", "The profile is". */
+export function partsAre(parts: Part[]): string {
+  const named = inWords(parts.map((part) => (part === "profile" ? "the profile" : part)));
+  return `${named[0].toUpperCase()}${named.slice(1)} ${isOne(parts) ? "is" : "are"}`;
+}
+
 /** What a restore of this file leaves as it is, in a sentence. Null when the file leaves nothing out. */
 export function leftOutSays(backup: Pick<Backup, "leftOut">): string | null {
   const parts = leftOutOf(backup);
-  if (!parts.length) return null;
-  const named = inWords(parts.map((part) => (part === "profile" ? "the profile" : part)));
-  const names = named[0].toUpperCase() + named.slice(1);
-  if (parts.length === KEPT_FROM_VIEWERS.length) return `This file was saved by a viewer. ${names} are not in it, so a restore leaves yours as they are.`;
-  return named === "the profile" ? `${names} is not in this file, so a restore leaves yours as it is.` : `${names} are not in this file, so a restore leaves yours as they are.`;
+  return parts.length ? `${partsAre(parts)} not in this file, so a restore leaves yours as ${isOne(parts) ? "it is" : "they are"}.` : null;
 }
 
 /** Whether two values hold the same, in whatever order their fields stand. A field that is undefined counts as none. */
@@ -69,10 +73,13 @@ function holdsSame(a: unknown, b: unknown): boolean {
 /** Nobody has written in it: it is the one that a new tracker starts with, whenever that was saved. */
 const isBlank = (profile: Profile): boolean => holdsSame(profile, defaultProfile(profile.updatedAt));
 
-/** Somebody who may not edit can still hold any of it: their rights could not be read for a moment, or the tracker has no
- * rules. So the file names as left out only what is not there. */
+/** Which of the parts kept from viewers somebody does not get. Who may not edit can still hold any of them: their rights
+ * could not be read for a moment, or the tracker has no rules. So only what is not there is missing. */
+export const missingIn = (state: RecordSets & { profile: Profile; canEdit?: boolean }): Part[] =>
+  state.canEdit === false ? KEPT_FROM_VIEWERS.filter((part) => (part === "profile" ? isBlank(state.profile) : !Object.keys(state[part]).length)) : [];
+
 export function buildBackup(state: RecordSets & { settings: Settings; profile: Profile; canEdit?: boolean }, now: string): Backup {
-  const leftOut = state.canEdit === false ? KEPT_FROM_VIEWERS.filter((part) => (part === "profile" ? isBlank(state.profile) : !Object.keys(state[part]).length)) : [];
+  const leftOut = missingIn(state);
   return {
     app: "job-hunt-hq",
     schemaVersion: state.settings.schemaVersion,
