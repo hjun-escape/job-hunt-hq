@@ -94,3 +94,29 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 4: README.** The sentence about turning sharing off stands before the three steps. Step 2 says to stop `npm run dev` first. A fourth step: ask Claude Code to read back the rules of the tracker that is online, and check that the one with the path `""` says `"write": "admin"`. The page cannot show this: its buttons are off for a viewer with and without the rule.
 - [ ] **Step 5:** `tests/app`, `tests/features`, `tests/styles`, `tests/capabilities`, then the whole suite in two halves, `npm run typecheck`, `npm run build`. Expected: PASS.
 - [ ] **Step 6: Commit** `fix(sharing): tell a viewer what is hidden, and let the preview apply the real rules`.
+
+### Task 4: A backup says truly what is not in it
+
+**After the check of the whole branch.** Two points came out of its corrections. A restore still writes the records of a list that the file says it leaves out. And the page can save such a file itself: `buildBackup` names all four parts as soon as `canEdit` is false, but it copies what the store holds. Somebody whose rights could not be read for a moment, and a viewer of a copy without the rules, hold real contacts and a real profile, and a restore would drop them.
+
+**Files:** Modify `src/domain/backup.ts`, `src/features/settings/BackupSection.tsx`, the lines on backups in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`, and `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| What | Expected |
+|---|---|
+| `buildBackup` with `canEdit: false`, hidden lists empty, profile blank | `leftOut` is `["contacts", "assets", "answers", "profile"]`, as today |
+| the same with one contact and a profile with a name | `leftOut` is `["assets", "answers"]`; the contact and the profile stand in the file, and a restore into an empty tracker brings both back |
+| the same with all four filled | no `leftOut`, and the usual file name |
+| `canEdit` true or missing | no `leftOut`, also with empty lists |
+| a file that names `contacts` in `leftOut` and holds contacts anyway, merge and replace | no step writes, changes or deletes a contact; the same for each hidden list and the profile |
+| the restore box, file without all four parts | "This file was saved by a viewer. Contacts, assets, answers and the profile are not in it, so a restore leaves yours as they are.", as today |
+| the restore box, file without some of them | names only those: "Assets and answers are not in this file, so a restore leaves yours as they are."; for the profile alone "The profile is not in this file, so a restore leaves yours as it is." |
+| the counts in the restore box and the question before Replace | count nothing of a list that is left out |
+| Replace with a file that leaves a part out, while the tracker has a contact with a relationship, an asset and an answer with a kind that the file's pick lists do not know | the entries of both pick lists are kept, as in Merge, so no kept record names an entry that is gone |
+| unknown names, numbers or `null` inside `leftOut` | change nothing, in either mode |
+
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** One function in `backup.ts` says which of the four parts a file really leaves out, and the plan of a restore, the box, the question and the file name all ask it. A profile is blank when it equals `defaultProfile` but for its times.
+- [ ] **Step 4:** `tests/domain`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): say truly what a file leaves out, and leave that alone in a restore`.
