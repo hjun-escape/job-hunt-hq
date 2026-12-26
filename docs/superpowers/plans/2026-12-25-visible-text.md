@@ -99,7 +99,7 @@ Changed:
 ```ts
 ["a\ue000\u200b\uf870b", "a b"],
 ["👩\ufe0f\ufe0f\u200d💻", "👩\ufe0f💻"], ["👩🏽\ufe0f", "👩🏽"],
-["a\u200cb", "ab"], ["\u0628\u200c", "\u0628"], ["\u0628\u200c\u200c\u0628", "\u0628\u0628"], ["\u0628\u061c\u200c\u0628", "\u0628\u0628"], ["\u0915\u094d\u200d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
+["a\u200cb", "ab"], ["\u0628\u200c", "\u0628"], ["\u0628\u200c\u200c\u0628", "\u0628\u200c\u0628"], ["\u0628\u061c\u200c\u0628", "\u0628\u0628"], ["\u0915\u094d\u200d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
 ["Go" + "\u0336".repeat(300), "Go" + "\u0336".repeat(30)],
 ```
 
@@ -178,7 +178,45 @@ These change. The first two replace rows of Task 3, the others are new:
   - The line for the letter before a virama takes U+200C or U+200D, and the letter is one (`\p{L}`) of the ten scripts whose viramas are listed: Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala.
   - The Khmer line takes `[\u17b6-\u17ba\u17be\u17c6\u17d0]`. Its comment says "a sign above it", not "a vowel".
   - `MARKS` and `UNSURE` no longer repeat without an end: a pattern that does runs out of stack over millions of signs. They take steps of up to a thousand signs. (Changed while building.) `MARKS` takes a run once, from its first mark. The pattern planned here first looked back over 30 marks from every sign, and was ten to twenty times slower on a text with many runs just below the limit.
-  - The marks are looked for in pieces of about 100,000 characters, cut only in front of a sign that is no mark and no joiner. Node keeps a list of all that a replace with "$1" finds, and twenty million letters with one mark each end the whole program. (Found by the review.)
+  - The hidden signs and the marks are looked for in pieces of about 100,000 characters, cut only in front of a sign that is no mark and no joiner. Node keeps a list of all that a replace with "$1" finds, and twenty million letters with one mark each end the whole program. (Found by the review.)
   - The sentence that a caller limits the text goes.
 - [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `npm run typecheck`. Then the old and the new function side by side on 300,000 random texts of the pieces in "gives the same when it runs again": they differ only in joiners. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): keep either joiner in front of a virama, and take a text of any length`.
+
+(The final review of Tasks 1 to 4 also changed: one half-space stays when a person typed it twice, the plain form of an emoji stays, at most three small letters written as marks stay in one run, and an empty Braille sign counts as a gap.)
+
+### Task 5: The direction of a line, and every joiner in front of an Indian mark
+
+**After Task 4.** The final review left one question open, and it is decided here. U+200E, U+200F and U+061C show nothing themselves, but in a line with Arabic or Hebrew letters they decide where digits and signs stand. Without them "+971 4 555 0100" reads "0100 555 4 971+", and a salary range turns round. What later parts store cannot be repaired. So they stay where they are at work, like a joiner inside a Persian word. A line without such letters loses them all, as today.
+
+The review also found joiners at work one word at a time: Marathi, Gujarati, then Bengali (U+0997 U+200C U+09C1). One rule replaces the single words.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`.
+
+**The rule for the direction.** A *line* ends at `\n`. All of this holds only in a line with a letter (`\p{L}`) of a script that runs from right to left: Arabic, Hebrew, Syriac, Thaana, N'Ko, Adlam.
+
+- Of the marks U+200E, U+200F and U+061C between two signs that stay, the last one stays, if at least one of the two is no letter and no combining mark (a digit, a punctuation sign, a symbol, a space), or if the line begins or ends there. It goes in front of a combining mark.
+- A pair stays when it opens and closes in the same line, with something to see and no other opening or closing sign between them: U+2066, U+2067 or U+2068 with U+2069, and U+202A or U+202B with U+202C.
+- U+202D and U+202E always go, with the U+202C that closes them. They turn the letters of a word round.
+
+**The rule for joiners.** One U+200C or U+200D stays between a letter of the ten Indian scripts and a combining mark of one of them. The lines for a virama behind a letter, for Marathi and for Gujarati go: this one covers them.
+
+- [ ] **Step 1: Failing tests.** `A` stands for "\u0645\u0631\u062d\u0628\u0627" (a greeting), `H` for "\u05e9\u05db\u05e8" (pay).
+
+```ts
+// stay as they are
+`${A} \u200e+971 4 555 0100`, `${A}!\u200f`, `\u200f${A} C++\u200e`, `${H}: \u206610,000\u201315,000 USD\u2069`, `${H} \u202a+972 3 555 0100\u202c`, `\u061c10 ${A}`,
+"\u0997\u200c\u09c1", "\u09b0\u200c\u09c1", "\u0905\u200d\u0945\u092a", "\u0a85\u200d\u0ac5\u0aaa",
+// change
+["C++\u200e", "C++"], ["\uc11c\uc6b8 \u200f10", "\uc11c\uc6b8 10"], [`${A}\nC++\u200e`, `${A}\nC++`],
+[`${A} \u200e\u200f10`, `${A} \u200f10`], [`${A} \u200f\u200b\u200e10`, `${A} \u200e10`], [`\u0645\u200f\u0631`, "\u0645\u0631"], [`${A} \u200f\u0301`, `${A} \u0301`],
+[`${A} \u202eabc\u202c`, `${A} abc`], [`${A} \u2066abc`, `${A} abc`], [`${A} abc\u2069`, `${A} abc`], [`${A} \u2066\u200b\u2069.`, `${A} .`], [`${A} \u2066a\nb\u2069`, `${A} a\nb`],
+[`${A} \u2067\u2066a\u2069\u2069`, `${A} \u2066a\u2069`], [`${A} \u2066a\u202c`, `${A} a`], [`${A} \u202d\u2066a\u2069\u202c`, `${A} \u2066a\u2069`],
+```
+
+  "Gives the same when it runs again" gains these signs among its pieces: "\u200e", "\u200f", "\u2066", "\u2069", "\u202b", "\u202c", "\u202e", " ", "\u05d0". Its number of sequences may grow to about a million; its time limit stays 30 seconds, so pick the length to fit.
+  The speed tests gain a line of a million characters of each of these: `${A[0]}\u200e`, `\u2066` with one Arabic letter at the end, `\u2066a\u2069` with one, `\u202b`, `\u200e ` with one.
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** The direction signs are judged in a step of their own, on a text that has lost everything else that shows nothing. A direction sign is never a neighbour that keeps a joiner or a form sign, as today. "Lost on purpose" says what is still lost: marks between two letters, the outer pair of two, both signs that turn letters round, and the joiners that neither rule names (Syriac, N'Ko, an Arabic letter at the end of a word). The sentence above `AT_WORK` that only MARKS can cut a mark named there becomes true again or is put right.
+- [ ] **Step 4:** The test file, `tests/features/ai.test.tsx`, `tests/capabilities/ai.test.ts`, `npm run typecheck`. Then the old and the new function side by side on 300,000 random texts: they differ only in direction signs in lines with a letter from right to left, and in joiners in front of Indian marks. In a text without such letters and marks they never differ. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): keep the direction of Arabic and Hebrew lines`.
