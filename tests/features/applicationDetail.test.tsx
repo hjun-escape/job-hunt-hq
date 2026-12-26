@@ -126,18 +126,33 @@ describe("ApplicationDetail", () => {
     } as unknown as DB;
     window.location.hash = "#/applications/app_1";
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(ending) }} />);
-    await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog");
+    // As in `open`: the drawer takes the focus once.
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     const panel = () => document.querySelector("[role=tabpanel]") as HTMLElement;
     const open = () => [...panel().querySelectorAll<HTMLInputElement>("input, textarea, select, .rating-dot")].filter((box) => !box.disabled && !box.readOnly).map((box) => box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"));
     expect(open()).toContain("Team");
+    const post = screen.getByLabelText<HTMLTextAreaElement>("Job description");
+    act(() => post.focus());
+    fireEvent.change(post, { target: { value: "ten minutes\u200b of typing" } });
     // Twice: the app subscribes once more before it gives up.
     act(() => { end({ code: "revoked", message: "gone" }); end({ code: "revoked", message: "gone" }); });
     expect(open()).toEqual([]);
+    // The same box as before, with the cursor and what was typed still in it, to be copied.
+    expect(screen.getByLabelText("Job description")).toBe(post);
+    expect(document.activeElement).toBe(post);
+    expect([post.value, post.disabled, post.placeholder]).toEqual(["ten minutes\u200b of typing", false, ""]);
+    fireEvent.change(post, { target: { value: "something else" } });
+    act(() => post.blur());
+    expect(post.value).toBe("ten minutes of typing");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    expect((await db.doc("applications/app_1").get()).data()).not.toHaveProperty("jobDescription");
     for (const tab of ["Activity", "Notes"]) {
       fireEvent.click(screen.getByText(tab, { selector: "[role=tab]" }));
       expect(panel().querySelectorAll("input, textarea")).toHaveLength(1);
       expect(open()).toEqual([]);
     }
+    expect([...document.querySelectorAll(".toast p")].map((p) => p.textContent)).toEqual(['What you typed in "Job description" was not saved.']);
   });
 
   it("wires tabs to panels and moves between them with arrow keys", async () => {

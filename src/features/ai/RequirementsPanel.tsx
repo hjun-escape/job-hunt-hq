@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildRequirementsPrompt, parseRequirements, type Requirements } from "../../capabilities/ai";
+import { buildRequirementsPrompt, cutNote, parseRequirements, shown, type Requirements } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Application } from "../../domain/types";
 import { copyText } from "../../ui/copyText";
@@ -14,9 +14,10 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability, disabl
   const [reqs, setReqs] = useState<Requirements | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [shapeError, setShapeError] = useState<string | null>(null);
-  const jd = app.jobDescription?.trim() ?? "";
+  const jd = shown(app.jobDescription);
   if (!sample.available || !jd) return null;
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
+  const note = cutNote(jd);
   const extract = async () => {
     setShapeError(null);
     const data = await sample.runJson<unknown>(buildRequirementsPrompt(jd), { modelTier: "quick" });
@@ -43,6 +44,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability, disabl
       <div className="row">
         <button type="button" className="btn" onClick={() => void extract()} disabled={disabled || busy || sample.disabledUntil > Date.now()}>Extract requirements</button>
         <span className="muted" aria-live="polite">{busy ? "Thinking…" : ""}</span>
+        {note ? <span className="field-hint">{note}</span> : null}
       </div>
       {sample.error || shapeError ? <p className="field-hint danger-text" role="alert">{sample.error ?? shapeError}</p> : null}
       {reqs ? (

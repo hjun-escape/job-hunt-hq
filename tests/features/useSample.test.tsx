@@ -70,6 +70,24 @@ describe("useSample", () => {
     expect(b.result.current.error).toMatch(/could not be read/i);
   });
 
+  it.each(["run", "runJson"] as const)("%s sends every turn of a conversation without what cannot be seen", async (way) => {
+    const sample = createFakeSample({ json: () => ({}) });
+    const { result } = renderHook(() => useSample(sample));
+    const turns: Claude.sample.SampleMessage[] = [
+      { role: "user", content: "We need\u200b Go." },
+      { role: "assistant", content: "Noted\u{e0041}." },
+      { role: "user", content: "Thanks 👩‍💻" },
+    ];
+    const before = structuredClone(turns);
+    await act(async () => { await result.current[way](turns); });
+    expect(sample.calls.map((call) => call.input)).toEqual([[
+      { role: "user", content: "We need Go." },
+      { role: "assistant", content: "Noted." },
+      { role: "user", content: "Thanks 👩‍💻" },
+    ]]);
+    expect(turns).toEqual(before);
+  });
+
   it("hides for every later hook instance after a hide-class error", async () => {
     const denied = createFakeSample({ error: { code: "not_granted", message: "" } });
     const h1 = renderHook(() => useSample(denied));
