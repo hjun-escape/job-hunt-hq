@@ -50,12 +50,8 @@ const AT_WORK = [
 /** The place right behind a sign that is at work. */
 const BEHIND_AT_WORK = new RegExp(`(?<=${AT_WORK})`, "uy");
 
-/**
- * The signs that show nothing, but say on which side of each other the parts of a line stand: single marks, and signs
- * that open or close a part. keepPairs and keepMarks decide which of them stay.
- */
-const DIRECTION_MARKS = "\u061c\u200e\u200f";
-const PAIR_SIGNS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+/** The signs that show nothing, but say on which side of each other the parts of a line stand. */
+const DIRECTION_SIGNS = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
 
 /**
  * One sign that shows nothing: half of a letter, a character that Unicode says to show as nothing (\p{DI}), a mark
@@ -64,7 +60,7 @@ const PAIR_SIGNS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
  * All but the direction signs is decided in one pass over the text as it came, and both halves of a letter go when
  * something stands between them, so what is left never joins into a new sign that nobody can see.
  */
-const UNSEEN = new RegExp(String.raw`(?![\u3164\uffa0${DIRECTION_MARKS}${PAIR_SIGNS}])[\p{Cs}\p{DI}\u3099\u309a\ufff9-\ufffc]`, "gu");
+const UNSEEN = new RegExp(String.raw`(?![\u3164\uffa0${DIRECTION_SIGNS}])[\p{Cs}\p{DI}\u3099\u309a\ufff9-\ufffc]`, "gu");
 
 /**
  * Signs that some programs show as a gap or a box, and others not at all: control characters except tab and line
@@ -157,7 +153,7 @@ function changeSigns(text, signs, change) {
   return inPieces(text, BETWEEN_SIGNS, (piece, from) => piece.replace(signs, (sign, at) => change(sign, from + at)));
 }
 
-const UNSURE_OR_DIRECTION = new RegExp(`[${UNSURE}${DIRECTION_MARKS}${PAIR_SIGNS}]`, "gu");
+const UNSURE_OR_DIRECTION = new RegExp(`[${UNSURE}${DIRECTION_SIGNS}]`, "gu");
 
 /**
  * The text with one space for each run of signs that only some programs show. A direction sign does not end a run.
@@ -166,138 +162,71 @@ const UNSURE_OR_DIRECTION = new RegExp(`[${UNSURE}${DIRECTION_MARKS}${PAIR_SIGNS
 function showGaps(text) {
   let gapEnd = -1;
   return changeSigns(text, UNSURE_OR_DIRECTION, (sign, at) => {
-    const inGap = at === gapEnd, unsure = !(DIRECTION_MARKS + PAIR_SIGNS).includes(sign);
+    const inGap = at === gapEnd, unsure = !DIRECTION_SIGNS.includes(sign);
     if (inGap || unsure) gapEnd = at + sign.length;
     if (!unsure) return sign;
     return inGap ? "" : " ";
   });
 }
 
-// The direction of a line. In one with Arabic or Hebrew letters a phone number or a range of pay turns round without
-// its direction signs, and what is stored that way cannot be repaired. So those that are at work in such a line stay.
-// But they can also show the words of an English line in another order than Claude reads them: "Never ... Always" for
-// "Always ... Never". So where most letters run from left to right, what runs from right to left goes.
-// AT_WORK cannot say this: it only sees what stands directly beside a sign in the text as it came. Here a sign is judged
-// by the signs that stay beside it, on a text that has lost everything else that shows nothing: first the pairs, then
-// the marks, for which a sign of a pair counts like any other.
-// None stays in front of a combining mark, which belongs to the sign before. Otherwise a new run of marks would begin
-// there, and what MARKS and LETTER_MARK_AGAIN allow on one letter would be allowed again behind each direction sign.
+// The direction of a line. Its signs can show a person "Never ... Always" where Claude reads "Always ... Never", and
+// every rule for which of them may stay had ways round it. Only one thing is lost without them: a phone number or a range
+// of pay behind an Arabic or Hebrew word turns round, and what is stored that way cannot be repaired. So all of them go,
+// in every line, and one U+200E is put in front of a number when
+// - the letter before it runs from right to left, with no line end between them;
+// - a direction sign stood between that letter and the last digit;
+// - it is more than bare digits, which never turn round.
+// A number begins with what stands directly in front of its first digit without a space, such as a plus sign or a
+// bracket, and ends with the last digit before the next letter.
+// Nobody can be fooled with this. U+200E runs from left to right, as the box does in which a text is shown. So no word
+// that runs so leaves the level of the box: such words keep their order, and what stands between two of them stays there.
+// All else looks as if it had been typed without a hidden sign, but for the side of the number on which an Arabic or
+// Hebrew word stands.
+// The mark never stands in front of a combining mark, where a new run of marks would begin for MARKS.
 
-const DIRECTION = new RegExp(`[${DIRECTION_MARKS}${PAIR_SIGNS}]`, "g");
-const NO_DIRECTION = new RegExp(`[^${DIRECTION_MARKS}${PAIR_SIGNS}]`, "gu");
-const COMBINING_MARK = /\p{M}/uy;
+const DIRECTION = new RegExp(`[${DIRECTION_SIGNS}]`, "g");
 
-/** The end of a line, and a sign of a pair or the end of its line. */
-const LINE_END = /\n/g;
-const PAIR_SIGN = new RegExp(String.raw`[\n${PAIR_SIGNS}]`, "g");
+/** The place in front of each letter and each line end. A number belongs to the part that the letter before it begins. */
+const BETWEEN_PARTS = /(?=[\p{L}\p{Nl}\n])/gu;
 
-/** The letters for all of this: \p{L} without \p{Lm}, whose signs look like apostrophes and dashes. */
-const LETTER = String.raw`\p{LC}\p{Lo}`;
+/** A letter in the ranges that Unicode keeps for scripts from right to left, at the beginning of a part. */
+const TO_LEFT = /^(?=[\p{L}\p{Nl}])[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
-/** One sign of the scripts that run from right to left, or of several scripts with one of these among them. */
-const TO_LEFT = String.raw`[\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Nkoo}\p{scx=Adlm}]`;
+const DIGIT = /\p{Nd}/gu;
+const NO_DIGIT = /\P{Nd}/gu;
+const SPACE = /\s/g;
 
-const LETTERS = new RegExp(`[${LETTER}]`, "gu");
-const LETTERS_TO_LEFT = new RegExp(`(?=[${LETTER}])${TO_LEFT}`, "gu");
-
-/**
- * A sign that opens a pair, and the one that closes it. U+202E is not among them, so it always goes: it turns the
- * letters of a word round, and a person would read another word than Claude.
- */
-const PAIR = /[\u2066-\u2068]\u2069|[\u202a\u202b\u202d]\u202c/;
-
-/** Something to see in a pair. */
-const TO_SEE = new RegExp(String.raw`[^\s${DIRECTION_MARKS}]`);
-
-/** What U+202D turns round: it shows all signs from left to right, in the order in which they are stored. */
-const TURNED_ROUND = new RegExp(String.raw`(?=[\p{L}\p{Nd}])${TO_LEFT}`, "u");
+/** What a number can begin with: a digit or a sign that shows something, but no letter, space or combining mark. */
+const FIRST_SIGN = /[^\s\p{L}\p{Nl}\p{M}\u200c\u200d]/gu;
 
 /**
- * The first sign of a pair that has a direction, which is the one in which U+2068 shows the whole pair. It is caught
- * when it runs from right to left. That can also be a sign like an apostrophe or a hyphen, so here are the ranges that
- * Unicode keeps for such scripts. Three things in them do not count: combining marks, Arabic digits, and U+061C, which
- * goes itself wherever this is asked.
+ * The place behind a U+200C that AT_WORK only keeps for the Arabic digit or sign behind it. With U+200E between them
+ * a second run would take it out, so there a number gets no mark.
  */
-const FIRST_DIRECTION = new RegExp(String.raw`((?![\p{M}\u061c\u0660-\u0669\u06f0-\u06f9])[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}])|[${LETTER}]`, "u");
+const BEHIND_HALF_SPACE = new RegExp(`(?<=[^${VIRAMA}]\u200c)`, "uy");
 
 /**
- * How many letters a text has, and how many of them run from right to left.
- * @param {string} text
+ * The part without direction signs, and with one U+200E when its number needs it.
+ * @param {string} part A letter, a line end or the beginning of the text, with all up to the next part.
  */
-function countLetters(text) {
-  let all = 0, toLeft = 0;
-  inPieces(text, BETWEEN_SIGNS, (piece) => {
-    all += piece.match(LETTERS)?.length ?? 0;
-    toLeft += piece.match(LETTERS_TO_LEFT)?.length ?? 0;
-    return "";
-  });
-  return { all, toLeft };
+function markNumber(part) {
+  const text = part.replace(DIRECTION, "");
+  if (!TO_LEFT.test(part) || next(DIGIT, part, next(DIRECTION, part, 0)) === part.length) return text;
+  const digit = next(DIGIT, text, 0);
+  let behindSpace = 0;
+  for (let space = next(SPACE, text, 0); space < digit; space = next(SPACE, text, behindSpace)) behindSpace = space + 1;
+  const start = next(FIRST_SIGN, text, behindSpace);
+  const isBare = next(DIGIT, text, next(NO_DIGIT, text, start)) === text.length;
+  return isBare || isAt(BEHIND_HALF_SPACE, text, start) ? text : `${text.slice(0, start)}\u200e${text.slice(start)}`;
 }
 
 /**
- * Whether a pair shows its content from right to left, although it has other letters than those that run so, or none.
- * @param {string} opening
- * @param {string} inside
- */
-function showsOtherOrder(opening, inside) {
-  const runsToLeft = opening === "\u2068" ? FIRST_DIRECTION.exec(inside)?.[1] : "\u2067\u202b".includes(opening);
-  if (!runsToLeft) return false;
-  const { all, toLeft } = countLetters(inside);
-  return toLeft === 0 || toLeft < all;
-}
-
-/**
- * The text without the direction signs of all lines that have no letter from right to left, and in the other lines
- * without those that are no pair. A pair opens and closes in the same line, with something to see and no other sign of
- * a pair between. Of two pairs in each other the outer one goes. A line with less than half of its letters from right
- * to left also loses the marks that run so, and each pair that does, but for one with only such letters.
+ * The text without direction signs, but for one U+200E in front of each number that needs it.
  * @param {string} text
  */
-function keepPairs(text) {
-  let lineEnd = -1, toLeft = false, mostToLeft = false, closing = -1;
-  /** @param {number} at */
-  const beforeCombiningMark = (at) => isAt(COMBINING_MARK, text, next(NO_DIRECTION, text, at));
-  return changeSigns(text, DIRECTION, (sign, at) => {
-    if (at > lineEnd) {
-      lineEnd = next(LINE_END, text, at);
-      const letters = countLetters(text.slice(text.lastIndexOf("\n", at) + 1, lineEnd));
-      toLeft = letters.toLeft > 0;
-      mostToLeft = letters.toLeft * 2 >= letters.all;
-    }
-    if (!toLeft) return "";
-    if (DIRECTION_MARKS.includes(sign)) return mostToLeft || sign === "\u200e" ? sign : "";
-    if (at === closing) return sign;
-    const other = next(PAIR_SIGN, text, at + 1), inside = text.slice(at + 1, other);
-    if (!PAIR.test(sign + text.charAt(other)) || !TO_SEE.test(inside)) return "";
-    if (sign === "\u202d" ? TURNED_ROUND.test(inside) : !mostToLeft && showsOtherOrder(sign, inside)) return "";
-    if (beforeCombiningMark(at) || beforeCombiningMark(other)) return "";
-    closing = other;
-    return sign;
-  });
-}
-
-const DIRECTION_MARK = new RegExp(`[${DIRECTION_MARKS}]`, "g");
-
-/** The place behind a letter with all that belongs to it. An emoji with the sign for its form is no letter. */
-const BEHIND_LETTER = new RegExp(String.raw`(?<=[${LETTER}\p{M}\u200c\u200d])(?<![\ufe0e\ufe0f])`, "uy");
-
-/** What a direction mark goes in front of: another one, a combining mark, and a letter when it stands behind one. */
-const ANY_MARK = new RegExp(String.raw`[${DIRECTION_MARKS}\p{M}]`, "uy");
-const MARK_OR_LETTER = new RegExp(String.raw`[${DIRECTION_MARKS}\p{M}${LETTER}]`, "uy");
-
-/**
- * The text without the direction marks that change nothing: of some in a row all but the last, and all between two
- * letters. The beginning and the end of a line are no letters.
- * @param {string} text
- */
-function keepMarks(text) {
-  let last = -2, behindLetter = false;
-  return changeSigns(text, DIRECTION_MARK, (sign, at) => {
-    // Marks in a row all stand behind the same sign.
-    if (at !== last + 1) behindLetter = isAt(BEHIND_LETTER, text, at);
-    last = at;
-    return isAt(behindLetter ? MARK_OR_LETTER : ANY_MARK, text, at + 1) ? "" : sign;
-  });
+function markNumbers(text) {
+  return inPieces(text, BETWEEN_PARTS, (piece) =>
+    next(DIRECTION, piece, 0) === piece.length ? piece : piece.split(BETWEEN_PARTS).map(markNumber).join(""));
 }
 
 /**
@@ -313,13 +242,10 @@ function keepMarks(text) {
  *   hidden in them as well;
  * - the forms that U+180B to U+180F pick in Mongolian, and U+FE00 to U+FE0F behind any other sign than an emoji;
  * - where a hidden sign lets a line break or not, such as a soft hyphen;
- * - every direction sign in a line without a letter that runs from right to left;
- * - in a line where most letters run from left to right, the marks and pairs that run from right to left, but for a pair
- *   with only such letters in it;
- * - in every line a sign of a pair that does not close there or has nothing in it to see, the outer one of two pairs in
- *   each other, the first of two marks in a row, a mark between two letters, and what stands in front of a combining
- *   mark;
- * - U+202E everywhere, and U+202D around what runs from right to left: they turn words and numbers round;
+ * - the direction of everything but a number behind an Arabic or Hebrew word. A full stop or a bracket can stand at the
+ *   other end of such a phrase, and names in it stand as if they had been typed without a hidden sign;
+ * - the order of a number that U+200E does not hold: one in Arabic digits with spaces or hyphens, or with an Arabic
+ *   question mark or a Hebrew hyphen in it;
  * - marks above 30, and small letters above three, on one letter.
  * Not touched: a pattern of ordinary spaces, and a sign that Unicode has not given out yet. Some of those show only a
  * gap, such as U+0E00, but others are new emoji that this program does not know yet.
@@ -331,6 +257,6 @@ function keepMarks(text) {
 export function visibleText(text) {
   const lines = text.replace(LINE_BREAK, "\n");
   const seen = changeSigns(lines, UNSEEN, (sign, at) => isAt(BEHIND_AT_WORK, lines, at + sign.length) ? sign : "");
-  return inPieces(keepMarks(keepPairs(showGaps(seen))), BETWEEN_RUNS, (piece) =>
+  return inPieces(markNumbers(showGaps(seen)), BETWEEN_RUNS, (piece) =>
     piece.replace(MARKS, "$1").replace(LETTER_MARK_AGAIN, ""));
 }
