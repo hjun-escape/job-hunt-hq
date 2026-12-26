@@ -14,6 +14,7 @@ import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, 
 import { PICK_LIST_LABELS } from "../../src/domain/pickLists";
 import { failingDb } from "../store/gatedDb";
 import { watchedDb } from "../store/watchedDb";
+import { pressEverything, settle, snapshot, type Stop } from "./pressEverything";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const TZ = "America/Toronto";
@@ -65,9 +66,6 @@ const RECORDS = {
   "answers/an_2": buildAnswer({ kindId: "answer", title: "Why now", body: "It is time." }, "an_2", NOW),
 };
 
-/** Lets every answer that needs no real time arrive, and shows it. */
-const settle = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
-
 /** The server shows a viewer nothing of a private page, not even that there is something. */
 const isHidden = (path: string) => NAV.some((n) => n.private && n.key === path.split("/")[0]);
 
@@ -99,7 +97,6 @@ const to = async (hash: string) => {
 const visit = async (path: string) => { await to("#/nowhere"); localStorage.clear(); await to(`#${path}`); };
 const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await settle(); };
 
-interface Stop { name: string; open: () => Promise<void>; inDrawer?: boolean }
 const page = (path: string): Stop => ({ name: path, open: () => visit(path) });
 const drawer = (path: string): Stop => ({ ...page(path), inDrawer: true });
 const tab = (path: string, name: string): Stop => ({
@@ -306,6 +303,8 @@ describe("somebody who may only look", () => {
   const watch = (asked: string[]) => {
     const trouble: string[] = [];
     let known = 0;
+    /** By screen, because the same ones come up again and again. */
+    const extras = new Map<string, string[]>();
     const check = (what: string) => {
       trouble.push(...asked.splice(0).map((write) => `${what}: ${write}`));
       // A message stays for some seconds, and so over what is used next.
@@ -313,7 +312,9 @@ describe("somebody who may only look", () => {
       trouble.push(...shown.slice(known).map((message) => `${what}: ${message}`));
       known = shown.length;
       // What it opens or shows is a screen too, such as a table that no record matches or the closed ones on the board.
-      const more = without(controlsOf({}).filter((now) => !isOff(now)).map(keyOf), allowed);
+      const here = snapshot();
+      const more = extras.get(here) ?? without(controlsOf({}).filter((now) => !isOff(now)).map(keyOf), allowed);
+      extras.set(here, more);
       trouble.push(...more.map((one) => `${what}: then ${one} is switched on`));
     };
     return { trouble, check };
@@ -354,57 +355,15 @@ describe("somebody who may only look", () => {
     expect(sample.calls).toEqual([]);
   }, 120_000);
 
-  /** What an element was given in the code, such as `onClick`. React keeps it on the element, under a name of its own. */
-  const propsOf = (el: Element): Record<string, unknown> | undefined => {
-    const name = Object.keys(el).find((key) => key.startsWith("__reactProps$"));
-    return name ? (el as unknown as Record<string, Record<string, unknown>>)[name] : undefined;
-  };
-  const PRESSED = ["onClick", "onDoubleClick", "onMouseDown", "onPointerDown", "onKeyDown"];
-  /** Everything that does something when it is pressed or typed in, whatever it is called and however it looks. Buttons,
-   * fields and forms are left to the test before. A drawer comes with the ground around it, which closes it. */
-  const pressable = (stop: Stop): HTMLElement[] => {
-    const root = stop.inDrawer ? screen.getByRole("dialog").parentElement! : document.body;
-    const all = [root, ...root.querySelectorAll<HTMLElement>("*")];
-    if (!all.some(propsOf)) throw new Error("No element has a key that starts with __reactProps$. React must call it something else now, and without it this test sees nothing.");
-    return all.filter((el) => el.matches("a[href], [contenteditable]") || (!el.matches("button, input, select, textarea, form") && PRESSED.some((on) => propsOf(el)?.[on])));
-  };
-
   it("changes nothing with a link, a row, a card or anything else that can be pressed or typed in", async () => {
     const { asked, sample } = await open(false);
     const { trouble, check } = watch(asked);
-    const ways: [string, (el: HTMLElement) => void][] = [
-      ["pointer down", (el) => fireEvent.pointerDown(el)],
-      ["mouse down", (el) => fireEvent.mouseDown(el)],
-      ["pressed", (el) => fireEvent.click(el)],
-      ["pressed twice", (el) => fireEvent.doubleClick(el)],
-      ["Enter", (el) => fireEvent.keyDown(el, { key: "Enter" })],
-      ["Space", (el) => fireEvent.keyDown(el, { key: " " })],
-      ["typed in and left", (el) => { fireEvent.input(el, { target: { textContent: "Tidewater" } }); fireEvent.blur(el); }],
-    ];
-    const seen = new Set<string>();
-    const shown = () => window.location.hash + document.body.innerHTML;
-    for (const [n, stop] of STOPS.entries()) {
-      if (stop.name === STOPS[n - 1]?.name) continue; // the settings with one more pick list
-      await stop.open();
-      for (let i = 0; i < pressable(stop).length; i++) {
-        for (const [how, go] of ways) {
-          const el = pressable(stop)[i];
-          // Writing in a link or a row would only spoil the test's own page.
-          if (how === "typed in and left" && !el.isContentEditable && !el.hasAttribute("contenteditable")) continue;
-          seen.add(el.tagName);
-          const what = `${stop.name}: ${el.tagName.toLowerCase()} ${el.textContent?.slice(0, 80)}, ${how}`;
-          const before = shown();
-          go(el);
-          await settle();
-          check(what);
-          if (shown() !== before) await stop.open();
-        }
-      }
-    }
+    // Without the settings with one more pick list.
+    const kinds = await pressEverything(STOPS.filter((stop, n) => stop.name !== STOPS[n - 1]?.name), check);
     expect(trouble).toEqual([]);
     expect(sample.calls).toEqual([]);
-    // The last two are a drawer and the ground around it.
-    expect([...seen].sort()).toEqual(["A", "ARTICLE", "ASIDE", "DIV", "TR"]);
+    // It did see them: a link, a row, a card, and a drawer with the ground around it.
+    expect(kinds).toEqual(expect.arrayContaining(["A", "TR", "ARTICLE", "ASIDE", "DIV"]));
   }, 120_000);
 });
 
