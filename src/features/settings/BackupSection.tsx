@@ -14,6 +14,8 @@ import { UnsentContext } from "../../ui/useUnsent";
 
 const LABELS: Record<CollectionName, string> = { applications: "Applications", companies: "Companies", contacts: "Contacts", assets: "Assets", answers: "Answers", interviews: "Interviews", prep: "Prep" };
 const ONE: Record<CollectionName, string> = { applications: "application", companies: "company", contacts: "contact", assets: "asset", answers: "answer", interviews: "interview", prep: "prep item" };
+/** What the records of a list are called when there are many: like the list, but for "prep". */
+const manyOf = (c: CollectionName) => (c === "prep" ? "prep items" : c);
 
 async function readFileText(file: File): Promise<string> {
   if (typeof file.text === "function") return file.text();
@@ -147,7 +149,7 @@ export function BackupSection() {
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "merge"} onChange={() => setMode("merge")} /> Merge into current data</label>
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> {replaceWhat(pending.backup)}</label>
           </div>
-          <p className="muted">Merge writes every record in the file over any current record with the same id. {sparesAList(pending.backup) ? "In the other lists, Replace also deletes current records that the file does not contain." : "Replace also deletes current records the file does not contain."} {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
+          <p className="muted">Merge writes every record in the file over any current record with the same id. {sparesAList(pending.backup) ? `Replace also deletes current ${inWords(listsOf(pending.backup).map(manyOf))} that the file does not contain.` : "Replace also deletes current records the file does not contain."} {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
           <button type="button" className={mode === "replace" ? "btn danger" : "btn primary"} onClick={() => void restore()} disabled={busy || repo.readOnly}>Restore</button>
           {progress ? <p aria-live="polite">{progress.done} of {progress.total} steps done</p> : null}
         </div>

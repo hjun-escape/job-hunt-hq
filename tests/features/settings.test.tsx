@@ -269,7 +269,6 @@ describe("SettingsPage", () => {
     const BOTH_KEEP = "come from the file; pick-list entries you added since the backup are kept.";
     const MERGE = "Merge writes every record in the file over any current record with the same id.";
     const DELETES = "Replace also deletes current records the file does not contain.";
-    const DELETES_OTHERS = "In the other lists, Replace also deletes current records that the file does not contain.";
     const ALL = "Replace everything";
     const LISTS = "Replace the lists in this file";
     /** Chooses to replace, which must be called this, and presses Restore. Gives the question, which must be called the same. */
@@ -281,10 +280,10 @@ describe("SettingsPage", () => {
       return screen.findByRole("alertdialog", { name: `${choice}?` });
     };
     it.each([
-      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", LISTS, DELETES_OTHERS, "Settings and profile", "application, company, contact, interview and prep item"],
-      [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are.", "1 companies, 1 assets, 1 answers, 0 interviews, 0 prep", LISTS, DELETES_OTHERS, "Settings and profile", "application, company, asset, answer, interview and prep item"],
+      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, contacts, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, contact, interview and prep item"],
+      [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are.", "1 companies, 1 assets, 1 answers, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, assets, answers, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, asset, answer, interview and prep item"],
       [["profile"], "The profile is not in this file, so a restore leaves yours as it is.", "1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep", ALL, DELETES, "Settings", "record"],
-      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", LISTS, DELETES_OTHERS, "Settings", "application, company, interview and prep item"],
+      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, interviews and prep items that the file does not contain.", "Settings", "application, company, interview and prep item"],
     ])("says of a file without %j what stays, and counts nothing of it although it is there", async (leftOut, note, counted, choice, deletes, fromFile, goes) => {
       await open("#/settings");
       const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
@@ -293,9 +292,12 @@ describe("SettingsPage", () => {
       expect((await askToReplace(choice)).textContent).toContain(`Every current ${goes} is deleted, then the backup is written.`);
     });
 
-    it("says of a full backup what it said before", async () => {
+    it.each([
+      ["a full backup", undefined],
+      ["a file without something that the app does not know", ["letters"]],
+    ])("says of %s what it said before", async (_, leftOut) => {
       await open("#/settings");
-      const said = await pick(buildBackup({ ...parts, ...theirs }, NOW));
+      const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
       expect(said).toBe("file.json: 0 applications, 1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep. Exported 2026-09-11. Merge into current data Replace everything"
         + `${MERGE} ${DELETES} Settings and profile ${MERGE_KEEPS}Restore`);
       const paragraphs = [...screen.getByText(/^file\.json: /).parentElement!.querySelectorAll("p")];
