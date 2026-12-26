@@ -55,7 +55,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <>
           <SaveIndicator status={status} />
           <button type="button" className="btn danger" disabled={linked.length > 0 || contacts.length > 0 || repo.readOnly}
-            title={deleteBlockedBy ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
+            title={deleteBlockedBy && !ro ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
             Delete company
           </button>
         </>

@@ -14,7 +14,7 @@ import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, 
 import { PICK_LIST_LABELS } from "../../src/domain/pickLists";
 import { failingDb } from "../store/gatedDb";
 import { watchedDb } from "../store/watchedDb";
-import { pressEverything, settle, snapshot, type Stop } from "./pressEverything";
+import { aSecondLater, pressEverything, settle, snapshot, type Stop } from "./pressEverything";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const TZ = "America/Toronto";
@@ -75,7 +75,8 @@ async function open(canEdit: boolean, records: Record<string, unknown> = RECORDS
   const { db, asked } = watchedDb(real, { refuse: !canEdit });
   const sample = createFakeSample({ json: () => ({ must: ["Go"], nice: ["gRPC"] }) });
   const caps = {
-    ...absentCapabilities(), db: Promise.resolve(db), assets: Promise.resolve(createFakeAssets()), downloads: Promise.resolve(createFakeDownloads()),
+    // On a read-only view the platform gives no file store (assets.d.ts).
+    ...absentCapabilities(), db: Promise.resolve(db), assets: Promise.resolve(canEdit ? createFakeAssets() : null), downloads: Promise.resolve(createFakeDownloads()),
     sample: Promise.resolve(sample), user: Promise.resolve({ canEdit: async () => canEdit }),
   };
   window.location.hash = "#/";
@@ -172,7 +173,7 @@ const MAY: Record<string, string[]> = {
   "/prep/pr_1": ["button Close", "button Edit", "button Preview"],
   "/prep/pr_1 Preview": ["button Close", "button Edit", "button Preview"],
   ...Object.fromEntries(GONE.map((path) => [path, ["button Close"]])),
-  "/settings": [TOP, "select List", "button Refresh storage usage", "button Download backup (JSON)", "select Collection to export", "button Export CSV"],
+  "/settings": [TOP, "select List", "button Download backup (JSON)", "select Collection to export", "button Export CSV"],
   "/search?q=fernway": [TOP],
 };
 
@@ -286,12 +287,12 @@ describe("somebody who may only look", () => {
       "/interviews/iv_1: button Hidden from you",
     ]);
     // The rest is on for an editor, and in the same place for both. Only a card cannot be dragged at all, and what
-    // belongs to a hidden record is not there.
+    // belongs to a hidden record or to the file store is not there.
     expect(without([...editor.on, ...editor.off], [...viewer.on, ...viewer.off])).toEqual([
       "Platform Engineer 2027-01-09 (Sat)", "Site Engineer B 2027-01-14 (Thu)", "Test Engineer", "Backend Engineer A 2027-02-01 (Mon)",
     ].map((card) => `/applications?view=board: article Fernway ${card}`).concat(
       ["Copy Why us", "Detach Why us", "Copy Why now", "Detach Why now"].map((name) => `/applications/app_1 Answers: button ${name}`),
-      ["/interviews/iv_1: button Noor Haddad", "/interviews/iv_3: button Noor Haddad (Fernway)"],
+      ["/interviews/iv_1: button Noor Haddad", "/interviews/iv_3: button Noor Haddad (Fernway)", "/settings: button Refresh storage usage"],
     ));
     expect(editor.on).toEqual(expect.arrayContaining([
       "/applications/app_1 Overview: select Application status", "/applications/app_1 Overview: button Extract requirements", "/applications/app_1 Answers: button Draft with Claude",
@@ -299,7 +300,9 @@ describe("somebody who may only look", () => {
     ]));
   }, 120_000);
 
-  /** Collects every write that was asked for and every message about an error, by what was used last. */
+  /** Collects every write that was asked for and every message about an error, by what was used last. A write that waits
+   * is blamed on a later step: one that is stored 400 ms after the typing on whatever is used by then. So a control that
+   * is named here and writes nothing may only have come after the one that does. */
   const watch = (asked: string[]) => {
     const trouble: string[] = [];
     let known = 0;
@@ -351,6 +354,7 @@ describe("somebody who may only look", () => {
     check("a card dropped on another column");
     expect(screen.getByRole("region", { name: "Applied" }).textContent).toContain("Backend Engineer");
 
+    await aSecondLater(check);
     expect(trouble).toEqual([]);
     expect(sample.calls).toEqual([]);
   }, 120_000);
@@ -360,6 +364,7 @@ describe("somebody who may only look", () => {
     const { trouble, check } = watch(asked);
     // Without the settings with one more pick list.
     const kinds = await pressEverything(STOPS.filter((stop, n) => stop.name !== STOPS[n - 1]?.name), check);
+    await aSecondLater(check);
     expect(trouble).toEqual([]);
     expect(sample.calls).toEqual([]);
     // It did see them: a link, a row, a card, and a drawer with the ground around it.
@@ -423,7 +428,7 @@ describe("what somebody who may only look reads", () => {
   });
 
   it("is asked to add nothing on any other screen either, and gets no link to a page that is hidden", async () => {
-    const ASKS = /\b(add|attach|choose|drop|manage|paste|pick|set|track|upload)\b/i;
+    const ASKS = /\b(add|archive|attach|choose|delete|drop|manage|paste|pick|reassign|rename|set|track|upload)\b/i;
     /** What stands in boxes for something new, beside a label or in place of one. */
     const NAMES = ["Label", "https://", "Name", "Two Sum, Design a rate limiter, 'Tell me about a conflict'…"];
     const closed = NAV.filter((n) => n.private).map((n) => `a[href^="#${n.to}"]`).join(", ");
@@ -433,6 +438,7 @@ describe("what somebody who may only look reads", () => {
       for (const stop of stops) {
         await stop.open();
         for (const el of document.querySelectorAll(".muted, .empty, .field-hint")) if (ASKS.test(el.textContent ?? "")) found.push(`${stop.name}: ${el.textContent}`);
+        for (const el of document.querySelectorAll<HTMLElement>("[title]")) if (ASKS.test(el.title)) found.push(`${stop.name}: ${keyOf(el)}, with the tip ${el.title}`);
         // In a box that is there to be read a hint would look like its text, and "1.36" like a rate that is stored.
         for (const el of document.querySelectorAll<HTMLInputElement>("[placeholder]")) if (el.readOnly || (el.disabled && !NAMES.includes(el.placeholder))) found.push(`${stop.name}: ${el.placeholder}`);
         for (const el of document.querySelectorAll(closed)) found.push(`${stop.name}: link to ${el.getAttribute("href")}`);
@@ -441,6 +447,20 @@ describe("what somebody who may only look reads", () => {
       cleanup();
     }
   }, 120_000);
+
+  it("reads what the pick lists are for, and an editor how to change them and what keeps an entry or a company from being deleted", async () => {
+    const tip = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+    for (const [who, canEdit] of people) {
+      await open(canEdit);
+      await visit("/settings");
+      expect(words().includes("Pick listsThe choices that the records use."), who).toBe(!canEdit);
+      expect(words().includes("Pick listsRename freely: records reference entries by id. Archive an entry to hide it from new selections. Entries in use cannot be deleted."), who).toBe(canEdit);
+      expect([tip("Delete applied"), tip("Delete ghosted")], who).toEqual(canEdit ? ["In use by existing records; archive it instead", "Delete"] : [null, null]);
+      await visit("/companies/co_1");
+      expect(tip("Delete company"), who).toBe(canEdit ? "Reassign or delete its applications and contacts first" : null);
+      cleanup();
+    }
+  });
 
   it("reads that a record is hidden where an application names one, and nothing new where it names none", async () => {
     await open(false);
@@ -527,11 +547,12 @@ describe("what somebody who may only look reads", () => {
     await visit("/settings");
     expect(words()).toContain("An export holds the records you can see and the settings. Contacts, assets, answers and the profile are hidden from you.");
     expect(words()).not.toContain("every record");
+    expect(words()).toContain("FilesFile storage is not available in this view.");
     expect(exported()).toEqual(["Applications", "Companies", "Interviews", "Prep"]);
   });
 
   it("reads the same in the preview on the own computer, which holds every record", async () => {
-    const stops = [page("/"), ...STOPS.filter((stop) => stop.inDrawer), page("/contacts"), page("/search?q=noor")];
+    const stops = [page("/"), ...STOPS.filter((stop) => stop.inDrawer), page("/contacts"), page("/search?q=noor"), page("/settings")];
     const read = async () => {
       const said: string[] = [];
       for (const stop of stops) {
@@ -552,7 +573,7 @@ describe("what somebody who may only look reads", () => {
     } finally {
       window.history.replaceState(null, "", "/");
     }
-  });
+  }, 120_000);
 
   it("is the only one who reads it: to an editor a missing record is missing", async () => {
     const { "contacts/ct_1": _contact, "assets/as_1": _resume, "assets/as_2": _letter, "answers/an_1": _why, "answers/an_2": _now, ...rest } = RECORDS;
@@ -585,7 +606,7 @@ describe("what somebody who may only look reads", () => {
 });
 
 describe("the line for somebody who may only look", () => {
-  const LINE = "You can look at this tracker but not change it. Only its owner and Editors can.";
+  const LINE = "You can look at this tracker but not change it. Only its owner and Editors can. If you are one of them, reload the page.";
   const STORAGE = "Storage is unavailable in this view. You can browse, but changes will not be saved.";
   const show = async (db: DB | null, canEdit: boolean) => {
     window.location.hash = "#/";

@@ -1,6 +1,6 @@
 import { useContext, useRef, useState } from "react";
 import { saveText } from "../../capabilities/downloads";
-import { buildBackup, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
+import { buildBackup, isByViewer, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
 import { HIDDEN_LISTS } from "../../domain/hidden";
 import { nowIso } from "../../domain/ids";
@@ -54,7 +54,7 @@ export function BackupSection() {
       toast.show(e instanceof Error ? e.message : "Could not save the file.", "error");
     }
   };
-  const downloadBackup = () => download(`job-hunt-hq-backup-${stamp()}.json`, JSON.stringify(buildBackup({ ...state, settings, profile }, nowIso()), null, 2));
+  const downloadBackup = () => download(`job-hunt-hq-${state.canEdit ? "" : "partial-"}backup-${stamp()}.json`, JSON.stringify(buildBackup({ ...state, settings, profile }, nowIso()), null, 2));
   const downloadCsv = () => download(`job-hunt-hq-${csvCollection}-${stamp()}.csv`, collectionCsv(Object.values(state[csvCollection])));
 
   const onPick = async (file: File | undefined) => {
@@ -76,7 +76,8 @@ export function BackupSection() {
   const restore = async () => {
     if (!pending || busy) return;
     if (mode === "replace") {
-      const ok = await confirm({ title: "Replace everything?", message: "Every current record is deleted, then the backup is written. Uploaded files stay in storage. Type REPLACE to continue.", confirmLabel: "Replace", typed: "REPLACE" });
+      const goes = isByViewer(pending.backup) ? "application, company, interview and prep item" : "record";
+      const ok = await confirm({ title: "Replace everything?", message: `Every current ${goes} is deleted, then the backup is written. Uploaded files stay in storage. Type REPLACE to continue.`, confirmLabel: "Replace", typed: "REPLACE" });
       if (!ok) return;
     }
     const steps = planRestore(pending.backup, store.getState(), mode);
@@ -127,11 +128,12 @@ export function BackupSection() {
       {pending ? (
         <div className="section">
           <p>{pending.fileName}: {summary(pending.backup)}. Exported {String(pending.backup.exportedAt ?? "").slice(0, 10)}.</p>
+          {isByViewer(pending.backup) ? <p>This file was saved by a viewer. Contacts, assets, answers and the profile are not in it, so a restore leaves yours as they are.</p> : null}
           <div className="row" role="radiogroup" aria-label="Restore mode">
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "merge"} onChange={() => setMode("merge")} /> Merge into current data</label>
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> Replace everything</label>
           </div>
-          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. Settings and profile come from the file; in merge mode, pick-list entries you added since the backup are kept.</p>
+          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. {isByViewer(pending.backup) ? "Settings" : "Settings and profile"} come from the file; in merge mode, pick-list entries you added since the backup are kept.</p>
           <button type="button" className={mode === "replace" ? "btn danger" : "btn primary"} onClick={() => void restore()} disabled={busy || repo.readOnly}>Restore</button>
           {progress ? <p aria-live="polite">{progress.done} of {progress.total} steps done</p> : null}
         </div>

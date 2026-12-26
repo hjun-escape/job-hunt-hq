@@ -1,5 +1,6 @@
 import { defaultPickLists, defaultProfile, defaultSettings, SCHEMA_VERSION } from "./defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep } from "./factories";
+import { HIDDEN_LISTS } from "./hidden";
 import { nowIso } from "./ids";
 import { MIGRATIONS, migrateSettings, type Migration } from "./migrate";
 import type { Answer, Application, AssetDoc, CollectionName, Company, Contact, EntityMap, Interview, PickEntry, PickLists, PrepItem, Profile, RecordSets, Settings } from "./types";
@@ -16,6 +17,9 @@ export interface Backup {
   app: "job-hunt-hq";
   schemaVersion: number;
   exportedAt: string;
+  /** What whoever saved the file does not get, by name. Its place in the file is empty or blank, and says nothing of
+   * what there is. */
+  leftOut?: string[];
   settings: Settings;
   profile: Profile;
   applications: Application[];
@@ -36,11 +40,15 @@ export type RestoreStep =
 /** Parents before children so references resolve while restoring. */
 export const RESTORE_ORDER: CollectionName[] = ["companies", "contacts", "assets", "answers", "applications", "interviews", "prep"];
 
-export function buildBackup(state: RecordSets & { settings: Settings; profile: Profile }, now: string): Backup {
+/** What a viewer does not get. */
+const KEPT_FROM_VIEWERS: string[] = [...HIDDEN_LISTS, "profile"];
+
+export function buildBackup(state: RecordSets & { settings: Settings; profile: Profile; canEdit?: boolean }, now: string): Backup {
   return {
     app: "job-hunt-hq",
     schemaVersion: state.settings.schemaVersion,
     exportedAt: now,
+    ...(state.canEdit === false ? { leftOut: KEPT_FROM_VIEWERS } : {}),
     settings: state.settings,
     profile: state.profile,
     applications: Object.values(state.applications),
@@ -52,6 +60,9 @@ export function buildBackup(state: RecordSets & { settings: Settings; profile: P
     prep: Object.values(state.prep),
   };
 }
+
+/** Whether a viewer saved it. */
+export const isByViewer = (backup: Backup): boolean => KEPT_FROM_VIEWERS.every((name) => backup.leftOut?.includes(name));
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -86,6 +97,7 @@ export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VER
   if (typeof raw.schemaVersion !== "number") problems.push("schemaVersion is missing.");
   else if (raw.schemaVersion > currentVersion) problems.push(`schemaVersion ${raw.schemaVersion} is newer than this app understands (${currentVersion}). Update the app first.`);
   if (typeof raw.exportedAt !== "string" || !raw.exportedAt) problems.push("exportedAt is missing.");
+  if (raw.leftOut !== undefined && !Array.isArray(raw.leftOut)) problems.push("leftOut must be an array.");
   const settings = raw.settings;
   let listsPresent = false;
   if (!isObject(settings)) {
@@ -174,6 +186,7 @@ function normalizeDoc(name: CollectionName, doc: EntityMap[CollectionName], now:
 }
 
 /** Merge upserts every document; replace also deletes current documents the backup does not carry. Settings/profile first.
+ * What the backup says it leaves out stays as it is in both: no blank profile is written, and no document deleted.
  * Merge keeps pick-list entries the backup lacks but current data has; replace keeps the backup's lists as they are.
  * Every document, and the backup's own settings/profile, are normalized through their defaults/factory first so a
  * structurally incomplete backup (missing arrays, missing pick lists) still restores instead of bricking the page. */
@@ -201,12 +214,12 @@ export function planRestore(
     ? { ...migratedSettings, pickLists: unionPickLists(migratedSettings.pickLists, current.settings.pickLists) }
     : migratedSettings;
   const profile: Profile = { ...defaultProfile(now), ...backup.profile };
-  const steps: RestoreStep[] = [
-    { kind: "settings", settings },
-    { kind: "profile", profile },
-  ];
+  const leftOut = new Set(backup.leftOut);
+  const steps: RestoreStep[] = [{ kind: "settings", settings }];
+  if (!leftOut.has("profile")) steps.push({ kind: "profile", profile });
   if (mode === "replace") {
     for (const name of RESTORE_ORDER) {
+      if (leftOut.has(name)) continue;
       const keep = new Set((backup[name] as { id: string }[]).map((d) => d.id));
       for (const id of Object.keys(current[name])) if (!keep.has(id)) steps.push({ kind: "delete", collection: name, id });
     }

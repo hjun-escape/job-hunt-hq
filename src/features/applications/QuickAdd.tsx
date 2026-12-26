@@ -5,6 +5,18 @@ import { Field } from "../../ui/fields";
 import { useSaver } from "../../ui/useSaver";
 import { isEnter, lockedBox, openChoice, useUnsent } from "../../ui/useUnsent";
 
+const BLANK = { title: "", company: "", url: "", countryId: "", channelId: "", statusId: "saved" };
+/** What is typed into the form. It is kept while the form is closed. */
+const useForm = () => useUnsent("new application", BLANK);
+
+/** Opens the form. Where nothing can be changed any more it still does so for as long as there is a text in the form,
+ * which could not be read or copied otherwise. */
+export function QuickAddButton({ onClick }: { onClick: () => void }) {
+  const { repo } = useApp();
+  const [{ title, company, url }] = useForm();
+  return <button type="button" className="btn primary" onClick={onClick} disabled={repo.readOnly && !(title || company || url)}>New application</button>;
+}
+
 export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { repo } = useApp();
   const state = useAppState();
@@ -14,8 +26,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const countries = pl.countries.filter((c) => !c.archived);
   const channels = pl.channels.filter((c) => !c.archived);
   const openStatuses = pl.statuses.filter((s) => s.group === "open" && !s.archived);
-  const blank = { title: "", company: "", url: "", countryId: "", channelId: "", statusId: "saved" };
-  const [kept, setForm] = useUnsent("new application", blank);
+  const [kept, setForm] = useForm();
   // Kept like the form, which can come back before its save has landed.
   const [saving, setSaving] = useUnsent("new application saving", false);
   const form = { ...kept, countryId: openChoice(kept.countryId, countries), channelId: openChoice(kept.channelId, channels), statusId: openChoice(kept.statusId, openStatuses) };
@@ -35,7 +46,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
         ...(form.url.trim() ? { url: form.url.trim() } : {}),
       });
       // Not `send`: the form stays filled in until the drawer closes. What was typed meanwhile is kept.
-      setForm((now) => (now === kept ? blank : now));
+      setForm((now) => (now === kept ? BLANK : now));
       onClose();
       navigate(`/applications/${app.id}`);
     }).then(() => setSaving(false));

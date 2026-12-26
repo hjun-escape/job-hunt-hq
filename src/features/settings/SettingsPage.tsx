@@ -97,7 +97,7 @@ export function SettingsPage() {
 
       <div className="section">
         <h2>Pick lists</h2>
-        <p className="muted">Rename freely: records reference entries by id. Archive an entry to hide it from new selections. Entries in use cannot be deleted.</p>
+        <p className="muted">{ro ? "The choices that the records use." : "Rename freely: records reference entries by id. Archive an entry to hide it from new selections. Entries in use cannot be deleted."}</p>
         <PickListEditor />
       </div>
 

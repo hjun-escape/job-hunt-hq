@@ -26,6 +26,16 @@ describe("createCapabilities", () => {
     }
   });
 
+  it("gives a file store on the dev page, and none to a viewer, as the platform does", async () => {
+    expect(await createCapabilities().assets).not.toBeNull();
+    window.history.replaceState(null, "", "/dev.html?viewer");
+    try {
+      expect(await createCapabilities().assets).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   describe("dev.html?viewer", () => {
     const RECORDS = {
       "applications/app_1": { title: "Backend Engineer" }, "contacts/ct_1": { name: "Noor Haddad" },

@@ -23,7 +23,8 @@ export function createCapabilities(): Capabilities {
   const viewer = new URLSearchParams(window.location.search).has("viewer");
   return {
     db: Promise.resolve(createFakeDb({ persistKey: DEV_PERSIST_KEY, rules: viewer ? declared.rules : undefined })),
-    assets: Promise.resolve(createFakeAssets()),
+    // On a read-only view the platform gives no file store (assets.d.ts).
+    assets: Promise.resolve(viewer ? null : createFakeAssets()),
     downloads: Promise.resolve(createAnchorDownloads()),
     sample: Promise.resolve(createFakeSample({
       reply: (input) => `(dev sample) This is a canned draft. The real page streams Claude's answer here.\n\nPrompt began: ${typeof input === "string" ? input.slice(0, 80) : "…"}`,

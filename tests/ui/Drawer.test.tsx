@@ -1,3 +1,4 @@
+import type { SetStateAction } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { absentCapabilities } from "../../src/capabilities/types";
@@ -5,6 +6,7 @@ import { AppContext } from "../../src/store/context";
 import { Repository } from "../../src/store/repository";
 import { createStore } from "../../src/store/store";
 import { Drawer } from "../../src/ui/Drawer";
+import { DrawersOverPage } from "../../src/ui/WhyReadOnly";
 
 describe("Drawer focus", () => {
   it("moves focus into the dialog on open and restores it on close", () => {
@@ -59,7 +61,7 @@ describe("Drawer closeGuard", () => {
 });
 
 describe("Drawer of somebody who can change nothing", () => {
-  const LINE = "You can look at this tracker but not change it. Only its owner and Editors can.";
+  const LINE = "You can look at this tracker but not change it. Only its owner and Editors can. If you are one of them, reload the page.";
   const STORAGE = "Storage is unavailable in this view. You can browse, but changes will not be saved.";
   const show = (state: { canEdit?: boolean; readOnly?: boolean }, onClose = () => {}) => {
     const store = createStore({ ready: true, ...state });
@@ -85,6 +87,36 @@ describe("Drawer of somebody who can change nothing", () => {
     expect(container.querySelector(".banner")).toBeNull();
     cleanup();
     expect(render(<Drawer open title="Fernway" onClose={() => {}}><input aria-label="Name" /></Drawer>).container.innerHTML).toBe(withState);
+  });
+
+  /** A drawer over a page that counts, as the shell does, how many cover its line. */
+  const overPage = (state: { canEdit?: boolean; readOnly?: boolean }) => {
+    const store = createStore({ ready: true, ...state });
+    const services = { store, repo: new Repository(null, store), caps: absentCapabilities() };
+    let covering = 0;
+    const count = vi.fn((next: SetStateAction<number>) => { covering = typeof next === "function" ? next(covering) : next; });
+    const page = (open: boolean) => <AppContext.Provider value={services}><DrawersOverPage value={count}><Drawer open={open} title="Fernway" onClose={() => {}}>One</Drawer></DrawersOverPage></AppContext.Provider>;
+    const { rerender } = render(page(false));
+    return { store, count, covering: () => covering, show: (open: boolean) => rerender(page(open)) };
+  };
+
+  it.each([["a viewer", { canEdit: false }], ["an editor whose storage failed", { readOnly: true }]])("covers the line of the page for %s, for as long as it is open", (_who, state) => {
+    const { covering, show } = overPage(state);
+    expect(covering()).toBe(0);
+    show(true);
+    expect(covering()).toBe(1);
+    show(false);
+    expect(covering()).toBe(0);
+  });
+
+  it("has the page count nothing for an editor with working storage, because that draws the whole page once more", () => {
+    const { store, count, covering, show } = overPage({});
+    show(true);
+    show(false);
+    expect(count).not.toHaveBeenCalled();
+    show(true);
+    act(() => { store.setState({ readOnly: true }); });
+    expect(covering()).toBe(1);
   });
 
   it("keeps the focus on the drawer and closes with Escape", async () => {

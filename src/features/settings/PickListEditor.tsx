@@ -147,7 +147,7 @@ export function PickListEditor() {
                     </td>
                     <td>
                       <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || ro}
-                        title={inUse ? "In use by existing records; archive it instead" : "Delete"}
+                        title={ro ? undefined : inUse ? "In use by existing records; archive it instead" : "Delete"}
                         onClick={() => void erase(() => write((curList) => removeEntry(curList, e.id)), row)}>Delete</button>
                     </td>
                   </tr>

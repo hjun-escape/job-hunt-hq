@@ -167,6 +167,8 @@ describe("what the rules let a viewer do at a path", () => {
     ["is not judged by a rule for what lies below", [ROOT, { path: "contacts/ct_1", read: "admin", write: "admin" }], "contacts/ct_2", "reads"],
     ["gets what a rule leaves out from the next one above", [ROOT, { path: "tasks", read: "interact" }], "tasks/t1", "reads"],
     ["does not write what may not be read", [{ path: "tasks", read: "admin" }], "tasks/t1", "nothing"],
+    ["does not write at a level nobody knows", [{ path: "tasks", read: "view", write: "editor" }], "tasks/t1", "reads"],
+    ["does not read at a level nobody knows", [{ path: "tasks", read: "editor", write: "interact" }], "tasks/t1", "nothing"],
     ["is below the owner", [{ path: "tasks", read: "owner", write: "owner" }], "tasks/t1", "nothing"],
   ])("%s", (_what, rules, path, can) => {
     expect(may(rules, path)).toBe(can);

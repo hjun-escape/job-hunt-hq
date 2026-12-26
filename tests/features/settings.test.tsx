@@ -6,7 +6,7 @@ import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { absentCapabilities, type Capabilities } from "../../src/capabilities/types";
 import { buildBackup } from "../../src/domain/backup";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany } from "../../src/domain/factories";
+import { buildApplication, buildCompany, buildContact } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { Settings } from "../../src/domain/types";
 import { heldDb } from "../store/gatedDb";
@@ -164,6 +164,57 @@ describe("SettingsPage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
     await waitFor(async () => expect((await db.doc("companies/co_old").get()).exists).toBe(false));
     expect((await db.doc("companies/co_imp").get()).exists).toBe(true);
+  });
+
+  describe("a backup saved by a viewer", () => {
+    const NOTE = "This file was saved by a viewer. Contacts, assets, answers and the profile are not in it, so a restore leaves yours as they are.";
+    const FROM_FILE = /Settings and profile come from the file/;
+    const records = { applications: {}, companies: { co_imp: buildCompany({ name: "Oakline" }, "co_imp", NOW) }, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} };
+    const parts = { settings: defaultSettings("America/Toronto", NOW), profile: defaultProfile(NOW), ...records };
+    const pick = async (backup: object) => {
+      fireEvent.change(screen.getByLabelText("Restore from backup"), { target: { files: [new File([JSON.stringify(backup)], "file.json", { type: "application/json" })] } });
+      return (await screen.findByText(/^file\.json: /)).parentElement!.textContent;
+    };
+
+    it("has a name of its own and says what is not in it", async () => {
+      const downloads = createFakeDownloads();
+      await open("#/settings", undefined, { downloads: Promise.resolve(downloads), user: Promise.resolve({ canEdit: async () => false }) });
+      fireEvent.click(await screen.findByRole("button", { name: "Download backup (JSON)" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(1));
+      expect(downloads.saved[0].filename).toMatch(/^job-hunt-hq-partial-backup-\d{4}-\d{2}-\d{2}\.json$/);
+      expect(JSON.parse(downloads.saved[0].data)).toMatchObject({ leftOut: ["contacts", "assets", "answers", "profile"], contacts: [], assets: [], answers: [] });
+    });
+
+    it("tells whoever restores it that their own stay, and any other file says nothing of it", async () => {
+      await open("#/settings");
+      const said = await pick(buildBackup({ ...parts, canEdit: false }, NOW));
+      expect(said).toContain(NOTE);
+      expect(said).not.toMatch(FROM_FILE);
+      for (const other of [buildBackup(parts, NOW), { ...buildBackup(parts, NOW), leftOut: ["letters"] }]) {
+        const saidNow = await pick(other);
+        expect(saidNow).not.toContain("saved by a viewer");
+        expect(saidNow).toMatch(FROM_FILE);
+      }
+    });
+
+    it("leaves the profile and the contacts of the owner where it replaces the rest", async () => {
+      const db = await open("#/settings", async (d) => {
+        await d.doc("profile/main").set({ ...defaultProfile(NOW), name: "Noor Haddad" } as unknown as Record<string, unknown>);
+        await d.doc("contacts/ct_1").set(buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) as unknown as Record<string, unknown>);
+        await d.doc("companies/co_old").set(buildCompany({ name: "Fernway" }, "co_old", NOW) as unknown as Record<string, unknown>);
+      });
+      await pick(buildBackup({ ...parts, canEdit: false }, NOW));
+      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain("Every current application, company, interview and prep item is deleted, then the backup is written.");
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "REPLACE" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+      await waitFor(async () => expect((await db.doc("companies/co_imp").get()).exists).toBe(true));
+      expect((await db.doc("companies/co_old").get()).exists).toBe(false);
+      expect((await db.doc("profile/main").get()).data()?.name).toBe("Noor Haddad");
+      expect((await db.doc("contacts/ct_1").get()).exists).toBe(true);
+    });
   });
 
   it("counts settings, profile and record writes -- not just document creates -- in the quota toast", async () => {

@@ -34,6 +34,14 @@ describe("boxes that take no change", () => {
     }
   });
 
+  it("keep each part of a date as strong as the box, which Safari would pale by itself", () => {
+    // The one for AM and PM has two names: the first is Chrome's, the second Safari's.
+    const parts = ["year-field", "month-field", "day-field", "hour-field", "minute-field", "ampm-field", "meridiem-field", "text"].map((part) => `input:disabled::-webkit-datetime-edit-${part}`);
+    const said = /\n(input:disabled::-webkit-datetime-edit[^{]*)\{([^}]*)\}/.exec(css)?.slice(1);
+    expect(said?.[0].split(",").map((one) => one.trim()).sort()).toEqual(parts.sort());
+    for (const one of ["color: var(--text);", "-webkit-text-fill-color: currentcolor;", "opacity: 1;"]) expect(said?.[1]).toContain(one);
+  });
+
   it("mute the whole frame of a tag field, which is what looks like its box", () => {
     expect(rule(".tags")).toContain("background: var(--surface);");
     // Read-only while a tag stands in it that was not added.

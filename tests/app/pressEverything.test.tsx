@@ -1,7 +1,7 @@
-import { useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { useEffect, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pressEverything } from "./pressEverything";
+import { aSecondLater, pressEverything } from "./pressEverything";
 
 /** What must not happen. */
 const write = vi.fn();
@@ -29,6 +29,21 @@ function Opens({ by = "div", children }: { by?: "div" | "button"; children: Reac
 function Asks() {
   const [sure, setSure] = useState(false);
   return <span onClick={() => (sure ? write() : setSure(true))}>{sure ? "Sure?" : "Reject"}</span>;
+}
+/** Is told apart from before only by what `armed` gives it once it was pressed. */
+function Arms({ armed }: { armed: HTMLAttributes<HTMLElement> }) {
+  const [isArmed, arm] = useState(false);
+  return <span {...(isArmed ? armed : { onClick: () => arm(true) })}>Clear notes</span>;
+}
+/** A list with a record that opens in a drawer over it, and what else stands on the page while it is open. */
+function List({ below }: { below: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p onClick={() => setOpen(true)}>Fernway</p>
+      {open ? <><section>{below}</section><div><aside role="dialog" onClick={(e) => e.stopPropagation()}>Notes</aside></div></> : null}
+    </>
+  );
 }
 /** Two things that take each other's place for ever. */
 function Turns() {
@@ -96,6 +111,34 @@ describe("a walk over everything that can be pressed", () => {
 
   it("finds what asks first, in the same place", async () => {
     expect(await found(<Asks />)).toEqual(["page: span Reject, pressed: span Sure?, pressed"]);
+  });
+
+  it("finds what asks first and looks or listens differently then, with the same words in the same place", async () => {
+    const twice = ["page: span Clear notes, pressed: span Clear notes, pressed"];
+    expect(await found(<Arms armed={{ className: "armed", onClick: () => write() }} />)).toEqual(twice);
+    expect(await found(<Arms armed={{ onClick: () => write() }} />)).toEqual(twice);
+    expect(await found(<Arms armed={{ onDoubleClick: () => write() }} />)).toEqual(["page: span Clear notes, pressed: span Clear notes, pressed twice"]);
+  });
+
+  it("finds a key in something that only a press gives the focus to", async () => {
+    const line = <div onKeyDown={(e) => { if (e.key === "Delete" && e.target !== e.currentTarget) write(); }}><p tabIndex={-1}>One</p><b>Two</b></div>;
+    expect(await found(line)).toEqual(["page: p One, Delete"]);
+  });
+
+  it("finds what stands below an open drawer, which the stop for the drawer leaves out", async () => {
+    const names: string[] = [];
+    const open = async () => { cleanup(); render(<List below={<b onClick={write}>Rename</b>} />); };
+    const openDrawer = async () => { await open(); fireEvent.click(screen.getByText("Fernway")); };
+    await pressEverything([{ name: "list", open }, { name: "drawer", open: openDrawer, inDrawer: true }], (what) => { for (const _ of write.mock.calls.splice(0)) names.push(what); });
+    expect(names).toEqual(["list: p Fernway, pressed: b Rename, pressed"]);
+  });
+
+  it("finds a write that waits, a second after the last step", async () => {
+    const waits = <span onClick={() => { setTimeout(write, 400); }}>Tidy up</span>;
+    expect(await found(waits)).toEqual([]);
+    const names: string[] = [];
+    await aSecondLater((what) => { for (const _ of write.mock.calls.splice(0)) names.push(what); });
+    expect(names).toEqual(["a second after the last step"]);
   });
 
   it("finds nothing where nothing writes, and comes to an end", async () => {

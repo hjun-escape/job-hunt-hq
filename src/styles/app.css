@@ -35,6 +35,11 @@ textarea { resize: vertical; }
 /* Takes no change. Only the ground is muted: the text is there to be read, and a browser would pale it, Safari with
    -webkit-text-fill-color, which wins over `color`. */
 input:disabled, select:disabled, textarea:disabled, input[readonly], textarea[readonly] { background: var(--surface-2); color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
+/* Safari pales the parts of a date by themselves: only a rule for each of them reaches them, none for the box or for
+   what is around them. */
+input:disabled::-webkit-datetime-edit-year-field, input:disabled::-webkit-datetime-edit-month-field, input:disabled::-webkit-datetime-edit-day-field,
+input:disabled::-webkit-datetime-edit-hour-field, input:disabled::-webkit-datetime-edit-minute-field, input:disabled::-webkit-datetime-edit-ampm-field,
+input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-datetime-edit-text { color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
 .btn { font: inherit; padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .btn:hover { background: var(--surface-2); }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }

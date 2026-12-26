@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { DrawersOverPage, WhyReadOnly } from "./WhyReadOnly";
+import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { WhyReadOnly } from "./WhyReadOnly";
 
 interface DrawerProps {
   open: boolean;
@@ -37,12 +37,6 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
     asideRef.current?.focus();
     return () => { previous?.focus(); };
   }, [open]);
-  const count = useContext(DrawersOverPage);
-  useLayoutEffect(() => {
-    if (!open) return;
-    count((n) => n + 1);
-    return () => count((n) => n - 1);
-  }, [open, count]);
   if (!open) return null;
   return (
     <div className="drawer-backdrop" onMouseDown={keepCursor} onClick={() => void attempt()}>
@@ -51,7 +45,7 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
           <div className="drawer-title">{title}</div>
           <button type="button" className="btn ghost" onMouseDown={keepCursor} onClick={() => void attempt()} aria-label="Close">✕</button>
         </header>
-        <div className="drawer-body"><WhyReadOnly />{children}</div>
+        <div className="drawer-body"><WhyReadOnly inDrawer />{children}</div>
         {footer ? <footer className="drawer-foot">{footer}</footer> : null}
       </aside>
     </div>

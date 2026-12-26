@@ -173,15 +173,43 @@ describe("text for something new", () => {
   it("the form of a new application: can still be reached and copied when the storage fails, and is not sent", async () => {
     const { db, slow, fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
     press("New application");
-    type("Role title", "Platform Engineer");
-    type("Company", "Tidewater");
+    const typed = { "Role title": "Platform Engineer", Company: "Tidewater", "Posting URL": "https://example.com/jobs/1" };
+    for (const [label, text] of Object.entries(typed)) type(label, text);
     await fail();
-    expect(["Role title", "Company", "Posting URL"].map((label) => [stateOf(box(label)), box(label).value])).toEqual([["read-only", "Platform Engineer"], ["read-only", "Tidewater"], ["switched off", ""]]);
+    expect(Object.keys(typed).map((label) => [label, stateOf(box(label)), box(label).value])).toEqual(Object.entries(typed).map(([label, text]) => [label, "read-only", text]));
     fireEvent.keyDown(box("Role title"), { key: "Enter" });
     press("Create");
     await act(slow.release);
     expect(said()).toBe("");
     expect(await names(db, "companies", "name")).toEqual(["Acme"]);
+  });
+
+  const opener = () => screen.getByText<HTMLButtonElement>("New application", { selector: "button" });
+  it.each(["Role title", "Company", "Posting URL"])("the form of a new application: can be opened again after the storage failed while a text stands in its box %s", async (label) => {
+    const { fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
+    press("New application");
+    type(label, "Tidewater");
+    await fail();
+    fireEvent.click(screen.getByLabelText("Close"));
+    await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
+    expect(opener().disabled).toBe(false);
+    await go("#/");
+    await go("#/applications");
+    press("New application");
+    const labels = ["Role title", "Company", "Posting URL"];
+    expect(labels.map((one) => stateOf(box(one)))).toEqual(labels.map((one) => (one === label ? "read-only" : "switched off")));
+    expect(box(label).value).toBe("Tidewater");
+  });
+
+  it("the form of a new application: cannot be opened after the storage failed when there is no text in it", async () => {
+    const { fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
+    press("New application");
+    fireEvent.change(document.querySelector("#qa-channel")!, { target: { value: "referral" } });
+    fireEvent.click(screen.getByLabelText("Close"));
+    await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
+    expect(opener().disabled).toBe(false);
+    await fail();
+    expect(opener().disabled).toBe(true);
   });
 
   it("comes back once there is room when something newer was typed before the save failed", async () => {

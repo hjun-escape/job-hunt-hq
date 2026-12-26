@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { buildBackup, planRestore, validateBackup } from "../../src/domain/backup";
+import { buildBackup, planRestore, validateBackup, type Backup, type RestoreMode } from "../../src/domain/backup";
 import { SCHEMA_VERSION, defaultPickLists, defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany } from "../../src/domain/factories";
+import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
 import type { Application, RecordSets, Settings } from "../../src/domain/types";
 
 const NOW = "2026-09-14T00:00:00.000Z";
@@ -215,5 +215,48 @@ describe("backup", () => {
     expect(v.ok).toBe(false);
     if (v.ok) return;
     expect(v.problems).toContain("settings.fxRates is missing or has the wrong type.");
+  });
+});
+
+describe("the backup of somebody who does not get everything", () => {
+  const byViewer = () => buildBackup({ ...state(), canEdit: false }, NOW);
+  /** The owner's tracker, which has all that a viewer never gets, and one company more. */
+  const owner = () => ({
+    ...empty(), settings: defaultSettings("America/Toronto", NOW), profile: { ...defaultProfile(NOW), name: "Noor Haddad" },
+    companies: { co_9: buildCompany({ name: "Oakline" }, "co_9", NOW) },
+    contacts: { ct_1: buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) },
+    assets: { as_1: buildAsset({ kindId: "resume", name: "Backend resume" }, "as_1", NOW) },
+    answers: { an_1: buildAnswer({ kindId: "answer", title: "Why us", body: "Because." }, "an_1", NOW) },
+  });
+  const plan = (backup: Backup, mode: RestoreMode) => planRestore(backup, owner(), mode, { now: NOW }).map((s) => (s.kind === "delete" ? `delete ${s.collection}/${s.id}` : s.kind === "write" ? `write ${s.collection}/${s.doc.id}` : s.kind));
+
+  it("says what is not in it, and is the same in all else", () => {
+    const { leftOut, ...rest } = byViewer();
+    expect(leftOut).toEqual(["contacts", "assets", "answers", "profile"]);
+    expect(rest).toEqual(buildBackup(state(), NOW));
+    expect(validateBackup(JSON.parse(JSON.stringify(byViewer())))).toEqual({ ok: true, backup: byViewer() });
+  });
+
+  it("is not that of an editor, whose file names nothing", () => {
+    expect(buildBackup({ ...state(), canEdit: true }, NOW)).not.toHaveProperty("leftOut");
+    expect(buildBackup(state(), NOW)).not.toHaveProperty("leftOut");
+  });
+
+  it("leaves the owner's profile, contacts, assets and answers alone in a merge and in a replace", () => {
+    expect(plan(byViewer(), "merge")).toEqual(["settings", "write companies/co_1", "write applications/app_1"]);
+    expect(plan(byViewer(), "replace")).toEqual(["settings", "delete companies/co_9", "write companies/co_1", "write applications/app_1"]);
+    // The same file without the word about it is that of somebody who had none.
+    const { leftOut: _, ...whole } = byViewer();
+    expect(plan(whole, "replace")).toEqual(["settings", "profile", "delete companies/co_9", "delete contacts/ct_1", "delete assets/as_1", "delete answers/an_1", "write companies/co_1", "write applications/app_1"]);
+  });
+
+  it("changes nothing with a name that it does not know", () => {
+    const whole = buildBackup(state(), NOW);
+    for (const mode of ["merge", "replace"] as const) expect(plan({ ...whole, leftOut: ["letters", "settings", "toString"] }, mode)).toEqual(plan(whole, mode));
+    expect(plan({ ...whole, leftOut: ["letters", "contacts"] }, "replace")).toEqual(plan(whole, "replace").filter((step) => step !== "delete contacts/ct_1"));
+  });
+
+  it("is refused when it does not say it with a list", () => {
+    expect(validateBackup({ ...byViewer(), leftOut: "profile" })).toEqual({ ok: false, problems: ["leftOut must be an array."] });
   });
 });
