@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { navigate } from "../../app/router";
+import { HIDDEN } from "../../domain/hidden";
 import type { Application } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
@@ -24,6 +25,8 @@ export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p:
   const [pick, setPick] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const attached = app.answerIds.map((id) => state.answers[id]).filter((a): a is NonNullable<typeof a> => !!a);
+  /** Attached, and kept from a viewer. An editor misses only what was deleted. */
+  const hidden = state.canEdit ? 0 : app.answerIds.length - attached.length;
   const available = Object.values(state.answers).filter((a) => !app.answerIds.includes(a.id)).sort((a, b) => a.title.localeCompare(b.title));
   const copy = async (id: string, body: string) => {
     if (await copyText(body)) { setCopiedId(id); setTimeout(() => setCopiedId(null), 1500); } else toast.show("Could not copy.", "error");
@@ -38,15 +41,18 @@ export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p:
           </select>
         </Field>
         <button type="button" className="btn primary" disabled={!pick || repo.readOnly} onClick={() => { void patch((cur) => ({ answerIds: [...cur.answerIds, pick] })); setPick(""); }}>Attach</button>
-        <a href="#/answers" className="muted" onClick={(e) => {
-          if (!guard.writing.current) return;
-          e.preventDefault();
-          void guard.mayLeave().then((ok) => { if (ok) navigate("/answers"); });
-        }}>Manage the bank</a>
+        {state.canEdit ? (
+          <a href="#/answers" className="muted" onClick={(e) => {
+            if (!guard.writing.current) return;
+            e.preventDefault();
+            void guard.mayLeave().then((ok) => { if (ok) navigate("/answers"); });
+          }}>Manage the bank</a>
+        ) : null}
         {sampleCap && !samplePolicy.hidden ? <button type="button" className="btn" onClick={() => setDrafting(true)} disabled={repo.readOnly}>Draft with Claude</button> : null}
       </div>
       {drafting || hasDraft ? <DraftPanel sample={sampleCap} app={app} onClose={() => setDrafting(false)} guard={guard} /> : null}
-      {attached.length === 0 ? <p className="muted">No answers attached. Attach the ones you used or plan to use for this application.</p> : (
+      {hidden > 0 ? <p className="muted">{`${HIDDEN}: ${hidden} ${hidden === 1 ? "answer" : "answers"}.`}</p>
+        : attached.length === 0 ? <p className="muted">No answers attached.{repo.readOnly ? null : " Attach the ones you used or plan to use for this application."}</p> : (
         <ul className="activity">
           {attached.map((a) => (
             <li key={a.id}>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAppState } from "../store/context";
 import { DraftPlace } from "../ui/useUnsent";
+import { DrawersOverPage, WhyReadOnly } from "../ui/WhyReadOnly";
 import { navigate, useRoute } from "./router";
 import { NAV, PAGES } from "./routes";
 
@@ -14,6 +15,7 @@ export function Shell() {
   const routeQuery = key === "search" ? (route.query.get("q") ?? "") : "";
   const [q, setQ] = useState(routeQuery);
   useEffect(() => { if (key === "search") setQ(routeQuery); }, [key, routeQuery]);
+  const [drawers, setDrawers] = useState(0);
   return (
     <div className="shell">
       <nav className="nav" aria-label="Main">
@@ -30,20 +32,15 @@ export function Shell() {
             <input type="search" aria-label="Search everything" placeholder={state.canEdit ? "Search companies, roles, contacts, answers" : "Search companies and roles"} value={q} onChange={(e) => setQ(e.target.value)} />
           </form>
         </div>
-        {state.readOnly && (
-          <div className="banner banner-warn" role="alert">
-            Storage is unavailable in this view. You can browse, but changes will not be saved.
-          </div>
-        )}
-        {!state.readOnly && !state.canEdit && (
-          <div className="banner" role="note">You can look at this tracker but not change it. Only its owner and Editors can.</div>
-        )}
+        <WhyReadOnly covered={drawers > 0} />
         {!state.ready ? (
           <div className="boot">Connecting to storage…</div>
         ) : Page ? (
           // The address names the page and the record that is open on it.
           <DraftPlace value={route.path}>
-            <Page parts={route.parts.slice(1)} query={route.query} />
+            <DrawersOverPage value={setDrawers}>
+              <Page parts={route.parts.slice(1)} query={route.query} />
+            </DrawersOverPage>
           </DraftPlace>
         ) : (
           <div className="empty">

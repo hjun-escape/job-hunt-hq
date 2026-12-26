@@ -15,7 +15,7 @@ export function SearchPage({ query }: PageProps) {
   return (
     <section>
       <h1>Search results</h1>
-      {!q ? <p className="muted">Type in the search box above to find companies, applications, contacts and answers.</p>
+      {!q ? <p className="muted">Type in the search box above to find {state.canEdit ? "companies, applications, contacts and answers" : "companies and applications"}.</p>
         : hits.length === 0 ? <p className="muted">No matches for “{q}”.</p>
         : GROUPS.filter((g) => grouped.has(g.kind)).map((g) => (
           <section key={g.kind} className="section search-results" aria-labelledby={`search-${g.kind}`}>

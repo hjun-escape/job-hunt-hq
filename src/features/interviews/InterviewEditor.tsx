@@ -1,3 +1,4 @@
+import { withHidden } from "../../domain/hidden";
 import { formatSlot } from "../../domain/interviews";
 import type { Interview, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -51,7 +52,7 @@ export function InterviewEditor({ id, onClose }: { id: string; onClose: () => vo
         <TextField label="Location" value={iv.location ?? ""} onCommit={(v) => patch({ location: opt(v) })} placeholder="Office address or 'remote'" disabled={ro} />
         <UrlField label="Meeting link" value={iv.meetingUrl ?? ""} onCommit={(v) => patch({ meetingUrl: opt(v) })} disabled={ro} />
       </div>
-      <MultiPick label="Interviewers" options={contacts} value={iv.interviewerContactIds} onChange={(fn) => void patch((cur) => ({ interviewerContactIds: fn(cur.interviewerContactIds) }))} disabled={ro} />
+      <MultiPick label="Interviewers" options={withHidden(contacts, iv.interviewerContactIds, state.canEdit)} value={iv.interviewerContactIds} onChange={(fn) => void patch((cur) => ({ interviewerContactIds: fn(cur.interviewerContactIds) }))} disabled={ro} />
       <TextField label="Other interviewer names" value={iv.interviewerNames ?? ""} onCommit={(v) => patch({ interviewerNames: opt(v) })} placeholder="Names not in Contacts" disabled={ro} />
       <ChecklistEditor items={iv.prepChecklist} onChange={(fn) => patch((cur) => ({ prepChecklist: fn(cur.prepChecklist) }))} disabled={ro} />
 

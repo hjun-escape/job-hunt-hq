@@ -323,6 +323,11 @@ describe("who may change the tracker", () => {
     expect(Object.getOwnPropertyNames(Repository.prototype).sort()).toEqual([...READS, ...PARTS, ...Object.keys(WRITES)].sort());
   });
 
+  // `save = async () => ...` in the class body is a method too, but one that stands on the object itself.
+  it("has no method outside the prototype, where the list above would miss it", () => {
+    expect(Reflect.ownKeys(new Repository(null, createStore())).map(String).sort()).toEqual(["db", "now", "store", "writeChains"]);
+  });
+
   it("is read-only for a viewer, and not for an editor", () => {
     expect(open({ canEdit: false }).repo.readOnly).toBe(true);
     expect(open({ canEdit: true }).repo.readOnly).toBe(false);

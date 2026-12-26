@@ -88,8 +88,8 @@ export function SettingsPage() {
           </table>
         ) : null}
         <div className="row" style={{ marginTop: 8 }}>
-          <input aria-label="Currency code" placeholder="USD" value={fx.currency} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
-          <input aria-label="Rate" placeholder="1.36" value={fx.rate} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
+          <input aria-label="Currency code" placeholder={ro ? undefined : "USD"} value={fx.currency} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
+          <input aria-label="Rate" placeholder={ro ? undefined : "1.36"} value={fx.rate} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
           <button type="button" className="btn" onClick={addFx} disabled={ro}>Add rate</button>
         </div>
         {fxError ? <p className="field-hint danger-text" role="alert" aria-label="Exchange rate problem">{fxError}</p> : null}

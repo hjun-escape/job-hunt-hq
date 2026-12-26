@@ -75,7 +75,7 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
                 </article>
               );
             })}
-            {cards.length === 0 ? <p className="muted kanban-empty">Drop here</p> : null}
+            {cards.length === 0 && !repo.readOnly ? <p className="muted kanban-empty">Drop here</p> : null}
           </section>
         ))}
       </div>

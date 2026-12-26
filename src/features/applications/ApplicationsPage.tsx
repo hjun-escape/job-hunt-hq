@@ -150,7 +150,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
       ) : (
         <Table rows={rows} columns={shownColumns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
           onRowClick={(a) => openDetail(a.id)} selectedId={parts[0]}
-          emptyText='No applications match. Add one with "New application".' />
+          emptyText={repo.readOnly ? "No applications match." : 'No applications match. Add one with "New application".'} />
       )}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}

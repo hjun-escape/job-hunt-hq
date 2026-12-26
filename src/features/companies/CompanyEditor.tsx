@@ -1,3 +1,4 @@
+import { CONTACTS_HIDDEN } from "../../domain/hidden";
 import type { Company, SponsorshipPolicy } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
@@ -117,8 +118,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <ul>{linked.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{a.title}</a></li>)}</ul>
       )}
 
-      <h3>Contacts ({contacts.length})</h3>
-      {contacts.length === 0 ? <p className="muted">No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</p> : (
+      <h3>Contacts{state.canEdit ? ` (${contacts.length})` : null}</h3>
+      {!state.canEdit ? <p className="muted">{CONTACTS_HIDDEN}</p> : contacts.length === 0 ? <p className="muted">No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</p> : (
         <ul>{contacts.map((c) => <li key={c.id}><a href={`#/contacts/${c.id}`}>{c.name}</a> <span className="muted">· {settings.pickLists.contactRelationships.find((r) => r.id === c.relationshipId)?.label ?? c.relationshipId}</span></li>)}</ul>
       )}
     </Drawer>

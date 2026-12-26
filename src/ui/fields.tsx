@@ -24,6 +24,9 @@ export function Field({ label, children, hint, note, htmlFor, inTable }: { label
 /** Says what is stored when the box shows something else, which is then nothing. */
 const storedAs = (stored: string, shown: string) => (stored === shown ? undefined : `Stored as "${stored}", which this box cannot show.`);
 
+/** What an empty box says about what to type. One that takes no change says nothing: it would look like its text. */
+const hintFor = (placeholder: string | undefined, disabled: boolean | undefined) => (disabled ? undefined : placeholder);
+
 interface TextProps {
   label: string;
   /** See `useDraft`. */
@@ -32,13 +35,14 @@ interface TextProps {
   onCommit: (value: string) => CommitOutcome;
   placeholder?: string;
   type?: "text" | "url" | "email";
+  /** The box takes no change, but it can be reached, scrolled and copied from, since its text may be longer than it. */
   disabled?: boolean;
   /** See `Field`. */
   inTable?: boolean;
 }
 export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled, inTable }: TextProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => (disabled ? false : onCommit(text)) });
   return (
     <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
       <input
@@ -46,9 +50,9 @@ export function TextField({ label, draftName, value, onCommit, placeholder, type
         aria-label={inTable ? label : undefined}
         type={type}
         value={draft}
-        placeholder={placeholder}
-        disabled={disabled}
-        onChange={(e) => edit(e.target.value)}
+        placeholder={hintFor(placeholder, disabled)}
+        readOnly={disabled}
+        onChange={(e) => { if (!disabled) edit(e.target.value); }}
         onBlur={finish}
         onKeyDown={(e) => {
           if (e.key === "Enter") finish();
@@ -77,20 +81,21 @@ interface TextAreaProps {
   onCommit: (value: string) => CommitOutcome;
   rows?: number;
   placeholder?: string;
+  /** As for `TextField`. */
   disabled?: boolean;
 }
 export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => onCommit(text) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => (disabled ? false : onCommit(text)) });
   return (
     <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined}>
       <textarea
         id={id}
         rows={rows}
         value={draft}
-        placeholder={placeholder}
-        disabled={disabled}
-        onChange={(e) => edit(e.target.value)}
+        placeholder={hintFor(placeholder, disabled)}
+        readOnly={disabled}
+        onChange={(e) => { if (!disabled) edit(e.target.value); }}
         onBlur={finish}
       />
     </Field>
@@ -242,7 +247,7 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
             <button type="button" className="chip-x" aria-label={`Remove ${t}`} disabled={disabled} onClick={() => onChange((current) => current.filter((x) => x !== t))}>×</button>
           </span>
         ))}
-        <input id={id} value={draft} placeholder={placeholder} list={suggestions ? listId : undefined}
+        <input id={id} value={draft} placeholder={hintFor(placeholder, disabled)} list={suggestions ? listId : undefined}
           disabled={disabled}
           onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
           onKeyDown={(e) => {

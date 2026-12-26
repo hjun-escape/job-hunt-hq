@@ -113,7 +113,8 @@ export function BackupSection() {
           <button type="button" className="btn" onClick={() => void downloadCsv()}>Export CSV</button>
         </div>
       )}
-      <p className="muted">The backup holds every record, your settings and profile. Uploaded files are not included; their ids are.</p>
+      <p className="muted">{state.canEdit ? "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are."
+        : "An export holds the records you can see and the settings. Contacts, assets, answers and the profile are hidden from you."}</p>
 
       <h3>Restore</h3>
       <Field label="Restore from backup" htmlFor="restore-file" hint="A backup JSON downloaded from this app.">

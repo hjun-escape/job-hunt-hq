@@ -35,7 +35,7 @@ export function InterviewsTab({ app }: { app: Application }) {
         </Field>
         <button type="button" className="btn primary" onClick={add} disabled={!type || repo.readOnly || status === "saving"}>Add round</button>
       </div>
-      {rounds.length === 0 ? <p className="muted">No rounds yet. Add the recruiter screen as soon as it's booked.</p> : (
+      {rounds.length === 0 ? <p className="muted">No rounds yet.{repo.readOnly ? null : " Add the recruiter screen as soon as it's booked."}</p> : (
         <ul className="activity">
           {rounds.map((iv) => (
             <li key={iv.id}>

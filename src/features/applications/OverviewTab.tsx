@@ -1,7 +1,8 @@
 import { assetsOfKind } from "../../domain/assets";
 import { formatDay } from "../../domain/dates";
+import { withHidden } from "../../domain/hidden";
 import { formatNormalizedRange } from "../../domain/money";
-import type { Application, Comp, Rating } from "../../domain/types";
+import type { Application, Comp, PickEntry, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
 import { DateField, NumberField, RatingField, SelectField, TagInput, TextArea, TextField, TriStateField, UrlField } from "../../ui/fields";
@@ -25,6 +26,7 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
   const contactOptions = Object.values(state.contacts)
     .sort((a, b) => Number(b.companyId === app.companyId) - Number(a.companyId === app.companyId) || a.name.localeCompare(b.name))
     .map((c) => ({ id: c.id, label: c.companyId && c.companyId !== app.companyId ? `${c.name} (${state.companies[c.companyId]?.name ?? "?"})` : c.name }));
+  const orHidden = (options: PickEntry[], id: string | undefined) => withHidden(options, [id], state.canEdit);
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   const defaultComp = (): Comp => ({ currency: settings.displayCurrency, period: "year" });
   const comp: Comp = app.comp ?? defaultComp();
@@ -64,12 +66,12 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
       <div className="section">
         <h3>Documents and people</h3>
         <div className="grid-2">
-          <SelectField label="Resume version" value={app.resumeAssetId ?? ""} options={resumeOptions} onChange={(v) => patch({ resumeAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
-          <SelectField label="Cover letter" value={app.coverLetterAssetId ?? ""} options={coverOptions} onChange={(v) => patch({ coverLetterAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
-          <SelectField label="Referrer" value={app.referrerContactId ?? ""} options={contactOptions} onChange={(v) => patch({ referrerContactId: opt(v) })} emptyLabel="No referrer" disabled={ro} />
-          <SelectField label="Recruiter" value={app.recruiterContactId ?? ""} options={contactOptions} onChange={(v) => patch({ recruiterContactId: opt(v) })} emptyLabel="No recruiter" disabled={ro} />
+          <SelectField label="Resume version" value={app.resumeAssetId ?? ""} options={orHidden(resumeOptions, app.resumeAssetId)} onChange={(v) => patch({ resumeAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
+          <SelectField label="Cover letter" value={app.coverLetterAssetId ?? ""} options={orHidden(coverOptions, app.coverLetterAssetId)} onChange={(v) => patch({ coverLetterAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
+          <SelectField label="Referrer" value={app.referrerContactId ?? ""} options={orHidden(contactOptions, app.referrerContactId)} onChange={(v) => patch({ referrerContactId: opt(v) })} emptyLabel="No referrer" disabled={ro} />
+          <SelectField label="Recruiter" value={app.recruiterContactId ?? ""} options={orHidden(contactOptions, app.recruiterContactId)} onChange={(v) => patch({ recruiterContactId: opt(v) })} emptyLabel="No recruiter" disabled={ro} />
         </div>
-        <p className="field-hint">Manage files under <a href="#/assets">Assets</a> and people under <a href="#/contacts">Contacts</a>.</p>
+        {state.canEdit ? <p className="field-hint">Manage files under <a href="#/assets">Assets</a> and people under <a href="#/contacts">Contacts</a>.</p> : null}
       </div>
 
       <div className="section">
@@ -101,7 +103,7 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
           <TextField label="Comp note" value={comp.note ?? ""} onCommit={(v) => setComp({ note: opt(v) })} disabled={ro} />
           <div className="field">
             <span className="field-label">In {settings.displayCurrency}</span>
-            <span>{normalized ?? (comp.currency !== settings.displayCurrency && hasAmounts ? <span className="muted">Set a rate for {comp.currency} in Settings</span> : <span className="muted">—</span>)}</span>
+            <span>{normalized ?? (comp.currency !== settings.displayCurrency && hasAmounts ? <span className="muted">{ro ? `No rate for ${comp.currency}` : `Set a rate for ${comp.currency} in Settings`}</span> : <span className="muted">—</span>)}</span>
           </div>
         </div>
       </div>

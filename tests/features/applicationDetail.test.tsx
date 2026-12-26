@@ -128,7 +128,7 @@ describe("ApplicationDetail", () => {
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(ending) }} />);
     await screen.findByRole("dialog");
     const panel = () => document.querySelector("[role=tabpanel]") as HTMLElement;
-    const open = () => [...panel().querySelectorAll<HTMLInputElement>("input, textarea, select, .rating-dot")].filter((box) => !box.disabled).map((box) => box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"));
+    const open = () => [...panel().querySelectorAll<HTMLInputElement>("input, textarea, select, .rating-dot")].filter((box) => !box.disabled && !box.readOnly).map((box) => box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"));
     expect(open()).toContain("Team");
     // Twice: the app subscribes once more before it gives up.
     act(() => { end({ code: "revoked", message: "gone" }); end({ code: "revoked", message: "gone" }); });

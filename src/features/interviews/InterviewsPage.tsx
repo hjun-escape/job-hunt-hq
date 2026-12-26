@@ -58,7 +58,7 @@ export function InterviewsPage({ parts }: PageProps) {
         </label>
         <button type="button" className="btn primary" onClick={create} disabled={!newApp || repo.readOnly}>Add round</button>
       </div>
-      {all.length === 0 ? <p className="empty">No interview rounds yet. Add one for an open application.</p> : null}
+      {all.length === 0 ? <p className="empty">No interview rounds yet.{repo.readOnly ? null : " Add one for an open application."}</p> : null}
       {BUCKET_ORDER.filter((b) => groups[b].length > 0).map((b) => (
         <div key={b} className="section">
           <h2>{BUCKET_LABELS[b]}</h2>

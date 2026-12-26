@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { absentCapabilities } from "../../src/capabilities/types";
+import { AppContext } from "../../src/store/context";
+import { Repository } from "../../src/store/repository";
+import { createStore } from "../../src/store/store";
 import { Drawer } from "../../src/ui/Drawer";
 
 describe("Drawer focus", () => {
@@ -50,6 +54,44 @@ describe("Drawer closeGuard", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       await Promise.resolve();
     });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Drawer of somebody who can change nothing", () => {
+  const LINE = "You can look at this tracker but not change it. Only its owner and Editors can.";
+  const STORAGE = "Storage is unavailable in this view. You can browse, but changes will not be saved.";
+  const show = (state: { canEdit?: boolean; readOnly?: boolean }, onClose = () => {}) => {
+    const store = createStore({ ready: true, ...state });
+    const services = { store, repo: new Repository(null, store), caps: absentCapabilities() };
+    return render(<AppContext.Provider value={services}><Drawer open title="Fernway" onClose={onClose}><input aria-label="Name" /></Drawer></AppContext.Provider>);
+  };
+
+  it.each([
+    ["a viewer", { canEdit: false }, "note", LINE],
+    ["an editor whose storage failed", { readOnly: true }, "alert", STORAGE],
+    ["a viewer whose storage failed", { canEdit: false, readOnly: true }, "alert", STORAGE],
+  ])("tells %s why, above the record", (_who, state, role, line) => {
+    show(state);
+    const dialog = screen.getByRole("dialog");
+    expect(screen.getAllByRole(role).map((el) => el.textContent)).toEqual([line]);
+    expect(dialog.querySelector(".drawer-body")?.firstElementChild).toBe(screen.getByRole(role));
+    expect(dialog.querySelectorAll(".banner")).toHaveLength(1);
+  });
+
+  it("is what it always was for an editor with working storage", () => {
+    const { container } = show({});
+    const withState = container.innerHTML;
+    expect(container.querySelector(".banner")).toBeNull();
+    cleanup();
+    expect(render(<Drawer open title="Fernway" onClose={() => {}}><input aria-label="Name" /></Drawer>).container.innerHTML).toBe(withState);
+  });
+
+  it("keeps the focus on the drawer and closes with Escape", async () => {
+    const onClose = vi.fn();
+    show({ canEdit: false }, onClose);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Escape" }); });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
