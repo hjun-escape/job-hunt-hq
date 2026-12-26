@@ -1,6 +1,6 @@
 import { useContext, useRef, useState } from "react";
 import { saveText } from "../../capabilities/downloads";
-import { buildBackup, isByViewer, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
+import { buildBackup, inWords, leftOutOf, leftOutSays, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
 import { HIDDEN_LISTS } from "../../domain/hidden";
 import { nowIso } from "../../domain/ids";
@@ -14,6 +14,7 @@ import { useToast } from "../../ui/Toast";
 import { UnsentContext } from "../../ui/useUnsent";
 
 const LABELS: Record<CollectionName, string> = { applications: "Applications", companies: "Companies", contacts: "Contacts", assets: "Assets", answers: "Answers", interviews: "Interviews", prep: "Prep" };
+const ONE: Record<CollectionName, string> = { applications: "application", companies: "company", contacts: "contact", assets: "asset", answers: "answer", interviews: "interview", prep: "prep item" };
 
 async function readFileText(file: File): Promise<string> {
   if (typeof file.text === "function") return file.text();
@@ -26,7 +27,9 @@ async function readFileText(file: File): Promise<string> {
 }
 /** The place in the app of what this step writes or deletes. */
 const placeOf = (step: RestoreStep) => ("collection" in step ? `/${step.collection}/${step.kind === "delete" ? step.id : step.doc.id}` : `/${step.kind}`);
-const summary = (b: Backup) => COLLECTIONS.map((c) => `${(b[c] as unknown[]).length} ${c}`).join(", ");
+/** The lists that a restore of this file writes: what it leaves out is not counted, though something may stand there. */
+const listsOf = (b: Backup) => COLLECTIONS.filter((c) => !leftOutOf(b).includes(c));
+const summary = (b: Backup) => listsOf(b).map((c) => `${(b[c] as unknown[]).length} ${c}`).join(", ");
 
 export function BackupSection() {
   const { repo, store, caps } = useApp();
@@ -54,7 +57,10 @@ export function BackupSection() {
       toast.show(e instanceof Error ? e.message : "Could not save the file.", "error");
     }
   };
-  const downloadBackup = () => download(`job-hunt-hq-${state.canEdit ? "" : "partial-"}backup-${stamp()}.json`, JSON.stringify(buildBackup({ ...state, settings, profile }, nowIso()), null, 2));
+  const downloadBackup = () => {
+    const backup = buildBackup({ ...state, settings, profile }, nowIso());
+    return download(`job-hunt-hq-${leftOutOf(backup).length ? "partial-" : ""}backup-${stamp()}.json`, JSON.stringify(backup, null, 2));
+  };
   const downloadCsv = () => download(`job-hunt-hq-${csvCollection}-${stamp()}.csv`, collectionCsv(Object.values(state[csvCollection])));
 
   const onPick = async (file: File | undefined) => {
@@ -76,7 +82,8 @@ export function BackupSection() {
   const restore = async () => {
     if (!pending || busy) return;
     if (mode === "replace") {
-      const goes = isByViewer(pending.backup) ? "application, company, interview and prep item" : "record";
+      const lists = listsOf(pending.backup);
+      const goes = lists.length < COLLECTIONS.length ? inWords(lists.map((c) => ONE[c])) : "record";
       const ok = await confirm({ title: "Replace everything?", message: `Every current ${goes} is deleted, then the backup is written. Uploaded files stay in storage. Type REPLACE to continue.`, confirmLabel: "Replace", typed: "REPLACE" });
       if (!ok) return;
     }
@@ -101,6 +108,7 @@ export function BackupSection() {
     }
   };
 
+  const left = pending ? leftOutOf(pending.backup) : [];
   return (
     <div>
       <h3>Export</h3>
@@ -128,12 +136,12 @@ export function BackupSection() {
       {pending ? (
         <div className="section">
           <p>{pending.fileName}: {summary(pending.backup)}. Exported {String(pending.backup.exportedAt ?? "").slice(0, 10)}.</p>
-          {isByViewer(pending.backup) ? <p>This file was saved by a viewer. Contacts, assets, answers and the profile are not in it, so a restore leaves yours as they are.</p> : null}
+          {left.length ? <p>{leftOutSays(pending.backup)}</p> : null}
           <div className="row" role="radiogroup" aria-label="Restore mode">
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "merge"} onChange={() => setMode("merge")} /> Merge into current data</label>
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> Replace everything</label>
           </div>
-          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. {isByViewer(pending.backup) ? "Settings" : "Settings and profile"} come from the file; in merge mode, pick-list entries you added since the backup are kept.</p>
+          <p className="muted">Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
           <button type="button" className={mode === "replace" ? "btn danger" : "btn primary"} onClick={() => void restore()} disabled={busy || repo.readOnly}>Restore</button>
           {progress ? <p aria-live="polite">{progress.done} of {progress.total} steps done</p> : null}
         </div>

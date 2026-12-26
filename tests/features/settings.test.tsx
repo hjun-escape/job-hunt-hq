@@ -6,7 +6,7 @@ import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { absentCapabilities, type Capabilities } from "../../src/capabilities/types";
 import { buildBackup } from "../../src/domain/backup";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany, buildContact } from "../../src/domain/factories";
+import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { Settings } from "../../src/domain/types";
 import { heldDb } from "../store/gatedDb";
@@ -171,6 +171,12 @@ describe("SettingsPage", () => {
     const FROM_FILE = /Settings and profile come from the file/;
     const records = { applications: {}, companies: { co_imp: buildCompany({ name: "Oakline" }, "co_imp", NOW) }, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} };
     const parts = { settings: defaultSettings("America/Toronto", NOW), profile: defaultProfile(NOW), ...records };
+    const theirs = {
+      profile: { ...defaultProfile(NOW), name: "Noor Haddad" },
+      contacts: { ct_1: buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) },
+      assets: { as_1: buildAsset({ kindId: "resume", name: "Backend resume" }, "as_1", NOW) },
+      answers: { an_1: buildAnswer({ kindId: "answer", title: "Why us", body: "Because." }, "an_1", NOW) },
+    };
     const pick = async (backup: object) => {
       fireEvent.change(screen.getByLabelText("Restore from backup"), { target: { files: [new File([JSON.stringify(backup)], "file.json", { type: "application/json" })] } });
       return (await screen.findByText(/^file\.json: /)).parentElement!.textContent;
@@ -185,6 +191,26 @@ describe("SettingsPage", () => {
       expect(JSON.parse(downloads.saved[0].data)).toMatchObject({ leftOut: ["contacts", "assets", "answers", "profile"], contacts: [], assets: [], answers: [] });
     });
 
+    it.each([
+      ["names only what is really missing", ["contacts", "profile"], ["assets", "answers"], "partial-"],
+      ["is a backup like any other when nothing is missing", ["contacts", "assets", "answers", "profile"], undefined, ""],
+    ])("%s, for somebody whose rights could not be read", async (_, got, leftOut, named) => {
+      const downloads = createFakeDownloads();
+      await open("#/settings", async (d) => {
+        for (const part of got) {
+          if (part === "profile") await d.doc("profile/main").set(theirs.profile as unknown as Record<string, unknown>);
+          else for (const doc of Object.values(theirs[part as "contacts"])) await d.doc(`${part}/${doc.id}`).set(doc as unknown as Record<string, unknown>);
+        }
+      }, { downloads: Promise.resolve(downloads), user: Promise.resolve({ canEdit: async () => false }) });
+      fireEvent.click(await screen.findByRole("button", { name: "Download backup (JSON)" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(1));
+      expect(downloads.saved[0].filename).toMatch(new RegExp(`^job-hunt-hq-${named}backup-\\d{4}-\\d{2}-\\d{2}\\.json$`));
+      const saved = JSON.parse(downloads.saved[0].data);
+      expect(saved.leftOut).toEqual(leftOut);
+      expect(saved.profile.name).toBe("Noor Haddad");
+      expect([saved.contacts, saved.assets, saved.answers].map((list) => list.length)).toEqual(["contacts", "assets", "answers"].map((part) => (got.includes(part) ? 1 : 0)));
+    });
+
     it("tells whoever restores it that their own stay, and any other file says nothing of it", async () => {
       await open("#/settings");
       const said = await pick(buildBackup({ ...parts, canEdit: false }, NOW));
@@ -197,13 +223,43 @@ describe("SettingsPage", () => {
       }
     });
 
+    const MERGE_KEEPS = "come from the file; in merge mode, pick-list entries you added since the backup are kept.";
+    const BOTH_KEEP = "come from the file; pick-list entries you added since the backup are kept.";
+    it.each([
+      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", "Settings and profile", "application, company, contact, interview and prep item"],
+      [["profile"], "The profile is not in this file, so a restore leaves yours as it is.", "1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep", "Settings", "record"],
+      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", "Settings", "application, company, interview and prep item"],
+    ])("says of a file without %j what stays, and counts nothing of it although it is there", async (leftOut, note, counted, fromFile, goes) => {
+      await open("#/settings");
+      const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
+      expect(said).toContain(`file.json: 0 applications, ${counted}. Exported 2026-09-11.${note}`);
+      expect(said).toContain(` ${fromFile} ${BOTH_KEEP}`);
+      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain(`Every current ${goes} is deleted, then the backup is written.`);
+    });
+
+    it("says of a full backup what it said before", async () => {
+      await open("#/settings");
+      const said = await pick(buildBackup({ ...parts, ...theirs }, NOW));
+      expect(said).toBe("file.json: 0 applications, 1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep. Exported 2026-09-11. Merge into current data Replace everything"
+        + `Merge writes every record in the file over any current record with the same id. Replace also deletes current records the file does not contain. Settings and profile ${MERGE_KEEPS}Restore`);
+      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Every current record is deleted, then the backup is written.");
+    });
+
     it("leaves the profile and the contacts of the owner where it replaces the rest", async () => {
       const db = await open("#/settings", async (d) => {
         await d.doc("profile/main").set({ ...defaultProfile(NOW), name: "Noor Haddad" } as unknown as Record<string, unknown>);
-        await d.doc("contacts/ct_1").set(buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) as unknown as Record<string, unknown>);
+        const settings = defaultSettings("America/Toronto", NOW);
+        settings.pickLists.contactRelationships.push({ id: "mentor", label: "Mentor" });
+        await d.doc("settings/main").set(settings as unknown as Record<string, unknown>);
+        await d.doc("contacts/ct_1").set(buildContact({ name: "Noor Haddad", relationshipId: "mentor" }, "ct_1", NOW) as unknown as Record<string, unknown>);
         await d.doc("companies/co_old").set(buildCompany({ name: "Fernway" }, "co_old", NOW) as unknown as Record<string, unknown>);
       });
-      await pick(buildBackup({ ...parts, canEdit: false }, NOW));
+      // The file holds a contact all the same, with the id of the owner's.
+      await pick({ ...buildBackup({ ...parts, canEdit: false }, NOW), contacts: [buildContact({ name: "Tidewater desk", relationshipId: "peer" }, "ct_1", NOW)] });
       fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
       fireEvent.click(screen.getByRole("button", { name: "Restore" }));
       const dialog = await screen.findByRole("alertdialog");
@@ -213,7 +269,8 @@ describe("SettingsPage", () => {
       await waitFor(async () => expect((await db.doc("companies/co_imp").get()).exists).toBe(true));
       expect((await db.doc("companies/co_old").get()).exists).toBe(false);
       expect((await db.doc("profile/main").get()).data()?.name).toBe("Noor Haddad");
-      expect((await db.doc("contacts/ct_1").get()).exists).toBe(true);
+      expect((await db.doc("contacts/ct_1").get()).data()).toMatchObject({ name: "Noor Haddad", relationshipId: "mentor" });
+      expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.contactRelationships.map((r) => r.id)).toContain("mentor");
     });
   });
 

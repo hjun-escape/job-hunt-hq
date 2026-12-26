@@ -17,8 +17,8 @@ export interface Backup {
   app: "job-hunt-hq";
   schemaVersion: number;
   exportedAt: string;
-  /** What whoever saved the file does not get, by name. Its place in the file is empty or blank, and says nothing of
-   * what there is. */
+  /** What whoever saved the file did not get, by name: `leftOutOf` reads it. Its place in the file is empty or blank and
+   * says nothing of what there is, so a restore passes over it, whatever stands there. */
   leftOut?: string[];
   settings: Settings;
   profile: Profile;
@@ -40,15 +40,44 @@ export type RestoreStep =
 /** Parents before children so references resolve while restoring. */
 export const RESTORE_ORDER: CollectionName[] = ["companies", "contacts", "assets", "answers", "applications", "interviews", "prep"];
 
+type Part = CollectionName | "profile";
 /** What a viewer does not get. */
-const KEPT_FROM_VIEWERS: string[] = [...HIDDEN_LISTS, "profile"];
+const KEPT_FROM_VIEWERS: Part[] = [...HIDDEN_LISTS, "profile"];
 
+/** Which of the parts kept from viewers this file leaves out. A name that is none of them says nothing. */
+export const leftOutOf = (backup: Pick<Backup, "leftOut">): Part[] => KEPT_FROM_VIEWERS.filter((part) => backup.leftOut?.includes(part));
+
+/** "contacts, assets and answers" */
+export const inWords = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join());
+
+/** What a restore of this file leaves as it is, in a sentence. Null when the file leaves nothing out. */
+export function leftOutSays(backup: Pick<Backup, "leftOut">): string | null {
+  const parts = leftOutOf(backup);
+  if (!parts.length) return null;
+  const named = inWords(parts.map((part) => (part === "profile" ? "the profile" : part)));
+  const names = named[0].toUpperCase() + named.slice(1);
+  if (parts.length === KEPT_FROM_VIEWERS.length) return `This file was saved by a viewer. ${names} are not in it, so a restore leaves yours as they are.`;
+  return named === "the profile" ? `${names} is not in this file, so a restore leaves yours as it is.` : `${names} are not in this file, so a restore leaves yours as they are.`;
+}
+
+/** Whether two values hold the same, in whatever order their fields stand. A field that is undefined counts as none. */
+function holdsSame(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => holdsSame(v, b[i]));
+  if (isObject(a) && isObject(b)) return Object.keys({ ...a, ...b }).every((key) => holdsSame(a[key], b[key]));
+  return a === b;
+}
+/** Nobody has written in it: it is the one that a new tracker starts with, whenever that was saved. */
+const isBlank = (profile: Profile): boolean => holdsSame(profile, defaultProfile(profile.updatedAt));
+
+/** Somebody who may not edit can still hold any of it: their rights could not be read for a moment, or the tracker has no
+ * rules. So the file names as left out only what is not there. */
 export function buildBackup(state: RecordSets & { settings: Settings; profile: Profile; canEdit?: boolean }, now: string): Backup {
+  const leftOut = state.canEdit === false ? KEPT_FROM_VIEWERS.filter((part) => (part === "profile" ? isBlank(state.profile) : !Object.keys(state[part]).length)) : [];
   return {
     app: "job-hunt-hq",
     schemaVersion: state.settings.schemaVersion,
     exportedAt: now,
-    ...(state.canEdit === false ? { leftOut: KEPT_FROM_VIEWERS } : {}),
+    ...(leftOut.length ? { leftOut } : {}),
     settings: state.settings,
     profile: state.profile,
     applications: Object.values(state.applications),
@@ -60,9 +89,6 @@ export function buildBackup(state: RecordSets & { settings: Settings; profile: P
     prep: Object.values(state.prep),
   };
 }
-
-/** Whether a viewer saved it. */
-export const isByViewer = (backup: Backup): boolean => KEPT_FROM_VIEWERS.every((name) => backup.leftOut?.includes(name));
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -186,8 +212,9 @@ function normalizeDoc(name: CollectionName, doc: EntityMap[CollectionName], now:
 }
 
 /** Merge upserts every document; replace also deletes current documents the backup does not carry. Settings/profile first.
- * What the backup says it leaves out stays as it is in both: no blank profile is written, and no document deleted.
- * Merge keeps pick-list entries the backup lacks but current data has; replace keeps the backup's lists as they are.
+ * What the backup leaves out stays as it is in both: nothing of it is written, whatever the file holds, and nothing deleted.
+ * Merge keeps pick-list entries the backup lacks but current data has; replace keeps the backup's lists as they are, unless
+ * the backup leaves something out: what stays may name such an entry.
  * Every document, and the backup's own settings/profile, are normalized through their defaults/factory first so a
  * structurally incomplete backup (missing arrays, missing pick lists) still restores instead of bricking the page. */
 export function planRestore(
@@ -210,20 +237,20 @@ export function planRestore(
   normalizedBackupSettings.schemaVersion = schemaVersion;
   normalizedBackupSettings.pickLists = { ...defaultPickLists(), ...backup.settings?.pickLists };
   const migratedSettings = migrateSettings(normalizedBackupSettings, migrations);
-  const settings: Settings = mode === "merge" && current.settings
+  const leftOut = leftOutOf(backup);
+  const settings: Settings = (mode === "merge" || leftOut.length) && current.settings
     ? { ...migratedSettings, pickLists: unionPickLists(migratedSettings.pickLists, current.settings.pickLists) }
     : migratedSettings;
   const profile: Profile = { ...defaultProfile(now), ...backup.profile };
-  const leftOut = new Set(backup.leftOut);
+  const restored = RESTORE_ORDER.filter((name) => !leftOut.includes(name));
   const steps: RestoreStep[] = [{ kind: "settings", settings }];
-  if (!leftOut.has("profile")) steps.push({ kind: "profile", profile });
+  if (!leftOut.includes("profile")) steps.push({ kind: "profile", profile });
   if (mode === "replace") {
-    for (const name of RESTORE_ORDER) {
-      if (leftOut.has(name)) continue;
+    for (const name of restored) {
       const keep = new Set((backup[name] as { id: string }[]).map((d) => d.id));
       for (const id of Object.keys(current[name])) if (!keep.has(id)) steps.push({ kind: "delete", collection: name, id });
     }
   }
-  for (const name of RESTORE_ORDER) for (const doc of backup[name] as EntityMap[CollectionName][]) steps.push({ kind: "write", collection: name, doc: normalizeDoc(name, doc, now) });
+  for (const name of restored) for (const doc of backup[name] as EntityMap[CollectionName][]) steps.push({ kind: "write", collection: name, doc: normalizeDoc(name, doc, now) });
   return steps;
 }
