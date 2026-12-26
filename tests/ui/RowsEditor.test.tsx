@@ -99,14 +99,29 @@ describe("RowsEditor", () => {
     expect(() => onChange.mock.lastCall![0]([kr])).toThrow(NothingSaved);
   });
 
-  it("removes the row whose button was pressed, or none when it is gone already", () => {
+  it("removes the row whose button was pressed, and says so when that row is not there any more", () => {
     const onChange = vi.fn();
     const rows: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
     render(editor(rows, onChange));
     fireEvent.click(screen.getByRole("button", { name: "Remove Phone numbers 1" }));
     const update = onChange.mock.lastCall![0];
     expect(update([rows[1], rows[0]])).toEqual([rows[1]]);
-    expect(update([rows[1]])).toEqual([rows[1]]);
+    expect(() => update([rows[1]])).toThrow(NothingSaved);
+    expect(() => update([rows[1]])).toThrow("This row was changed or removed elsewhere, so nothing was removed.");
+  });
+
+  it("takes a second press for the same one until the removal is through", async () => {
+    let end = (_: boolean) => {};
+    const onChange = vi.fn(() => new Promise<boolean>((done) => { end = done; }));
+    render(editor([{ label: "CA", value: "1" }, { label: "KR", value: "2" }], onChange));
+    const press = (n: number) => fireEvent.click(screen.getByRole("button", { name: `Remove Phone numbers ${n}` }));
+    press(1); press(1);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    press(2);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    await act(async () => end(false));
+    press(2);
+    expect(onChange).toHaveBeenCalledTimes(3);
   });
 
   it("saves what is typed in a row when the whole editor leaves the screen", () => {

@@ -361,4 +361,19 @@ describe("a row that another window has moved, changed or removed, while this pa
     await hear();
     expect([numbers(), notices(), messages()]).toEqual([theirs.map(({ label, value }) => `${label} ${value}`), [lost("11", "Phone numbers 1 Number")], []]);
   });
+
+  it.each([["changed", [phone("CA", "+1 1"), kr]], ["removed", [kr]]])("stays as the other window has it when Remove is pressed, and the page says so: %s", async (_, theirs) => {
+    const { stored, hear } = await late([ca, kr], theirs);
+    await remove("Phone numbers 1");
+    expect([await stored(), messages(), document.body.textContent?.includes("Saved")]).toEqual([[theirs, "Two weeks"], ["This row was changed or removed elsewhere, so nothing was removed."], false]);
+    await hear();
+    expect(numbers()).toEqual(theirs.map(({ label, value }) => `${label} ${value}`));
+  });
+
+  it("goes when Remove is pressed and it has only moved", async () => {
+    const [uk, jp, fr] = [phone("UK", "4"), phone("JP", "5"), phone("FR", "6")];
+    const { stored } = await late([uk, jp], [fr, jp, uk]);
+    await remove("Phone numbers 1");
+    expect([await stored(), messages()]).toEqual([[[fr, jp], "Two weeks"], []]);
+  });
 });

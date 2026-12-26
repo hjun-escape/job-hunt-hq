@@ -15,6 +15,7 @@ import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const REFUSED = "That change was rejected as invalid.";
+const GONE = "This row was changed or removed elsewhere, so nothing was removed.";
 const COLUMNS = ["company", "title", "summary"] as const;
 type Column = (typeof COLUMNS)[number];
 type Cells = Record<Column, string>;
@@ -23,7 +24,7 @@ interface Row { id: number; cells: Cells }
 /** The rows a list on screen shows, or showed last. It is another list each time the page is opened. */
 interface List { rows: Row[] }
 type Edit = { edit: number; column: Column; text: string; name: string; list: List };
-type Change = Edit | { remove: number } | { add: Row };
+type Change = Edit | { remove: number; list: List } | { add: Row };
 
 const asJob = (row: Row) => ({ ...row.cells, start: "" });
 const blank = () => ({ company: "", title: "", start: "", summary: "" });
@@ -108,7 +109,10 @@ async function play(seed: number) {
       const change = saves[0];
       let after: Row[];
       if ("add" in change) after = [...rows, change.add];
-      else if ("remove" in change) after = rows.filter((one) => one.id !== change.remove);
+      else if ("remove" in change) {
+        after = rows.filter((one) => one.id !== change.remove);
+        if (after.length === rows.length) { said.push(GONE); saves.shift(); continue; }
+      }
       else if (rows.some((one) => one.id === change.edit)) after = rows.map((one) => (one.id === change.edit ? { ...one, cells: { ...one.cells, [change.column]: change.text } } : one));
       else { lose(change); saves.shift(); continue; }
       running = { before: rows, after };
@@ -124,12 +128,10 @@ async function play(seed: number) {
     if (atOnce && rows === after) setRows(before);
     if (!("edit" in change)) return;
     const { edit, column, text } = change;
-    const [next] = saves;
-    const goes = atOnce && next && "remove" in next && next.remove === edit;
-    // What was refused is lost when its row has left the screen, or does so now with the next save. It is in
-    // its box again if there is one by now, unless something newer is.
-    if (change.list.rows.every((one) => one.id !== edit) || (goes && open && change.list === list)) lose(change);
-    if (open && !goes && rows.some((one) => one.id === edit) && !typing.has(cell(edit, column))
+    // What was refused is lost when its row has left the screen. It is in its box again if there is one by now, unless
+    // something newer is. That is before the next save, which reads first: when it removes this row, the text goes with it then.
+    if (change.list.rows.every((one) => one.id !== edit)) lose(change);
+    if (open && rows.some((one) => one.id === edit) && !typing.has(cell(edit, column))
       && !saves.some((other) => "edit" in other && other.edit === edit && other.column === column)) typing.set(cell(edit, column), text);
   };
 
@@ -192,7 +194,7 @@ async function play(seed: number) {
     const at = Math.floor(dice() * rows.length);
     const [one, column] = [rows[at], pick(COLUMNS)];
     if (roll < 0.47 || !one) await step("add", () => saves.push({ add: row() }), () => fireEvent.click(container.querySelector(".rows > .btn") as Element));
-    else if (roll < 0.55) await step(`remove ${one.id}`, () => saves.push({ remove: one.id }), () => fireEvent.click(line(at).querySelector("button") as Element));
+    else if (roll < 0.55) await step(`remove ${one.id}`, () => { if (!saves.some((other) => "remove" in other && other.remove === one.id && other.list === list)) saves.push({ remove: one.id, list }); }, () => fireEvent.click(line(at).querySelector("button") as Element));
     else {
       const text = word();
       await step(`type "${text}" in ${column} of ${one.id}`, () => typing.set(cell(one.id, column), text), () => fireEvent.change(box(at, column), { target: { value: text } }));

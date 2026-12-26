@@ -20,6 +20,19 @@ export class RepoError extends Error {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** How long a change waits for a read. The changes after it wait too, so one that never answers must not hold them for ever. */
+const READ_LIMIT_MS = 10_000;
+
+/** What `answer` gives, or null when that takes longer than this. */
+async function within<T>(ms: number, answer: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([answer, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** JSON has no `undefined`; a full `set` must not carry such keys, so drop them recursively. */
 export function stripUndefined<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -97,7 +110,7 @@ export class Repository {
   /** What the storage itself holds here. An answer from the browser's own copy is none: it can be old. */
   private async readStored(path: string, what: string): Promise<DocumentSnapshot> {
     const db = this.requireDb();
-    const answer = await this.guard(() => db.doc(path).get()).catch(() => null);
+    const answer = await within(READ_LIMIT_MS, this.guard(() => db.doc(path).get()).catch(() => null));
     this.requireDb(); // the tracker can have become read-only meanwhile
     if (!answer || answer.metadata.fromCache) throw new RepoError("not_ready", `The ${what} could not be read just now, so nothing was changed. Try again.`);
     return answer;

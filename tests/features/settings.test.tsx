@@ -687,5 +687,21 @@ describe("SettingsPage", () => {
       await waitFor(() => expect([stored().pickLists.statuses.find(({ id }) => id === "saved")?.label, stored().pickLists.channels.at(-1)]).toEqual(["Interested", FAIR]));
       expect(box.value).toBe("Interested");
     });
+
+    it("a new or a changed label is refused when the storage holds it already, with the text back in its box", async () => {
+      const { stored } = await late(), before = stored(), told = 'An entry labelled "job FAIR" already exists in this list.';
+      const [entry, rename] = ["New entry", "Label referral"];
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+      for (const label of [entry, rename]) {
+        await act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value: " job FAIR " } }); });
+        await act(async () => { if (label === entry) fireEvent.click(screen.getByRole("button", { name: "Add" })); else fireEvent.blur(screen.getByLabelText(label)); });
+        expect([label, stored(), screen.getByLabelText<HTMLInputElement>(label).value.trim()]).toEqual([label, before, "job FAIR"]);
+      }
+      expect(screen.getAllByText(told)).toHaveLength(2);
+      expect(screen.queryByText("Saved")).toBeNull();
+      // The label an entry has already is its own, also when it is only written another way.
+      await act(async () => { fireEvent.change(screen.getByLabelText(rename), { target: { value: "REFERRAL" } }); fireEvent.blur(screen.getByLabelText(rename)); });
+      await waitFor(() => expect(stored().pickLists.channels.find(({ id }) => id === "referral")?.label).toBe("REFERRAL"));
+    });
   });
 });

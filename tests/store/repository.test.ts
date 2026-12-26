@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildCompany } from "../../src/domain/factories";
@@ -450,6 +450,21 @@ describe("a change of the settings or the profile starts from what the storage h
       await change(w.repo, one);
       expect(w.stored(path)).toEqual(page(w.store));
       expect(w.a.asked).toEqual([...Array.from({ length: 3 }, () => `get ${path}`), `set ${path}`]);
+    });
+
+    it("gives a read that never answers up after ten seconds, so that the next change goes through", async () => {
+      const w = await windows(), before = w.stored(path);
+      w.a.fail(() => new Promise<void>(() => {}));
+      vi.useFakeTimers();
+      try {
+        const first = change(w.repo, one).catch((e: unknown) => e), next = change(w.repo, two);
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect([w.stored(path), w.a.asked]).toEqual([before, [`get ${path}`]]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await first).toMatchObject({ code: "not_ready", message: `The ${what} could not be read just now, so nothing was changed. Try again.` });
+        await next;
+        expect([w.stored(path), vi.getTimerCount()]).toEqual([{ ...(before as Body), ...two, updatedAt: NOW }, 0]);
+      } finally { vi.useRealTimers(); }
     });
 
     it("is not read before the page has any", async () => {
