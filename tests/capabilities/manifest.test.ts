@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { NAV } from "../../src/app/routes";
+import { HIDDEN_LISTS } from "../../src/domain/hidden";
 
 // capabilities.json is what gets passed to the Artifact tool's `capabilities` on publish. A
 // non-empty declaration replaces the stored one, so it must restate every capability the page uses.
@@ -26,6 +27,8 @@ describe("capabilities.json", () => {
     for (const path of privateKeys) {
       expect(manifest.db.rules).toContainEqual({ path, read: "admin", write: "admin" });
     }
+    // What an export leaves out for them. The profile is no list.
+    expect([...HIDDEN_LISTS, "profile"].sort()).toEqual(privateKeys);
     // These and the one for the root.
     expect(manifest.db.rules).toHaveLength(privateKeys.length + 1);
   });

@@ -44,7 +44,7 @@ export function Shell() {
           </DraftPlace>
         ) : (
           <div className="empty">
-            <h2>Nothing at {route.path}</h2>
+            {hidden ? <><h2>This page is hidden from you</h2><p>Only the owner and Editors of this tracker can open it.</p></> : <h2>Nothing at {route.path}</h2>}
             <a href="#/">Go to the dashboard</a>
           </div>
         )}

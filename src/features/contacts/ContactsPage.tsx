@@ -9,7 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
+import { isEnter, lockedBox, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { ContactEditor } from "./ContactEditor";
 import { referralEntry, referralRank } from "./referral";
@@ -49,7 +49,7 @@ export function ContactsPage({ parts }: PageProps) {
     { key: "email", header: "Email", render: (c) => c.email ?? <span className="muted">—</span>, sortValue: (c) => c.email ?? null },
   ];
   const create = () => {
-    if (!newName.trim() || !newRel) return;
+    if (repo.readOnly || !newName.trim() || !newRel) return;
     sendNewName((name) => run(async () => {
       const c = await repo.createContact({ name: name.trim(), relationshipId: newRel });
       navigate(`/contacts/${c.id}`);
@@ -67,7 +67,7 @@ export function ContactsPage({ parts }: PageProps) {
         <span className="muted">{rows.length} shown</span>
       </div>
       <div className="toolbar">
-        <label className="field"><span className="field-label">New contact name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
+        <label className="field"><span className="field-label">New contact name</span><input value={newName} {...lockedBox(repo.readOnly, newName)} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <label className="field"><span className="field-label">New contact relationship</span>
           <select value={newRel} onChange={(e) => setNewRel(e.target.value)}>{openRelationships.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>
         </label>

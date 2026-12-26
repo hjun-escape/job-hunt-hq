@@ -1,3 +1,4 @@
+import { db as declared } from "../../capabilities.json";
 import type { Capabilities } from "./types";
 import { createFakeAssets } from "./fakeAssets";
 import { createFakeDb } from "./fakeDb";
@@ -18,15 +19,16 @@ export function createCapabilities(): Capabilities {
       user: w.claude.use("user"),
     };
   }
+  // dev.html?viewer previews what someone below Editor gets: the rules that are published hold here too.
+  const viewer = new URLSearchParams(window.location.search).has("viewer");
   return {
-    db: Promise.resolve(createFakeDb({ persistKey: DEV_PERSIST_KEY })),
+    db: Promise.resolve(createFakeDb({ persistKey: DEV_PERSIST_KEY, rules: viewer ? declared.rules : undefined })),
     assets: Promise.resolve(createFakeAssets()),
     downloads: Promise.resolve(createAnchorDownloads()),
     sample: Promise.resolve(createFakeSample({
       reply: (input) => `(dev sample) This is a canned draft. The real page streams Claude's answer here.\n\nPrompt began: ${typeof input === "string" ? input.slice(0, 80) : "…"}`,
       json: () => ({ must: ["(dev) 3+ years backend", "(dev) Go"], nice: ["(dev) gRPC"] }),
     })),
-    // dev.html?viewer previews what someone below Editor sees.
-    user: Promise.resolve({ canEdit: async () => !new URLSearchParams(window.location.search).has("viewer") }),
+    user: Promise.resolve({ canEdit: async () => !viewer }),
   };
 }

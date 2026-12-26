@@ -8,7 +8,7 @@ import { useConfirm } from "../../ui/Confirm";
 import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsentHere } from "../../ui/useUnsent";
+import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
 import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
 import { PickListEditor } from "./PickListEditor";
@@ -88,8 +88,8 @@ export function SettingsPage() {
           </table>
         ) : null}
         <div className="row" style={{ marginTop: 8 }}>
-          <input aria-label="Currency code" placeholder={ro ? undefined : "USD"} value={fx.currency} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
-          <input aria-label="Rate" placeholder={ro ? undefined : "1.36"} value={fx.rate} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
+          <input aria-label="Currency code" placeholder={ro ? undefined : "USD"} value={fx.currency} {...lockedBox(ro, fx.currency)} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
+          <input aria-label="Rate" placeholder={ro ? undefined : "1.36"} value={fx.rate} {...lockedBox(ro, fx.rate)} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
           <button type="button" className="btn" onClick={addFx} disabled={ro}>Add rate</button>
         </div>
         {fxError ? <p className="field-hint danger-text" role="alert" aria-label="Exchange rate problem">{fxError}</p> : null}

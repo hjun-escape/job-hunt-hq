@@ -60,15 +60,14 @@ An artifact is private until you share it, and keeping it private is the safe de
 - **What they can change:** nothing. The server refuses it, whatever they try, and the page switches off the buttons and fields for it, the ones that ask Claude included. Long texts can still be reached with the keyboard, scrolled and copied. A line above each page and in each open record says why nothing can be changed.
 - **To let somebody change records,** make them an Editor. Editors then see the private pages too.
 
-**A copy that is already online needs the new rule.** The rule is the one with the path `""` in `capabilities.json`. A copy that was put online without it does not get it by itself: everybody who can open that copy can change and delete its applications, companies, interviews, prep items and settings. To put the rule in place:
+**A copy that is already online needs the new rule.** The rule is the one with the path `""` in `capabilities.json`. A copy that was put online without it does not get it by itself: everybody who can open that copy can change and delete its applications, companies, interviews, prep items and settings. Until the rule is in place, you can turn sharing off, so that nobody but you can open the tracker. To put it in place:
 
 1. Get the new version: run `git pull` and `npm install` in your clone of this repository.
-2. Run `npm run build`.
+2. Stop `npm run dev` first if it is running, because it writes its own builds into the same folder. Then run `npm run build`.
 3. Ask Claude Code to put it online under the same link as before, for example: "Publish dist/index.html to my tracker at this link, as a new version of it, with dist/app.js and dist/app.css as app.js and app.css, and the capabilities in capabilities.json." Give it the link. A new link would be a second, empty tracker, and the old one would stay open to changes.
+4. Ask Claude Code to read back the rules of the tracker that is online, for example: "Show me the database rules of my tracker at this link, as they are online now." Check that the one with the path `""` says `"write": "admin"`. The page cannot show you this: its buttons are off for a viewer with the rule and without it.
 
-Until that is done, you can turn sharing off, so that nobody but you can open the tracker.
-
-Preview what a viewer sees locally at `dev.html?viewer`.
+Preview what a viewer sees locally at `dev.html?viewer`. It has the records you entered at `dev.html`, and its storage follows the rules in `capabilities.json`: it does not hand out what they hide, and it refuses a change that they do not allow.
 
 ## Data
 

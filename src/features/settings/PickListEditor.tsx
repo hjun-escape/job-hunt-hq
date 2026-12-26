@@ -6,7 +6,7 @@ import { NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { NothingSaved, useSaver } from "../../ui/useSaver";
-import { DraftPlace, isEnter, useUnsent, useUnsentHere } from "../../ui/useUnsent";
+import { DraftPlace, isEnter, lockedBox, useUnsent, useUnsentHere } from "../../ui/useUnsent";
 
 const COLORS: ColorToken[] = ["gray", "blue", "purple", "green", "red", "amber"];
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
@@ -43,6 +43,7 @@ export function PickListEditor() {
   });
 
   const add = () => {
+    if (ro) return;
     const text = label.trim();
     if (!text) {
       setAddError("Enter a label for the new entry.");
@@ -80,7 +81,7 @@ export function PickListEditor() {
         </label>
         <label className="field">
           <span className="field-label">New entry</span>
-          <input value={label} placeholder="Label" disabled={ro} onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
+          <input value={label} placeholder="Label" {...lockedBox(ro, label)} onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
         <button type="button" className="btn primary" onClick={add} disabled={ro}>Add</button>
         <SaveIndicator status={status} />

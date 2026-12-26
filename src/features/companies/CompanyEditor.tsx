@@ -6,7 +6,7 @@ import { Drawer } from "../../ui/Drawer";
 import { Field, TagInput, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsentHere } from "../../ui/useUnsent";
+import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
 
 const isSafeUrl = (u: string) => /^https?:\/\//i.test(u);
 
@@ -103,8 +103,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         </ul>
       ) : null}
       <div className="row">
-        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
-        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
+        <input placeholder="Label" aria-label="Source label" value={newSource.label} {...lockedBox(ro, newSource.label)} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
+        <input placeholder="https://" aria-label="Source URL" value={newSource.url} {...lockedBox(ro, newSource.url)} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
         <button type="button" className="btn" disabled={ro} onClick={() => {
           if (!newSource.url.trim()) return;
           sendSource(({ label, url }) => modify((cur) => ({ sources: [...cur.sources, { label: label.trim(), url: url.trim() }] })));

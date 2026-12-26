@@ -9,7 +9,7 @@ import { Chip, PickChip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
+import { isEnter, lockedBox, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { PrepEditor } from "./PrepEditor";
 
@@ -38,7 +38,7 @@ export function PrepPage({ parts }: PageProps) {
     { key: "updated", header: "Updated", render: (p) => formatDay(p.updatedAt), sortValue: (p) => p.updatedAt },
   ];
   const create = () => {
-    if (!newTitle.trim()) return;
+    if (repo.readOnly || !newTitle.trim()) return;
     sendNewTitle((title) => run(async () => {
       const p = await repo.createPrep({ kindId: newKind, title: title.trim() });
       navigate(`/prep/${p.id}`);
@@ -56,7 +56,7 @@ export function PrepPage({ parts }: PageProps) {
       </div>
       <div className="toolbar">
         <label className="field"><span className="field-label">New prep kind</span><select value={newKind} disabled={repo.readOnly} onChange={(e) => setNewKind(e.target.value)}>{openPrepKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} disabled={repo.readOnly} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
+        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} {...lockedBox(repo.readOnly, newTitle)} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add prep item</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(p) => navigate(`/prep/${p.id}`)} selectedId={parts[0]} emptyText={repo.readOnly ? "No prep items yet." : "No prep items yet. Track coding problems, system design topics and behavioral stories here."} />

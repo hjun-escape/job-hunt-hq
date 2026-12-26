@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from "react";
 import { saveText } from "../../capabilities/downloads";
 import { buildBackup, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
+import { HIDDEN_LISTS } from "../../domain/hidden";
 import { nowIso } from "../../domain/ids";
 import { COLLECTIONS, type CollectionName } from "../../domain/types";
 import { useApp, useAppState, useProfile, useSettings } from "../../store/context";
@@ -107,7 +108,7 @@ export function BackupSection() {
           <button type="button" className="btn primary" onClick={() => void downloadBackup()}>Download backup (JSON)</button>
           <Field label="Collection to export" htmlFor="csv-collection">
             <select id="csv-collection" value={csvCollection} onChange={(e) => setCsvCollection(e.target.value as CollectionName)}>
-              {COLLECTIONS.map((c) => <option key={c} value={c}>{LABELS[c]}</option>)}
+              {COLLECTIONS.filter((c) => state.canEdit || !HIDDEN_LISTS.includes(c)).map((c) => <option key={c} value={c}>{LABELS[c]}</option>)}
             </select>
           </Field>
           <button type="button" className="btn" onClick={() => void downloadCsv()}>Export CSV</button>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createFakeDb } from "../../src/capabilities/fakeDb";
+import { createFakeDb, viewerMay, type DbRule } from "../../src/capabilities/fakeDb";
 
 const tick = () => new Promise<void>((r) => queueMicrotask(r));
 
@@ -146,6 +146,99 @@ describe("acquire", () => {
     const again = await ref.acquire({ holder: "A", ttlMs: 5000 });
     expect(again.acquired).toBe(true);
     expect((await ref.get()).exists).toBe(false);
+  });
+});
+
+describe("what the rules let a viewer do at a path", () => {
+  const may = (rules: DbRule[], path: string) => {
+    const { read, write } = viewerMay(rules, path);
+    return [read ? "reads" : "", write ? "writes" : ""].filter(Boolean).join(" and ") || "nothing";
+  };
+  const ROOT: DbRule = { path: "", read: "view", write: "admin" };
+  const CLOSED: DbRule = { path: "contacts", read: "admin", write: "admin" };
+  it.each<[string, DbRule[], string, string]>([
+    ["reads and writes without a rule", [], "tasks/t1", "reads and writes"],
+    ["reads and writes where no rule fits", [CLOSED], "tasks/t1", "reads and writes"],
+    ["is judged by the rule for the root everywhere", [ROOT], "tasks/t1/notes/n1", "reads"],
+    ["is judged by a deeper rule there and below", [ROOT, CLOSED], "contacts/ct_1/notes/n1", "nothing"],
+    ["is judged by the deepest rule in whatever order they stand", [CLOSED, ROOT], "contacts/ct_1", "nothing"],
+    ["may do more at a deeper rule that is looser", [ROOT, CLOSED, { path: "contacts/open", read: "view", write: "interact" }], "contacts/open", "reads and writes"],
+    ["is not judged by a rule for a path that only starts with the same letters", [ROOT, CLOSED], "contacts2/x", "reads"],
+    ["is not judged by a rule for what lies below", [ROOT, { path: "contacts/ct_1", read: "admin", write: "admin" }], "contacts/ct_2", "reads"],
+    ["gets what a rule leaves out from the next one above", [ROOT, { path: "tasks", read: "interact" }], "tasks/t1", "reads"],
+    ["does not write what may not be read", [{ path: "tasks", read: "admin" }], "tasks/t1", "nothing"],
+    ["is below the owner", [{ path: "tasks", read: "owner", write: "owner" }], "tasks/t1", "nothing"],
+  ])("%s", (_what, rules, path, can) => {
+    expect(may(rules, path)).toBe(can);
+  });
+});
+
+describe("a db with rules, as a viewer gets it", () => {
+  const REFUSED = { code: "invalid_argument" };
+  const DOCS = {
+    "tasks/t1": { title: "a", rank: 1 }, "tasks/t2": { title: "b", rank: 2 }, "tasks/t3": { title: "c", rank: 3 },
+    "contacts/ct_1": { name: "Noor Haddad" }, "contacts/open": { name: "Everyone" },
+  };
+  const RULES: DbRule[] = [
+    { path: "", read: "view", write: "admin" }, { path: "contacts", read: "admin", write: "admin" },
+    { path: "contacts/open", read: "view", write: "interact" }, { path: "tasks/t1", read: "admin", write: "admin" },
+  ];
+  const opened = (rules?: DbRule[]) => {
+    const db = createFakeDb({ rules });
+    db._load(DOCS);
+    return db;
+  };
+
+  it("shows a document that may not be read as one that is not there", async () => {
+    const db = opened(RULES);
+    const [hidden, missing] = [await db.doc("contacts/ct_1").get(), await db.doc("contacts/ct_9").get()];
+    expect([hidden.exists, hidden.data()]).toEqual([false, undefined]);
+    expect([missing.exists, missing.data()]).toEqual([false, undefined]);
+    expect((await db.doc("tasks/t2").get()).data()).toEqual({ title: "b", rank: 2 });
+    const seen: boolean[] = [];
+    db.doc("contacts/ct_1").onSnapshot((s) => seen.push(s.exists));
+    await tick();
+    expect(seen).toEqual([false]);
+  });
+
+  it("leaves out of a list what may not be read, before it counts", async () => {
+    const db = opened(RULES);
+    const ids = (snap: QuerySnapshot) => [snap.size, ...snap.docs.map((d) => d.id)];
+    expect(ids(await db.collection("contacts").get())).toEqual([1, "open"]);
+    expect(ids(await db.collection("tasks").orderBy("rank").limit(2).get())).toEqual([2, "t2", "t3"]);
+    expect(ids(await db.collection("tasks").where("title", "==", "a").get())).toEqual([0]);
+    const lists: string[][] = [];
+    db.collection("contacts").onSnapshot((s) => lists.push(s.docChanges().map((c) => c.doc.id)));
+    await tick();
+    expect(lists).toEqual([["open"]]);
+  });
+
+  it("refuses every write where the viewer may not write, and keeps what was there", async () => {
+    const db = opened(RULES);
+    for (const path of ["tasks/t2", "tasks/t1", "tasks/new", "contacts/ct_1", "tasks/t2/notes/n1"]) {
+      const ref = db.doc(path);
+      await expect(ref.set({ title: "x" }), path).rejects.toMatchObject(REFUSED);
+      await expect(ref.update({ title: "x" }), path).rejects.toMatchObject(REFUSED);
+      await expect(ref.delete(), path).rejects.toMatchObject(REFUSED);
+      await expect(ref.acquire({ holder: "A", data: { title: "x" } }), path).rejects.toMatchObject(REFUSED);
+    }
+    await expect(db.collection("tasks").add({ title: "x" })).rejects.toMatchObject(REFUSED);
+    await expect(db.doc("tasks/t2").collection("notes").add({ title: "x" })).rejects.toMatchObject(REFUSED);
+    expect(db._dump()).toEqual(DOCS);
+  });
+
+  it("takes a write where the viewer may write", async () => {
+    const db = opened(RULES);
+    await db.doc("contacts/open").update({ name: "All" });
+    expect(db._dump()["contacts/open"]).toEqual({ name: "All" });
+    expect(await db.doc("contacts/open").acquire({ holder: "A" })).toMatchObject({ acquired: true });
+  });
+
+  it("holds nothing back without rules", async () => {
+    const db = opened();
+    expect((await db.collection("contacts").get()).size).toBe(2);
+    await db.doc("contacts/ct_1").delete();
+    expect(Object.keys(db._dump())).not.toContain("contacts/ct_1");
   });
 });
 

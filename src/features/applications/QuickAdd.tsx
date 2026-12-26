@@ -3,7 +3,7 @@ import { useApp, useAppState, useSettings } from "../../store/context";
 import { Drawer } from "../../ui/Drawer";
 import { Field } from "../../ui/fields";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, openChoice, useUnsent } from "../../ui/useUnsent";
+import { isEnter, lockedBox, openChoice, useUnsent } from "../../ui/useUnsent";
 
 export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { repo } = useApp();
@@ -20,7 +20,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const [saving, setSaving] = useUnsent("new application saving", false);
   const form = { ...kept, countryId: openChoice(kept.countryId, countries), channelId: openChoice(kept.channelId, channels), statusId: openChoice(kept.statusId, openStatuses) };
   const companies = Object.values(state.companies);
-  const canSubmit = openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && !saving;
+  const canSubmit = !repo.readOnly && openStatuses.length > 0 && form.title.trim() !== "" && form.company.trim() !== "" && !saving;
 
   const submit = () => {
     if (!canSubmit) return;
@@ -46,14 +46,14 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
       footer={<><span className="muted">{saving ? "Saving…" : ""}</span><button type="button" className="btn primary" onClick={submit} disabled={!canSubmit}>Create</button></>}>
       {openStatuses.length === 0 ? <p className="banner banner-warn" role="alert">There is no open status to file this under. Unarchive one in Settings › Pick lists first.</p> : null}
       <Field label="Role title" htmlFor="qa-title">
-        <input id="qa-title" value={form.title} autoFocus onChange={(e) => setForm((now) => ({ ...now, title: e.target.value }))} onKeyDown={(e) => { if (isEnter(e)) submit(); }} />
+        <input id="qa-title" value={form.title} {...lockedBox(repo.readOnly, form.title)} autoFocus onChange={(e) => setForm((now) => ({ ...now, title: e.target.value }))} onKeyDown={(e) => { if (isEnter(e)) submit(); }} />
       </Field>
       <Field label="Company" htmlFor="qa-company" hint="Pick an existing company or type a new name">
-        <input id="qa-company" list="qa-companies" value={form.company} onChange={(e) => setForm((now) => ({ ...now, company: e.target.value }))} />
+        <input id="qa-company" list="qa-companies" value={form.company} {...lockedBox(repo.readOnly, form.company)} onChange={(e) => setForm((now) => ({ ...now, company: e.target.value }))} />
         <datalist id="qa-companies">{companies.map((c) => <option key={c.id} value={c.name} />)}</datalist>
       </Field>
       <Field label="Posting URL" htmlFor="qa-url">
-        <input id="qa-url" type="url" value={form.url} onChange={(e) => setForm((now) => ({ ...now, url: e.target.value }))} />
+        <input id="qa-url" type="url" value={form.url} {...lockedBox(repo.readOnly, form.url)} onChange={(e) => setForm((now) => ({ ...now, url: e.target.value }))} />
       </Field>
       <div className="grid-3">
         <Field label="Country" htmlFor="qa-country">

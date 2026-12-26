@@ -14,6 +14,8 @@ function contrast(a: string, b: string): number {
 describe("boxes that take no change", () => {
   const css = readFileSync("src/styles/app.css", "utf8");
   const [selectors, body] = /\n(input:disabled[^{]*)\{([^}]*)\}/.exec(css)!.slice(1);
+  /** What the rule with exactly this selector says. */
+  const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split("}")[0];
 
   it("look muted by one rule, whether they are switched off or read-only", () => {
     expect(selectors.split(",").map((one) => one.trim()).sort()).toEqual(["input:disabled", "input[readonly]", "select:disabled", "textarea:disabled", "textarea[readonly]"]);
@@ -23,11 +25,22 @@ describe("boxes that take no change", () => {
   it("keep the text as strong as in any other box, in light and in dark", () => {
     expect(body).toContain("color: var(--text);");
     expect(body).toContain("opacity: 1;"); // browsers pale a select or a box that is switched off
+    expect(body).toContain("-webkit-text-fill-color: currentcolor;"); // and Safari does it with this, whatever `color` says
     const themes = readFileSync("src/styles/tokens.css", "utf8").split(/--bg:/).slice(1);
     expect(themes).toHaveLength(3);
     for (const theme of themes) {
       const colour = (name: string) => new RegExp(`--${name}: (#[0-9a-f]{6})`).exec(theme)![1];
       expect(contrast(colour("text"), colour("surface-2"))).toBeGreaterThan(12);
     }
+  });
+
+  it("mute the whole frame of a tag field, which is what looks like its box", () => {
+    expect(rule(".tags")).toContain("background: var(--surface);");
+    // Read-only while a tag stands in it that was not added.
+    expect(rule(".tags:has(input:disabled), .tags:has(input[readonly])")?.trim()).toBe("background: var(--surface-2);");
+  });
+
+  it("do not pale a chip, which can be the only thing that says who interviews", () => {
+    expect(rule(".chip-toggle:disabled")).toContain("opacity: 1;");
   });
 });

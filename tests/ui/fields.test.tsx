@@ -190,6 +190,25 @@ describe.each([["TextField", TextField], ["UrlField", UrlField], ["TextArea", Te
   });
 });
 
+describe("TagInput that is switched off", () => {
+  it("keeps a tag that was being typed in reach, to be copied, and adds it no more", () => {
+    const onChange = vi.fn();
+    const field = (off: boolean) => <TagInput label="Tags" value={["a"]} onChange={onChange} disabled={off} />;
+    const { rerender } = render(field(false));
+    const box = screen.getByLabelText<HTMLInputElement>("Tags");
+    fireEvent.change(box, { target: { value: "Tidewater" } });
+    rerender(field(true));
+    expect([box.readOnly, box.disabled, box.tabIndex, box.value]).toEqual([true, false, 0, "Tidewater"]);
+    for (const key of ["Enter", ",", "Backspace"]) fireEvent.keyDown(box, { key });
+    fireEvent.blur(box);
+    expect(box.value).toBe("Tidewater");
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(field(false));
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("disabled fields", () => {
   it("RatingField, TagInput and TriStateField ignore input while disabled", () => {
     const onRating = vi.fn(); const onTags = vi.fn(); const onTri = vi.fn();

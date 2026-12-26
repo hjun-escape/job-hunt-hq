@@ -4,7 +4,7 @@ import type { PickEntry, Rating } from "../domain/types";
 import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
 import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
-import { isEnter, useUnsentHere } from "./useUnsent";
+import { isEnter, lockedBox, useUnsentHere } from "./useUnsent";
 
 /** A hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
 export const Note = ({ text }: { text?: string }) => (text ? <span className="field-hint field-note" title={text}>{text}</span> : null);
@@ -248,7 +248,7 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
           </span>
         ))}
         <input id={id} value={draft} placeholder={hintFor(placeholder, disabled)} list={suggestions ? listId : undefined}
-          disabled={disabled}
+          {...lockedBox(!!disabled, draft)}
           onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
           onKeyDown={(e) => {
             if (isEnter(e) || e.key === ",") { e.preventDefault(); add(); }

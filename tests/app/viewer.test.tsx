@@ -6,11 +6,13 @@ import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { createFakeAssets } from "../../src/capabilities/fakeAssets";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { createFakeSample } from "../../src/capabilities/fakeSample";
+import { createCapabilities, DEV_PERSIST_KEY } from "../../src/capabilities/resolve";
 import { absentCapabilities } from "../../src/capabilities/types";
 import { makeDeadline, makeZoned } from "../../src/domain/dates";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep } from "../../src/domain/factories";
 import { PICK_LIST_LABELS } from "../../src/domain/pickLists";
+import { failingDb } from "../store/gatedDb";
 import { watchedDb } from "../store/watchedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
@@ -352,38 +354,57 @@ describe("somebody who may only look", () => {
     expect(sample.calls).toEqual([]);
   }, 120_000);
 
+  /** What an element was given in the code, such as `onClick`. React keeps it on the element, under a name of its own. */
+  const propsOf = (el: Element): Record<string, unknown> | undefined => {
+    const name = Object.keys(el).find((key) => key.startsWith("__reactProps$"));
+    return name ? (el as unknown as Record<string, Record<string, unknown>>)[name] : undefined;
+  };
+  const PRESSED = ["onClick", "onDoubleClick", "onMouseDown", "onPointerDown", "onKeyDown"];
+  /** Everything that does something when it is pressed or typed in, whatever it is called and however it looks. Buttons,
+   * fields and forms are left to the test before. A drawer comes with the ground around it, which closes it. */
+  const pressable = (stop: Stop): HTMLElement[] => {
+    const root = stop.inDrawer ? screen.getByRole("dialog").parentElement! : document.body;
+    const all = [root, ...root.querySelectorAll<HTMLElement>("*")];
+    if (!all.some(propsOf)) throw new Error("No element has a key that starts with __reactProps$. React must call it something else now, and without it this test sees nothing.");
+    return all.filter((el) => el.matches("a[href], [contenteditable]") || (!el.matches("button, input, select, textarea, form") && PRESSED.some((on) => propsOf(el)?.[on])));
+  };
+
   it("changes nothing with a link, a row, a card or anything else that can be pressed or typed in", async () => {
     const { asked, sample } = await open(false);
     const { trouble, check } = watch(asked);
-    const others = (stop: Stop) => [...(stop.inDrawer ? screen.getByRole("dialog") : document.body)
-      .querySelectorAll<HTMLElement>('[role="button"], [contenteditable], a[href], tr[tabindex], article[tabindex]')];
     const ways: [string, (el: HTMLElement) => void][] = [
+      ["pointer down", (el) => fireEvent.pointerDown(el)],
+      ["mouse down", (el) => fireEvent.mouseDown(el)],
       ["pressed", (el) => fireEvent.click(el)],
+      ["pressed twice", (el) => fireEvent.doubleClick(el)],
       ["Enter", (el) => fireEvent.keyDown(el, { key: "Enter" })],
       ["Space", (el) => fireEvent.keyDown(el, { key: " " })],
       ["typed in and left", (el) => { fireEvent.input(el, { target: { textContent: "Tidewater" } }); fireEvent.blur(el); }],
     ];
     const seen = new Set<string>();
+    const shown = () => window.location.hash + document.body.innerHTML;
     for (const [n, stop] of STOPS.entries()) {
       if (stop.name === STOPS[n - 1]?.name) continue; // the settings with one more pick list
       await stop.open();
-      for (let i = 0; i < others(stop).length; i++) {
-        const { tagName, isContentEditable } = others(stop)[i];
-        seen.add(tagName);
+      for (let i = 0; i < pressable(stop).length; i++) {
         for (const [how, go] of ways) {
+          const el = pressable(stop)[i];
           // Writing in a link or a row would only spoil the test's own page.
-          if (how === "typed in and left" && !isContentEditable && !others(stop)[i].hasAttribute("contenteditable")) continue;
-          const el = others(stop)[i];
+          if (how === "typed in and left" && !el.isContentEditable && !el.hasAttribute("contenteditable")) continue;
+          seen.add(el.tagName);
+          const what = `${stop.name}: ${el.tagName.toLowerCase()} ${el.textContent?.slice(0, 80)}, ${how}`;
+          const before = shown();
           go(el);
           await settle();
-          check(`${stop.name}: ${tagName.toLowerCase()} ${el.textContent}, ${how}`);
-          await stop.open();
+          check(what);
+          if (shown() !== before) await stop.open();
         }
       }
     }
     expect(trouble).toEqual([]);
     expect(sample.calls).toEqual([]);
-    expect([...seen].sort()).toEqual(["A", "ARTICLE", "TR"]);
+    // The last two are a drawer and the ground around it.
+    expect([...seen].sort()).toEqual(["A", "ARTICLE", "ASIDE", "DIV", "TR"]);
   }, 120_000);
 });
 
@@ -507,13 +528,71 @@ describe("what somebody who may only look reads", () => {
     expect(within(screen.getByRole("region", { name: "Funnel" })).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Hidden from you", "No resume linked"]);
   });
 
+  it.each(["/contacts", "/contacts/ct_1", "/contacts/gone", "/assets/as_1", "/answers/an_1", "/profile"])("reads at %s that the page is hidden, whether or not there is such a record", async (path) => {
+    const { asked } = await open(false);
+    await visit(path);
+    expect(screen.getByRole("heading", { name: "This page is hidden from you" })).toBeTruthy();
+    expect(words()).toContain("Only the owner and Editors of this tracker can open it.");
+    expect(words()).not.toContain("Nothing at");
+    expect(screen.getByRole("link", { name: "Go to the dashboard" }).getAttribute("href")).toBe("#/");
+    expect(controlsOf({}).filter((el) => !isOff(el)).map(keyOf)).toEqual([TOP]);
+    expect(asked).toEqual([]);
+    cleanup();
+    await open(true);
+    await visit(path);
+    expect(document.body.textContent).not.toContain("hidden from you");
+    expect(document.body.textContent).not.toContain("Only the owner and Editors");
+  });
+
+  it("reads at an address that is no page that there is nothing, and so does an editor", async () => {
+    for (const [who, canEdit] of people) {
+      await open(canEdit);
+      for (const path of ["/nowhere", "/nowhere/ct_1"]) {
+        await visit(path);
+        expect(screen.getByRole("heading", { name: `Nothing at ${path}` }), who).toBeTruthy();
+        expect(screen.getByRole("link", { name: "Go to the dashboard" }), who).toBeTruthy();
+        expect(words(), who).not.toContain("hidden");
+      }
+      cleanup();
+    }
+  });
+
+  const exported = () => [...screen.getByLabelText<HTMLSelectElement>("Collection to export").options].map((option) => option.text);
+
   it("reads what a search and an export leave out", async () => {
     await open(false);
     await visit("/search");
     expect(words()).toContain("Type in the search box above to find companies and applications.");
+    await visit("/search?q=noor");
+    expect(words()).toContain("No matches for “noor” in companies and applications.");
     await visit("/settings");
     expect(words()).toContain("An export holds the records you can see and the settings. Contacts, assets, answers and the profile are hidden from you.");
     expect(words()).not.toContain("every record");
+    expect(exported()).toEqual(["Applications", "Companies", "Interviews", "Prep"]);
+  });
+
+  it("reads the same in the preview on the own computer, which holds every record", async () => {
+    const stops = [page("/"), ...STOPS.filter((stop) => stop.inDrawer), page("/contacts"), page("/search?q=noor")];
+    const read = async () => {
+      const said: string[] = [];
+      for (const stop of stops) {
+        await stop.open();
+        said.push(`${stop.name}: ${words()}`);
+      }
+      return said;
+    };
+    await open(false);
+    const online = await read();
+    cleanup();
+    localStorage.setItem(DEV_PERSIST_KEY, JSON.stringify(RECORDS));
+    window.history.replaceState(null, "", "/dev.html?viewer#/");
+    try {
+      render(<App capabilities={createCapabilities()} />);
+      await screen.findByText("Total");
+      expect(await read()).toEqual(online);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("is the only one who reads it: to an editor a missing record is missing", async () => {
@@ -534,8 +613,11 @@ describe("what somebody who may only look reads", () => {
     expect(words()).toContain("Contacts (0)No contacts at this company yet. Add them under Contacts.");
     await visit("/search");
     expect(words()).toContain("Type in the search box above to find companies, applications, contacts and answers.");
+    await visit("/search?q=noor");
+    expect(screen.getByText("No matches for “noor”.")).toBeTruthy();
     await visit("/settings");
     expect(words()).toContain("The backup holds every record, your settings and profile. Uploaded files are not included; their ids are.");
+    expect(exported()).toEqual(["Applications", "Companies", "Contacts", "Assets", "Answers", "Interviews", "Prep"]);
     for (const stop of STOPS) {
       await stop.open();
       expect(document.body.textContent, stop.name).not.toMatch(/hidden from you/i);
@@ -592,20 +674,12 @@ describe("the line for somebody who may only look", () => {
   it("is the one about storage in the open record of an editor whose storage fails", async () => {
     const real = createFakeDb();
     for (const [path, body] of Object.entries(RECORDS)) await real.doc(path).set(body as Record<string, unknown>);
-    let end: (e: DbError) => void = () => {};
-    const db: DB = {
-      doc: real.doc,
-      collection: (path) => {
-        const all = real.collection(path);
-        return path === "prep" ? { ...all, onSnapshot: (next, error) => { end = error ?? end; return all.onSnapshot(next, error); } } : all;
-      },
-    };
+    const { db, fail } = failingDb(real);
     await show(db, true);
     await visit("/companies/co_1");
     expect(lines()).toEqual([]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // Twice: the app subscribes once more before it gives up.
-    act(() => { end({ code: "revoked", message: "" }); end({ code: "revoked", message: "" }); });
+    act(fail);
     warn.mockRestore();
     for (const path of RECORD) {
       await visit(path);
