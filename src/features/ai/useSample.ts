@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { visibleText } from "../../../helper/visible.mjs";
 import { classifySampleError, describeSampleError, RATE_LIMIT_MS, sampleErrorOf } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 
 export type SamplePhase = "idle" | "thinking" | "streaming" | "done" | "error";
+type Input = Claude.sample.SampleInput;
 type Options = Omit<Claude.sample.SampleOptions, "onText" | "signal">;
+
+/** The input without what the person cannot see. Every text for Claude goes through here just before it is sent. */
+const visibleInput = (input: Input): Input =>
+  typeof input === "string" ? visibleText(input) : input.map((turn) => ({ ...turn, content: visibleText(turn.content) }));
 
 /** Spec §6: a hide-class error or a rate limit applies for the rest of the page load, not just
  * to the panel that triggered it -- so this lives at module scope, shared by every hook instance. */
@@ -87,11 +93,11 @@ export function useSample(sample: SampleLike | null | undefined, kept?: [text: s
     return c;
   }, [setText]);
 
-  const run = useCallback(async (input: Claude.sample.SampleInput, options: Options = {}): Promise<boolean> => {
+  const run = useCallback(async (input: Input, options: Options = {}): Promise<boolean> => {
     if (!sample) return false;
     const c = start();
     try {
-      const r = await sample(input, { ...options, signal: c.signal, onText: ({ text: t }) => { if (live.current && ctl.current === c) { setPhase("streaming"); setText(t); } } });
+      const r = await sample(visibleInput(input), { ...options, signal: c.signal, onText: ({ text: t }) => { if (live.current && ctl.current === c) { setPhase("streaming"); setText(t); } } });
       if (!live.current || ctl.current !== c) return false;
       setText(r.text);
       setTruncated(r.truncated);
@@ -103,11 +109,11 @@ export function useSample(sample: SampleLike | null | undefined, kept?: [text: s
     }
   }, [sample, setText, start, fail]);
 
-  const runJson = useCallback(async <T,>(input: Claude.sample.SampleInput, options: Options = {}): Promise<T | null> => {
+  const runJson = useCallback(async <T,>(input: Input, options: Options = {}): Promise<T | null> => {
     if (!sample) return null;
     const c = start();
     try {
-      const data = await sample.json<T>(input, { ...options, signal: c.signal });
+      const data = await sample.json<T>(visibleInput(input), { ...options, signal: c.signal });
       if (!live.current || ctl.current !== c) return null;
       setPhase("done");
       return data;

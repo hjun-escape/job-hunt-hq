@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildRequirementsPrompt, parseRequirements, type Requirements } from "../../capabilities/ai";
+import { buildRequirementsPrompt, cutNote, parseRequirements, shown, type Requirements } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Application } from "../../domain/types";
 import { copyText } from "../../ui/copyText";
@@ -8,15 +8,16 @@ import type { AppPatch } from "../applications/ApplicationDetail";
 import { useSample } from "./useSample";
 
 /** Spec §6 "Extract requirements": sample.json → checklist the user can copy or append to the notes. */
-export function RequirementsPanel({ app, patch, sample: sampleCapability }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; sample: SampleLike | null | undefined }) {
+export function RequirementsPanel({ app, patch, sample: sampleCapability, disabled }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; sample: SampleLike | null | undefined; disabled?: boolean }) {
   const sample = useSample(sampleCapability);
   const toast = useToast();
   const [reqs, setReqs] = useState<Requirements | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [shapeError, setShapeError] = useState<string | null>(null);
-  const jd = app.jobDescription?.trim() ?? "";
+  const jd = shown(app.jobDescription);
   if (!sample.available || !jd) return null;
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
+  const note = cutNote(jd);
   const extract = async () => {
     setShapeError(null);
     const data = await sample.runJson<unknown>(buildRequirementsPrompt(jd), { modelTier: "quick" });
@@ -41,8 +42,9 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability }: { ap
   return (
     <div className="ai-panel">
       <div className="row">
-        <button type="button" className="btn" onClick={() => void extract()} disabled={busy || sample.disabledUntil > Date.now()}>Extract requirements</button>
+        <button type="button" className="btn" onClick={() => void extract()} disabled={disabled || busy || sample.disabledUntil > Date.now()}>Extract requirements</button>
         <span className="muted" aria-live="polite">{busy ? "Thinking…" : ""}</span>
+        {note ? <span className="field-hint">{note}</span> : null}
       </div>
       {sample.error || shapeError ? <p className="field-hint danger-text" role="alert">{sample.error ?? shapeError}</p> : null}
       {reqs ? (
@@ -57,7 +59,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability }: { ap
           ))}
           <div className="row" style={{ marginTop: 8 }}>
             <button type="button" className="btn" onClick={() => void copy()}>Copy as checklist</button>
-            <button type="button" className="btn" onClick={append}>Append to notes</button>
+            <button type="button" className="btn" onClick={append} disabled={disabled}>Append to notes</button>
           </div>
         </div>
       ) : null}

@@ -13,7 +13,7 @@ import { ApplicationDetail, type Tab } from "./ApplicationDetail";
 import { ColumnChooser } from "./ColumnChooser";
 import { loadColumnPrefs, saveColumnPrefs } from "./columnPrefs";
 import { KanbanBoard } from "./KanbanBoard";
-import { QuickAdd } from "./QuickAdd";
+import { QuickAdd, QuickAddButton } from "./QuickAdd";
 
 const URGENCY_COLOR: Record<Urgency, ColorToken> = { overdue: "red", urgent: "red", soon: "amber", later: "gray" };
 const SPONSORSHIP_OPTIONS: { value: SponsorshipFilter; label: string }[] = [
@@ -107,7 +107,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
             <button type="button" className={view === "board" ? "btn primary" : "btn"} aria-pressed={view === "board"} onClick={() => navigate("/applications?view=board")}>Board view</button>
           </div>
           {view === "table" ? <ColumnChooser visible={visible} onChange={chooseColumns} /> : null}
-          <button type="button" className="btn primary" onClick={() => setAdding(true)} disabled={repo.readOnly}>New application</button>
+          <QuickAddButton onClick={() => setAdding(true)} />
         </div>
       </div>
       <div className="toolbar">
@@ -150,7 +150,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
       ) : (
         <Table rows={rows} columns={shownColumns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
           onRowClick={(a) => openDetail(a.id)} selectedId={parts[0]}
-          emptyText='No applications match. Add one with "New application".' />
+          emptyText={repo.readOnly ? "No applications match." : 'No applications match. Add one with "New application".'} />
       )}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}

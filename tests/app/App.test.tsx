@@ -37,7 +37,7 @@ describe("App", () => {
     for (const name of ["Contacts", "Assets", "Answers", "Profile"]) expect(screen.queryByRole("link", { name })).toBeNull();
     expect(screen.getByRole("link", { name: "Applications" })).toBeTruthy();
     window.location.hash = "#/contacts";
-    expect(await screen.findByRole("heading", { name: "Nothing at /contacts" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This page is hidden from you" })).toBeTruthy();
   });
 
   it("shows the private pages to an editor", async () => {

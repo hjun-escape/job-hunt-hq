@@ -4,8 +4,11 @@ import { defaultSettings } from "../../src/domain/defaults";
 import { createStore } from "../../src/store/store";
 import { retryOnce, startSync } from "../../src/store/sync";
 import type { Settings } from "../../src/domain/types";
+import { watchedDb } from "./watchedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
+/** What the sync writes on its own is on its way, or done, by then. */
+const landed = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
 
 describe("startSync", () => {
   it("seeds settings and profile on an empty store and becomes ready", async () => {
@@ -27,17 +30,39 @@ describe("startSync", () => {
   it("keeps defaults in memory for a viewer who cannot edit, without writing them", async () => {
     // A path hidden by an access rule reads exactly like a missing document, so a viewer below
     // Editor sees profile/main as absent. Seeding it would be refused and flip the page read-only.
-    const db = createFakeDb();
+    const { db, asked } = watchedDb(createFakeDb(), { refuse: true });
     const store = createStore();
-    const h = startSync(db, store, { homeTz: "Asia/Seoul", now: () => NOW, canEdit: false });
+    const onError = vi.fn();
+    const h = startSync(db, store, { homeTz: "Asia/Seoul", now: () => NOW, canEdit: false, onError });
     await h.ready;
     const s = store.getState();
     expect(s.ready).toBe(true);
     expect(s.readOnly).toBe(false);
     expect(s.settings?.homeTz).toBe("Asia/Seoul");
     expect(s.profile?.workAuth.KR).toBeDefined();
-    expect((await db.doc("settings/main").get()).exists).toBe(false);
-    expect((await db.doc("profile/main").get()).exists).toBe(false);
+    await landed();
+    expect(asked).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it.each([
+    ["a viewer", false, []],
+    ["an editor", true, ["lease settings/main", "set settings/main"]],
+  ])("shows %s settings of an older version as the new one has them, and writes them only for an editor", async (_who, canEdit, writes) => {
+    const real = createFakeDb();
+    await real.doc("settings/main").set({ ...defaultSettings("UTC", NOW), schemaVersion: 0, followUpCadenceDays: 3 } as unknown as Record<string, unknown>);
+    await real.doc("profile/main").set({ name: "Noor Haddad" });
+    const { db, asked } = watchedDb(real, { refuse: !canEdit });
+    const store = createStore();
+    const onError = vi.fn();
+    const h = startSync(db, store, { homeTz: "UTC", now: () => NOW, canEdit, onError, migrations: [{ to: 1, apply: (s: Settings) => ({ ...s, followUpCadenceDays: 9 }) }] });
+    await h.ready;
+    await landed();
+    expect(store.getState().settings).toMatchObject({ schemaVersion: 1, followUpCadenceDays: 9 });
+    expect(store.getState().readOnly).toBe(false);
+    expect(asked).toEqual(writes);
+    expect(onError).not.toHaveBeenCalled();
     h.stop();
   });
 

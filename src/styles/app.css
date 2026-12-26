@@ -32,6 +32,14 @@ a { color: var(--accent); }
 input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 7px 9px; width: 100%; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 textarea { resize: vertical; }
+/* Takes no change. Only the ground is muted: the text is there to be read, and a browser would pale it, Safari with
+   -webkit-text-fill-color, which wins over `color`. */
+input:disabled, select:disabled, textarea:disabled, input[readonly], textarea[readonly] { background: var(--surface-2); color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
+/* Safari pales the parts of a date by themselves: only a rule for each of them reaches them, none for the box or for
+   what is around them. */
+input:disabled::-webkit-datetime-edit-year-field, input:disabled::-webkit-datetime-edit-month-field, input:disabled::-webkit-datetime-edit-day-field,
+input:disabled::-webkit-datetime-edit-hour-field, input:disabled::-webkit-datetime-edit-minute-field, input:disabled::-webkit-datetime-edit-ampm-field,
+input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-datetime-edit-text { color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
 .btn { font: inherit; padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .btn:hover { background: var(--surface-2); }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
@@ -61,6 +69,7 @@ textarea { resize: vertical; }
 .chip-amber { background: var(--chip-amber); color: var(--chip-amber-text); }
 .chip-x { border: 0; background: transparent; cursor: pointer; color: inherit; padding: 0 2px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 6px; background: var(--surface); }
+.tags:has(input:disabled), .tags:has(input[readonly]) { background: var(--surface-2); }
 .tags input { border: 0; padding: 4px; min-width: 120px; flex: 1; }
 .tags input:focus { outline: none; }
 .rating { display: flex; gap: 4px; }
@@ -100,7 +109,8 @@ textarea { resize: vertical; }
 .activity li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .chip-toggle { font: inherit; cursor: pointer; border: 1px solid transparent; }
 .chip-toggle[aria-pressed="true"] { border-color: var(--accent); }
-.chip-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Not pale: for somebody who may only look a chip can be all that says who interviews. */
+.chip-toggle:disabled { opacity: 1; cursor: not-allowed; }
 .danger-text { color: var(--danger); }
 .markdown p { margin: 0 0 10px; max-width: 65ch; }
 .markdown ul { margin: 0 0 10px 18px; padding: 0; }
