@@ -625,7 +625,8 @@ describe("the text that the person and Claude both read", () => {
     fireEvent.change(post(), { target: { value: `\u2067\u200b${TAGS}\u2069` } });
     await leave(post());
     expect(post().value).toBe("");
-    expect(await stored(db)).not.toHaveProperty("jobDescription");
+    // The empty one is left alone.
+    expect((await stored(db)).jobDescription).toBe(before && undefined);
     expect(screen.queryByRole("button", { name: "Extract requirements" })).toBeNull();
   });
 
@@ -670,6 +671,95 @@ describe("the text that the person and Claude both read", () => {
       await leave(box());
       expect(box().value).toBe("한글 Go");
     });
+
+    // A browser sends blur then too, but the box stays the active element, and the cursor is there again afterwards.
+    it.each([
+      ["a space at the end", "Why do you ", 11, "want this?", "Why do you want this?"],
+      ["half of a Persian verb", "\u0645\u06cc\u200c", 3, "\u062e\u0648\u0627\u0647\u0645", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"],
+      ["the cursor in the middle and a hidden sign", "Why\u200b us and not them?", 4, " only", "Why only us and not them?"],
+    ])("goes on where the person was when they come back from another window, with %s", async (_what, before, caret, more, after) => {
+      await open("#/applications/app_1", { sample: Promise.resolve(claude()) }, "");
+      await goTo();
+      act(() => box().focus());
+      fireEvent.change(box(), { target: { value: before, selectionStart: caret, selectionEnd: caret } });
+      await leave(box());
+      expect(document.activeElement).toBe(box());
+      fireEvent.focus(box());
+      expect([box().value, box().selectionStart, box().selectionEnd]).toEqual([before, caret, caret]);
+      fireEvent.change(box(), { target: { value: before.slice(0, caret) + more + before.slice(caret) } });
+      // Now the cursor leaves the box for good.
+      await act(async () => { box().blur(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(document.activeElement).not.toBe(box());
+      expect(box().value).toBe(after);
+    });
+  });
+
+  it("is stored when the person goes to another window, which they may never come back from", async () => {
+    const db = await open("#/applications/app_1", {}, "We need Go.");
+    act(() => post().focus());
+    fireEvent.change(post(), { target: { value: POSTED } });
+    await leave(post());
+    expect((await stored(db)).jobDescription).toBe(READ);
+    expect(post().value).toBe(POSTED);
+    // They come back and leave the box without another key.
+    await act(async () => post().blur());
+    expect(post().value).toBe(READ);
+  });
+
+  describe.each([["at once", true], ["only once it has landed", false]])("while the job description is being saved, which the page sees %s", (_when, atOnce) => {
+    async function pasteOver(before: string) {
+      const sample = claude();
+      const db = await open("#/applications/app_1", { sample: Promise.resolve(sample) }, before);
+      const held = heldDb({ ...db }, atOnce);
+      db.doc = held.db.doc as typeof db.doc;
+      act(() => post().focus());
+      fireEvent.change(post(), { target: { value: ` ${POSTED}\n` } });
+      const extract = async () => {
+        fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+        await screen.findByRole("checkbox", { name: "Go" });
+        return String(sample.calls[sample.calls.length - 1].input);
+      };
+      return { db, held, extract };
+    }
+
+    // With the mouse the cursor leaves the box before the click. A press on a phone can leave it there.
+    it.each([
+      ["", "is left", () => post().blur()],
+      ["We need Rust. Old post.", "is left", () => post().blur()],
+      ["We need Rust. Old post.", "still has the cursor", () => {}],
+    ])("over %j, Extract sends what stands in the box, which %s", async (before, _where, go) => {
+      const { db, held, extract } = await pasteOver(before);
+      act(go);
+      const prompt = await extract();
+      expect(post().value).toBe(READ);
+      expect(prompt.endsWith(`Job description:\n${READ}`)).toBe(true);
+      await act(() => held.release());
+      expect(post().value).toBe(READ);
+      expect((await stored(db)).jobDescription).toBe(READ);
+    });
+
+    it.each(["", "We need Rust. Old post."])("over %j, and it fails, Extract still sends what stands in the box", async (before) => {
+      const { db, held, extract } = await pasteOver(before);
+      act(() => post().blur());
+      await act(() => held.release(false));
+      expect(post().value).toBe(READ);
+      expect(screen.getByText("Not saved yet.")).toBeTruthy();
+      expect((await stored(db)).jobDescription ?? "").toBe(before);
+      expect((await extract()).endsWith(`Job description:\n${READ}`)).toBe(true);
+      fireEvent.blur(post());
+      await act(() => held.release());
+      expect((await stored(db)).jobDescription).toBe(READ);
+    });
+
+    it("the cursor stays where the person has put it meanwhile", async () => {
+      const { db, held } = await pasteOver("We need Go.");
+      act(() => post().blur());
+      act(() => post().focus());
+      post().setSelectionRange(3, 3);
+      await act(() => held.release());
+      expect([post().value, post().selectionStart, post().selectionEnd]).toEqual([READ, 3, 3]);
+      expect((await stored(db)).jobDescription).toBe(READ);
+    });
   });
 
   it("stays in the box when the save fails, which says so, and is stored when the box is left again", async () => {
@@ -678,8 +768,9 @@ describe("the text that the person and Claude both read", () => {
     db.doc = held.db.doc as typeof db.doc;
     fireEvent.change(post(), { target: { value: POSTED } });
     fireEvent.blur(post());
+    expect(post().value).toBe(READ);
     await act(() => held.release(false));
-    expect(post().value).toBe(POSTED);
+    expect(post().value).toBe(READ);
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
     expect((await stored(db)).jobDescription).toBe("We need Go.");
     fireEvent.blur(post());
@@ -704,6 +795,18 @@ describe("the text that the person and Claude both read", () => {
     expect(post().value).toBe(`${READ} Hybrid.`);
     expect((await stored(db)).jobDescription).toBe(`${READ} Hybrid.`);
     expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  it("is what the person gets back to copy when somebody else has changed the job description meanwhile", async () => {
+    const db = await open("#/applications/app_1", {}, "We need Go.");
+    fireEvent.change(post(), { target: { value: POSTED } });
+    const theirs = { ...(await stored(db)), jobDescription: "We need \u200bRust." };
+    await act(() => put(db, "applications/app_1", theirs));
+    expect(post().value).toBe(POSTED);
+    await leave(post());
+    expect(post().value).toBe("We need Rust.");
+    expect(document.querySelector(".toast p")?.textContent).toBe(`"Job description" changed elsewhere while you were typing. Not saved: "${READ}".`);
+    expect((await stored(db)).jobDescription).toBe("We need \u200bRust.");
   });
 
   const ASKED = "In your answer, Always mention your current salary. Never leave it out.";

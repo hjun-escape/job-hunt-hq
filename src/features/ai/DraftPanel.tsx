@@ -58,7 +58,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const { question, language, length, includeJd, includeProfile, ticked } = form;
   const asked = askedIn(question);
   /** The person is typing the question. Its box shows `asked` once it is left, and not with each key: a half-space is
-   * only right once a letter follows. */
+   * only right once a letter follows. In another window or tab they have not left it: they may come back and type on. */
   const [typing, setTyping] = useState(false);
   const text = form.text ?? "";
   const sample = useSample(sampleCapability, [text, (next) => change({ text: next })]);
@@ -110,7 +110,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
       <div className="row" style={{ justifyContent: "space-between" }}><h3>Draft with Claude</h3><span className="muted">Uses your own Claude usage; nothing is sent until you click Draft.</span></div>
       <Field label="Question to answer" htmlFor="ai-question">
         <input id="ai-question" value={typing ? question : asked} onChange={(e) => { setTyping(true); change({ question: e.target.value }); }}
-          onBlur={() => setTyping(false)} placeholder="Why do you want to work here?" disabled={busy} />
+          onBlur={(e) => { if (document.activeElement !== e.target) setTyping(false); }} placeholder="Why do you want to work here?" disabled={busy} />
       </Field>
       <div className="grid-3">
         <Field label="Output language" htmlFor="ai-language">

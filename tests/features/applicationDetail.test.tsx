@@ -130,9 +130,11 @@ describe("ApplicationDetail", () => {
     const panel = () => document.querySelector("[role=tabpanel]") as HTMLElement;
     const open = () => [...panel().querySelectorAll<HTMLInputElement>("input, textarea, select, .rating-dot")].filter((box) => !box.disabled).map((box) => box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"));
     expect(open()).toContain("Team");
+    fireEvent.change(screen.getByLabelText("Job description"), { target: { value: "ten minutes\u200b of typing" } });
     // Twice: the app subscribes once more before it gives up.
     act(() => { end({ code: "revoked", message: "gone" }); end({ code: "revoked", message: "gone" }); });
     expect(open()).toEqual([]);
+    expect((screen.getByLabelText("Job description") as HTMLTextAreaElement).value).toBe("ten minutes of typing");
     for (const tab of ["Activity", "Notes"]) {
       fireEvent.click(screen.getByText(tab, { selector: "[role=tab]" }));
       expect(panel().querySelectorAll("input, textarea")).toHaveLength(1);

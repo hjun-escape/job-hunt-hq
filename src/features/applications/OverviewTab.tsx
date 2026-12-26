@@ -1,15 +1,14 @@
-import { useMemo } from "react";
-import { visibleText } from "../../../helper/visible.mjs";
 import { assetsOfKind } from "../../domain/assets";
 import { formatDay } from "../../domain/dates";
 import { formatNormalizedRange } from "../../domain/money";
 import type { Application, Comp, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
-import { DateField, NumberField, RatingField, SelectField, TagInput, TextArea, TextField, TriStateField, UrlField } from "../../ui/fields";
+import { DateField, NumberField, RatingField, SelectField, TagInput, TextField, TriStateField, UrlField } from "../../ui/fields";
 import { RequirementsPanel } from "../ai/RequirementsPanel";
 import type { AppPatch } from "./ApplicationDetail";
 import { DeadlineField } from "./DeadlineField";
+import { JobDescriptionBox } from "./JobDescriptionBox";
 
 const PERIODS = [{ id: "year", label: "per year" }, { id: "month", label: "per month" }, { id: "hour", label: "per hour" }];
 
@@ -18,8 +17,6 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
   const settings = useSettings();
   const { repo, caps } = useApp();
   const sampleCap = useCapability(caps.sample);
-  /** As Claude reads it. A backup, an import or Claude can have stored what nobody can see. */
-  const jobDescription = useMemo(() => visibleText(app.jobDescription ?? ""), [app.jobDescription]);
   const ro = repo.readOnly;
   const pl = settings.pickLists;
   const companies = Object.values(state.companies).map((c) => ({ id: c.id, label: c.name }));
@@ -129,9 +126,9 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
       <div className="section">
         <h3>Tags and job description</h3>
         <TagInput label="Tags" value={app.tags} onChange={(fn) => patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
-        <TextArea label="Job description" rows={10} value={jobDescription} onCommit={(v) => patch({ jobDescription: opt(visibleText(v)) })}
-          placeholder="Paste the posting here. Claude uses it when drafting answers and extracting requirements." disabled={ro} />
-        <RequirementsPanel app={app} patch={patch} sample={sampleCap} />
+        <JobDescriptionBox value={app.jobDescription} onCommit={(v) => patch({ jobDescription: v })} disabled={ro}>
+          {(inBox) => <RequirementsPanel app={{ ...app, jobDescription: inBox }} patch={patch} sample={sampleCap} />}
+        </JobDescriptionBox>
       </div>
     </div>
   );
