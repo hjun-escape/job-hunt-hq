@@ -322,11 +322,17 @@ describe("time and size", () => {
     return jobsWith(Object.fromEntries(addresses.map((url) => [url, "never"])), { limits });
   };
 
-  it("keeps what was answered when the time is up", async () => {
-    const some = await withLimits({ totalMs: 50 }, { ashby: "quick", lever: "never" }).stillOpen([LINK.ashby, LINK.lever]);
+  // The tools always pass a signal. A call that misses its own time still says "no-time" once its request ends, after
+  // 40 seconds here. So the test holds by its own limit of 5 seconds, and `requestMs` has to stay above that.
+  it.each([
+    ["a caller who can give up", new AbortController().signal],
+    ["a caller who cannot", undefined],
+  ])("keeps what was answered when the time is up, for %s", async (_, signal) => {
+    const jobs = withLimits({ totalMs: 50 }, { ashby: "quick", lever: "never" });
+    const some = await jobs.stillOpen([LINK.ashby, LINK.lever], signal);
     expect(some.jobs).toMatchObject([{ outcome: "open" }, { outcome: "could-not-check", why: "no-time" }]);
-    expect(await withLimits({ totalMs: 50 }, { lever: "never" }).posting(LINK.lever)).toMatchObject(unsure("no-time"));
-  });
+    expect(await jobs.posting(LINK.lever, signal)).toMatchObject(unsure("no-time"));
+  }, 5_000);
 
   it("asks the services side by side, so a silent one costs the others nothing", async () => {
     const some = withLimits({ totalMs: 50 }, { lever: "never", greenhouse: "never" });
