@@ -183,8 +183,9 @@ A desktop extension for the Claude app: one `.mcpb` file attached to a GitHub re
 |---|---|---|---|
 | `status` | nothing, or up to 40 tracker ids | its version, the newest one if a lookup has read it, and whether the skill was set up; for each id it knows, one word from the table above and a time | no |
 | `company` | a name, or an employer id | candidates, or the public record with its source and date | no |
-| `posting` | one job link | title, company, place, closing date, the text of the post, and the country when the post names exactly one | no |
+| `posting` | one job link | title, company, places, closing date, the text of the post, and beside each place what the board itself says of its country | no |
 | `still_open` | up to 40 job links | for each: open, not listed any more, or could not check | no |
+| `board_jobs` | 1 to 10 job boards | the open jobs of each: title, places, dates, without the posts' texts | no |
 | `start_fill` | how many jobs, and 1 to 40 pairs of tracker id and link | the request's number, the ids it accepted, refused and replaced, or why nothing started | yes |
 
 A page that asks `status` without ids learns only the versions and whether the skill was set up. The ids have a random part, so another page cannot guess them.
