@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { NAV, PAGES } from "../../src/app/routes";
 import { createFakeDownloads } from "../../src/capabilities/downloads";
@@ -15,6 +15,8 @@ import { watchedDb } from "../store/watchedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const TZ = "America/Toronto";
+/** The Monday on which the tracker is looked at. What is overdue, due this week or over hangs on it. */
+const TODAY = "2027-01-11T15:00:00.000Z";
 
 const RECORDS = {
   "settings/main": { ...defaultSettings(TZ, NOW), fxRates: { USD: 1.36 } },
@@ -23,6 +25,8 @@ const RECORDS = {
     name: "Fernway", website: "https://example.com", cities: ["Toronto"], techStack: ["Go"], notes: "Calm place.",
     sponsorship: { CA: { policy: "yes", note: "Asked in May" } }, sources: [{ label: "Careers", url: "https://example.com/careers" }],
   }, "co_1", NOW),
+  // Only a name, and no application.
+  "companies/co_2": buildCompany({ name: "Oakline" }, "co_2", NOW),
   "applications/app_1": buildApplication({
     companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied", tier: "A", url: "https://example.com/jobs/1",
     jobDescription: "We need Go and gRPC.", deadline: makeDeadline("2027-02-01", TZ, true), notes: "Ask about the team.", tags: ["payments"],
@@ -30,19 +34,37 @@ const RECORDS = {
   }, "app_1", NOW),
   // The one field that only a closed application has.
   "applications/app_2": buildApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "rejected" }, "app_2", NOW),
+  // Overdue in both ways, and without a tier.
+  "applications/app_3": buildApplication({
+    companyId: "co_1", title: "Platform Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved",
+    nextAction: "Ask about the team", nextActionDue: "2027-01-08", deadline: makeDeadline("2027-01-09", TZ, true),
+  }, "app_3", NOW),
+  // Due this week in both ways.
+  "applications/app_4": buildApplication({
+    companyId: "co_1", title: "Site Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved", tier: "B",
+    nextAction: "Finish the letter", nextActionDue: "2027-01-13", deadline: makeDeadline("2027-01-14", TZ, true),
+  }, "app_4", NOW),
+  // Only what every application has.
+  "applications/app_5": buildApplication({ companyId: "co_1", title: "Test Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved" }, "app_5", NOW),
   "interviews/iv_1": buildInterview({
     applicationId: "app_1", roundTypeId: "coding", scheduledAt: makeZoned("2027-01-12T10:00", TZ), meetingUrl: "https://example.com/meet",
     prepChecklist: [{ id: "ck_1", text: "Read the posting again", done: false }],
   }, "iv_1", NOW),
+  // One that is over and has no outcome yet, and one without a time whose application is gone.
+  "interviews/iv_2": buildInterview({ applicationId: "app_1", roundTypeId: "recruiter-screen", scheduledAt: makeZoned("2027-01-06T10:00", TZ) }, "iv_2", NOW),
+  "interviews/iv_3": buildInterview({ applicationId: "gone", roundTypeId: "final" }, "iv_3", NOW),
   "prep/pr_1": buildPrep({ kindId: "coding", title: "Two Sum", patterns: ["two pointers"], companyTags: ["Fernway"], sourceUrl: "https://example.com/two-sum", notes: "Use a **map**." }, "pr_1", NOW),
 };
 
 /** Lets every answer that needs no real time arrive, and shows it. */
 const settle = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
 
-async function open(canEdit: boolean) {
+/** The server shows a viewer nothing of a private page, not even that there is something. */
+const isHidden = (path: string) => NAV.some((n) => n.private && n.key === path.split("/")[0]);
+
+async function open(canEdit: boolean, records: Record<string, unknown> = RECORDS) {
   const real = createFakeDb();
-  for (const [path, body] of Object.entries(RECORDS)) await real.doc(path).set(body as unknown as Record<string, unknown>);
+  for (const [path, body] of Object.entries(records)) if (canEdit || !isHidden(path)) await real.doc(path).set(body as Record<string, unknown>);
   const { db, asked } = watchedDb(real, { refuse: !canEdit });
   const sample = createFakeSample({ json: () => ({ must: ["Go"], nice: ["gRPC"] }) });
   const caps = {
@@ -81,6 +103,9 @@ const pickList = (list: string): Stop => ({
   open: async () => { fireEvent.change(screen.getByLabelText("List"), { target: { value: list } }); await settle(); },
 });
 
+/** Addresses of records that are not there any more, as in an old link. */
+const GONE = ["/applications/gone", "/companies/gone", "/interviews/gone", "/prep/gone"];
+
 /** Every screen that somebody who may only look can open. A drawer is looked at without the page below it. */
 const STOPS: Stop[] = [
   page("/"),
@@ -90,11 +115,14 @@ const STOPS: Stop[] = [
   drawer("/applications/app_2"),
   page("/companies"),
   drawer("/companies/co_1"),
+  drawer("/companies/co_2"),
   page("/interviews"),
   drawer("/interviews/iv_1"),
+  drawer("/interviews/iv_3"),
   page("/prep"),
   drawer("/prep/pr_1"),
   { name: "/prep/pr_1 Preview", inDrawer: true, open: async () => { await visit("/prep/pr_1"); await press("Preview"); } },
+  ...GONE.map(drawer),
   page("/settings"),
   ...Object.keys(PICK_LIST_LABELS).map(pickList),
   page("/search?q=fernway"),
@@ -123,24 +151,28 @@ const MAY: Record<string, string[]> = {
   "/applications/app_2": DETAIL,
   "/companies": [TOP, "input Search", ...["Company", "HQ", "Industry", "Applications", "Updated"].map((name) => `button ${name}`)],
   "/companies/co_1": ["button Close"],
+  "/companies/co_2": ["button Close"],
   "/interviews": [
     TOP, "button 2027-01-12 (Tue) 10:00 EST Fernway · Backend Engineer Coding interview pending",
+    "button Not scheduled (deleted application) Final pending", "button 2027-01-06 (Wed) 10:00 EST Fernway · Backend Engineer Recruiter screen pending",
     ...["When", "Application", "Round", "Outcome"].map((name) => `button ${name}`),
   ],
   "/interviews/iv_1": ["button Close"],
+  "/interviews/iv_3": ["button Close"],
   "/prep": [
     TOP, "input Search", ...["kind", "pattern", "difficulty"].map((by) => `select Filter by ${by}`),
     ...["Title", "Kind", "Difficulty", "Confidence", "Attempts", "Last attempted", "Updated"].map((name) => `button ${name}`),
   ],
   "/prep/pr_1": ["button Close", "button Edit", "button Preview"],
   "/prep/pr_1 Preview": ["button Close", "button Edit", "button Preview"],
+  ...Object.fromEntries(GONE.map((path) => [path, ["button Close"]])),
   "/settings": [TOP, "select List", "button Refresh storage usage", "button Download backup (JSON)", "select Collection to export", "button Export CSV"],
   "/search?q=fernway": [TOP],
 };
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement | HTMLElement;
 const CONTROLS = 'input, select, textarea, button, [draggable="true"]';
-const controlsOf = ({ inDrawer }: Stop): Control[] => [...(inDrawer ? screen.getByRole("dialog") : document.body).querySelectorAll<Control>(CONTROLS)];
+const controlsOf = ({ inDrawer }: Pick<Stop, "inDrawer">): Control[] => [...(inDrawer ? screen.getByRole("dialog") : document.body).querySelectorAll<Control>(CONTROLS)];
 const isOff = (el: Control) => "disabled" in el && el.disabled;
 
 /** What the person knows the control by: its `aria-label`, else its label, else its own text. */
@@ -157,10 +189,10 @@ function nameOf(el: Control): string {
 const keyOf = (el: Control) => `${el.tagName.toLowerCase()} ${nameOf(el)}`;
 
 /** Every control of every stop as "stop: control", those that are switched on apart from those that are not. */
-async function walk() {
+async function walk(stops = STOPS) {
   const on = new Set<string>();
   const off = new Set<string>();
-  for (const stop of STOPS) {
+  for (const stop of stops) {
     await stop.open();
     for (const el of controlsOf(stop)) (isOff(el) ? off : on).add(`${stop.name}: ${keyOf(el)}`);
   }
@@ -169,6 +201,7 @@ async function walk() {
 
 const without = (all: string[], these: string[]) => all.filter((one) => !these.includes(one));
 const listed = Object.entries(MAY).flatMap(([name, controls]) => controls.map((control) => `${name}: ${control}`));
+const allowed = Object.values(MAY).flat();
 
 /** Uses the control as a person would who tries it out. */
 function use(el: Control) {
@@ -188,9 +221,21 @@ function use(el: Control) {
 const errors = () => [...document.querySelectorAll('.toast-error, [role="alert"]')].map((el) => el.textContent);
 
 describe("somebody who may only look", () => {
+  // Only the date stands still. What waits for an answer goes on as always.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(TODAY) }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it("stops at every page that is not private", () => {
     const open = Object.keys(PAGES).filter((key) => !NAV.some((n) => n.key === key && n.private));
     expect(new Set(STOPS.map((stop) => /^\/(\w*)/.exec(stop.name)?.[1]))).toEqual(new Set(open));
+  });
+
+  it("has something in every list of the dashboard that shows a viewer anything", async () => {
+    await open(false);
+    const kinds = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("listitem").map((item) => item.querySelector(".muted")?.textContent);
+    expect(kinds("Overdue")).toEqual(["Next action: Ask about the team", "Deadline passed, not applied"]);
+    expect(kinds("Due this week")).toEqual(["Coding interview", "Next action: Finish the letter", "Deadline"]);
+    expect(kinds("Upcoming interviews")).toEqual(["2027-01-12 (Tue) 10:00 EST"]);
   });
 
   it("finds every control that changes something switched off, and all others switched on", async () => {
@@ -198,6 +243,18 @@ describe("somebody who may only look", () => {
     const { on } = await walk();
     expect(without(on, listed), "switched on, and not in the list of what a viewer may use").toEqual([]);
     expect(without(listed, on), "a viewer may use it, and it is gone or switched off").toEqual([]);
+  }, 120_000);
+
+  it("finds nothing else switched on in a tracker that is still empty", async () => {
+    const { asked } = await open(false, {});
+    const pages = STOPS.filter((stop) => !stop.inDrawer);
+    const { on } = await walk(pages);
+    // Without a round there is no list of them, and so nothing to open or to sort.
+    const here = listed.filter((one) => pages.some(({ name }) => one.startsWith(`${name}: `)) && !one.startsWith("/interviews: button "));
+    expect(without(on, here), "switched on, and not in the list of what a viewer may use").toEqual([]);
+    expect(without(here, on), "a viewer may use it, and it is gone or switched off").toEqual([]);
+    expect(asked).toEqual([]);
+    expect(errors()).toEqual([]);
   }, 120_000);
 
   it("finds switched on as an editor what is switched off for a viewer", async () => {
@@ -213,7 +270,9 @@ describe("somebody who may only look", () => {
       "/applications/app_1 Answers: button Attach", "/companies/co_1: button Delete company", "/interviews: button Add round",
     ]);
     // The rest is on for an editor, and in the same place for both. Only a card cannot be dragged at all.
-    expect(without([...editor.on, ...editor.off], [...viewer.on, ...viewer.off])).toEqual(["/applications?view=board: article Fernway Backend Engineer A 2027-02-01 (Mon)"]);
+    expect(without([...editor.on, ...editor.off], [...viewer.on, ...viewer.off])).toEqual([
+      "Platform Engineer 2027-01-09 (Sat)", "Site Engineer B 2027-01-14 (Thu)", "Test Engineer", "Backend Engineer A 2027-02-01 (Mon)",
+    ].map((card) => `/applications?view=board: article Fernway ${card}`));
     expect(editor.on).toEqual(expect.arrayContaining([
       "/applications/app_1 Overview: select Application status", "/applications/app_1 Overview: button Extract requirements", "/applications/app_1 Answers: button Draft with Claude",
       "/settings: select Home timezone", "/settings: input New entry", "/settings: button Move up applied", "/settings: button Delete ghosted",
@@ -247,6 +306,9 @@ describe("somebody who may only look", () => {
         use(el);
         await settle();
         check(what);
+        // What it opens or shows is a screen too, such as a table that no record matches or the closed ones on the board.
+        const more = without(controlsOf({}).filter((now) => !isOff(now)).map(keyOf), allowed);
+        trouble.push(...more.map((one) => `${what}: then ${one} is switched on`));
       }
     }
 
@@ -276,7 +338,9 @@ describe("the line for somebody who may only look", () => {
   const lines = () => [...document.querySelectorAll(".banner")].map((el) => el.textContent);
 
   it("stands above every page of a viewer", async () => {
-    await show(createFakeDb(), false);
+    // What a viewer gets of a tracker nobody has opened yet: neither settings nor a profile, and every write and lease refused.
+    const { db, asked } = watchedDb(createFakeDb(), { refuse: true });
+    await show(db, false);
     for (const { key, to: path } of NAV.filter((n) => !n.private)) {
       await to(`#${path}`);
       expect(lines(), key).toEqual([LINE]);
@@ -285,6 +349,7 @@ describe("the line for somebody who may only look", () => {
       expect(line.compareDocumentPosition(screen.getByRole("heading", { level: 1 }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     }
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(asked).toEqual([]);
   });
 
   it("is not there for an editor", async () => {
