@@ -25,23 +25,31 @@ const INDIAN_LETTER = String.raw`(?=\p{L})[\p{sc=Deva}\p{sc=Beng}\p{sc=Guru}\p{s
  * here, and then it takes the joiner beside that mark along.
  */
 const AT_WORK = [
-  // U+FE0F directly behind an emoji, and inside a keycap (1, U+FE0F, U+20E3).
-  String.raw`\p{Extended_Pictographic}\ufe0f`,
+  // U+FE0F or U+FE0E directly behind an emoji, for its coloured or its plain form, and U+FE0F inside a keycap (1,
+  // U+FE0F, U+20E3).
+  String.raw`\p{Extended_Pictographic}[\ufe0e\ufe0f]`,
   String.raw`[0-9#*]\ufe0f(?=\u20e3)`,
   // U+200D between two emoji, the first of them with one U+FE0F or one skin tone at most.
   String.raw`\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?\u200d(?=\p{Extended_Pictographic})`,
-  // One U+200C between two Arabic letters, as Persian words have it. The first may carry two marks.
-  String.raw`(?!\p{DI})\p{sc=Arabic}(?:(?![\p{DI}\u3099\u309a])\p{M}){0,2}\u200c(?=(?!\p{DI})\p{sc=Arabic})`,
+  // One U+200C between two Arabic letters, as Persian words have it. The first may carry two marks. To type it twice is
+  // a common slip, so one of up to a thousand in a row stays, the last.
+  String.raw`(?!\p{DI})\p{sc=Arabic}(?:(?![\p{DI}\u3099\u309a])\p{M}){0,2}\u200c{1,1000}(?=(?!\p{DI})\p{sc=Arabic})`,
   // One U+200C or U+200D right behind a virama.
   String.raw`[${VIRAMA}][\u200c\u200d]`,
   // One U+200C or U+200D between a letter and a virama: Bengali writes the word for RAM with either of them.
   String.raw`${INDIAN_LETTER}[\u200c\u200d](?=[${VIRAMA}])`,
+  // One U+200D between the letter A and one vowel sign, in Marathi and in Gujarati: app and access begin with them.
+  String.raw`\u0905\u200d(?=\u0945)`,
+  String.raw`\u0a85\u200d(?=\u0ac5)`,
   // One U+200C between a Khmer sign that changes the letter (U+17C9, U+17CA) and a sign above it.
   String.raw`[\u17c9\u17ca]\u200c(?=[\u17b6-\u17ba\u17be\u17c6\u17d0])`,
   // One combining Japanese voice mark (U+3099, U+309A) right behind a letter that it changes.
   String.raw`[${WITH_3099}]\u3099`,
   String.raw`[${WITH_309A}]\u309a`,
 ].join("|");
+
+/** The place right behind a sign that is at work. */
+const BEHIND_AT_WORK = new RegExp(`(?<=${AT_WORK})`, "uy");
 
 /**
  * One sign that shows nothing: half of a letter, a character that Unicode says to show as nothing (\p{DI}), a mark
@@ -50,18 +58,19 @@ const AT_WORK = [
  * All is decided in one pass over the text as it came, and both halves of a letter go when something stands between
  * them, so what is left never joins into a new sign that nobody can see.
  */
-const UNSEEN = new RegExp(String.raw`(?![\u3164\uffa0])[\p{Cs}\p{DI}\u3099\u309a\ufff9-\ufffc](?<!${AT_WORK})`, "gu");
+const UNSEEN = /(?![\u3164\uffa0])[\p{Cs}\p{DI}\u3099\u309a\ufff9-\ufffc]/gu;
 
 /**
  * Signs that some programs show as a gap or a box, and others not at all: control characters except tab and line
- * break, two empty Korean letters, and private use. What a private-use sign shows is up to the font, so no list of
- * the ones that show nothing can be complete.
+ * break, the empty Braille sign, two empty Korean letters, and private use. What a private-use sign shows is up to the
+ * font, so no list of the ones that show nothing can be complete.
  */
-const UNSURE = /[\0-\x08\x0e-\x1f\x7f-\x9f\u3164\uffa0\p{Co}]/gu;
+const UNSURE = /[\0-\x08\x0e-\x1f\x7f-\x9f\u2800\u3164\uffa0\p{Co}]/gu;
 
 /**
  * What is too much of a run of them: all behind the first one. This pattern and MARKS take up to a thousand signs in
- * one step. One that repeats without an end runs out of stack over millions of signs, and one sign at a time is slow.
+ * one step. One that repeats without an end runs out of stack over millions of signs, and one sign at a time takes
+ * several times as long.
  */
 const UNSURE_AGAIN = new RegExp(`(?<=${UNSURE.source})${UNSURE.source}{1,1000}`, "gu");
 
@@ -69,29 +78,48 @@ const UNSURE_AGAIN = new RegExp(`(?<=${UNSURE.source})${UNSURE.source}{1,1000}`,
  * A run of marks. The first 30, with the joiners between them, are the group and stay; what is behind them is found in
  * steps, and goes. This is the limit of Unicode's own "Stream-Safe Text Format": no language needs more, and to bring a
  * long run to one form takes minutes. A run is taken once, from its first mark: to look back over 30 marks from every
- * sign takes more than a second when a text has many runs just below the limit.
+ * sign takes about twenty to eighty times as long when a text has many runs just below the limit.
  */
 const MARKS = /(?<!\p{M}[\u200c\u200d]?)((?:\p{M}[\u200c\u200d]?){1,29}\p{M}?)|(?<=\p{M}[\u200c\u200d]?)[\p{M}\u200c\u200d]{1,1000}/gu;
 
-/** How many characters limitMarks looks through at a time. */
-export const PIECE = 100_000;
-
-/** Where a text can be cut without cutting a run of marks: in front of a sign that is no mark and no joiner. */
-const CUT = /[^\p{M}\u200c\u200d]/gu;
+/**
+ * The small letters that Unicode also has as marks, of the three scripts that have enough of them to write a sentence:
+ * Latin, Cyrillic and Glagolitic. The ranges have gaps, in which there is no mark.
+ */
+const LETTER_MARK = String.raw`(?=\p{M})[\u0363-\u036f\u1abf\u1ac0\u1acc-\u1ace\u1dca\u1dd3-\u1df4\u2de0-\u2dff\ua674-\ua67b\ua69e\ua69f\u{1e000}-\u{1e02a}\u{1e08f}]`;
 
 /**
- * The text with at most 30 marks in a run, made in one piece after the other. Node keeps a list of all that a replace
- * with "$1" finds, and twenty million letters with one mark each are too many for it: the whole program ends, and no
- * catch helps. Where there is no place to cut, the text is one long run, in which MARKS finds little.
+ * Such a letter behind three others in the same run of marks. Old spellings set one or two above a letter. Thirty are
+ * a whole sentence, which some programs show as a single box. A run is short here, because MARKS has cut it, and no
+ * joiner in it needs such a letter to stay.
+ */
+const LETTER_MARK_AGAIN = new RegExp(String.raw`${LETTER_MARK}(?<=(?:${LETTER_MARK}(?:(?!${LETTER_MARK})[\p{M}\u200c\u200d])*){4})`, "gu");
+
+/** How many characters inPieces takes at a time. */
+export const PIECE = 100_000;
+
+/** Every place in a text but the one between the two halves of a letter. */
+const BETWEEN_SIGNS = /(?<![\ud800-\udbff])|(?![\udc00-\udfff])/g;
+
+/** Where a text can be cut without cutting a run: in front of a sign that is no mark, no joiner and no UNSURE_AGAIN. */
+const BETWEEN_RUNS = new RegExp(String.raw`(?!(?<=${UNSURE.source})${UNSURE.source})[^\p{M}\u200c\u200d]`, "gu");
+
+/**
+ * Changes a text in one piece after the other, for two reasons. Node keeps a list of all that a replace with "$1" or
+ * with a function finds, and twenty million letters with one mark each are too many for it: the whole program ends, and
+ * no catch helps. And Safari gives a search up after a certain amount of work, without an error: a hidden sentence
+ * behind a million Persian letters would come back as it was.
  * @param {string} text
+ * @param {RegExp} cut Finds the next place where the text can be cut. Where there is none, the rest is one piece.
+ * @param {(piece: string, from: number) => string} change
  * @returns {string}
  */
-function limitMarks(text) {
+function inPieces(text, cut, change) {
   const pieces = [];
   for (let from = 0; from < text.length; ) {
-    CUT.lastIndex = from + PIECE;
-    const to = CUT.exec(text)?.index ?? text.length;
-    pieces.push(text.slice(from, to).replace(MARKS, "$1"));
+    cut.lastIndex = from + PIECE;
+    const to = cut.exec(text)?.index ?? text.length;
+    pieces.push(change(text.slice(from, to), from));
     from = to;
   }
   return pieces.join("");
@@ -100,15 +128,30 @@ function limitMarks(text) {
 /**
  * The text without what nobody can see. Every line break becomes \n, and signs that only some programs show become
  * one space for each run, so that two words never become one.
- * Lost on purpose: the flags of England, Scotland and Wales, which become a black flag; private-use signs, such as the
- * Apple logo or an icon; a combining Japanese voice mark behind any other letter than those above, which some programs
- * draw; the joiner behind the Arabic letter heh at the end of a word, and those of Javanese, Balinese and Mongolian;
- * and marks above 30 on one letter. A pattern of ordinary spaces is not touched.
- * Tried with sixty million characters of each kind. A much longer text can use up the memory, which ends the program.
+ * Lost on purpose, although a person can see the difference:
+ * - the flags of England, Scotland and Wales, which become a black flag;
+ * - private-use signs, such as the Apple logo or an icon, and the width of a gap in empty Braille signs;
+ * - a combining Japanese voice mark behind any other letter than those above, which some programs draw;
+ * - the joiner behind the Arabic letter heh at the end of a word, and those of Javanese, Balinese and Mongolian;
+ * - the form of a Chinese character that U+E0100 to U+E01EF pick. Some Japanese names have them, but whole sentences are
+ *   hidden in them as well;
+ * - the forms that U+180B to U+180F pick in Mongolian, and U+FE00 to U+FE0F behind any other sign than an emoji;
+ * - what a hidden sign does to a line: where it can break, such as at a soft hyphen, and the direction of the text. A
+ *   quotation mark can move to the other side of an Arabic word;
+ * - marks above 30, and small letters above three, on one letter.
+ * Not touched: a pattern of ordinary spaces, and a sign that Unicode has not given out yet. Some of those show only a
+ * gap, such as U+0E00, but others are new emoji that this program does not know yet.
+ * Tried with sixty million characters of each kind in Node, and with twenty million in Safari's engine. A much longer
+ * text can use up the memory, which ends the program.
  * @param {string} text
  * @returns {string}
  */
 export function visibleText(text) {
-  const seen = text.replace(LINE_BREAK, "\n").replace(UNSEEN, "").replace(UNSURE_AGAIN, "").replace(UNSURE, " ");
-  return limitMarks(seen);
+  const lines = text.replace(LINE_BREAK, "\n");
+  const seen = inPieces(lines, BETWEEN_SIGNS, (piece, from) => piece.replace(UNSEEN, (sign, at) => {
+    BEHIND_AT_WORK.lastIndex = from + at + sign.length;
+    return BEHIND_AT_WORK.test(lines) ? sign : "";
+  }));
+  return inPieces(seen, BETWEEN_RUNS, (piece) =>
+    piece.replace(UNSURE_AGAIN, "").replace(UNSURE, " ").replace(MARKS, "$1").replace(LETTER_MARK_AGAIN, ""));
 }

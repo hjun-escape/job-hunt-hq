@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PIECE, visibleText } from "../../helper/visible.mjs";
 
@@ -13,7 +16,7 @@ describe("visibleText", () => {
     expect(visibleText(`서${sign(hex)}울`)).toBe("서울");
   });
 
-  it.each("0 8 e 1b 1f 7f 80 84 86 92 9f 3164 ffa0 e000 f860 f870 f87f f8ff f0000 10fffd".split(" "))("makes %s a space", (hex) => {
+  it.each("0 8 e 1b 1f 7f 80 84 86 92 9f 2800 3164 ffa0 e000 f860 f870 f87f f8ff f0000 10fffd".split(" "))("makes %s a space", (hex) => {
     expect(visibleText(`서${sign(hex)}울`)).toBe("서 울");
   });
 
@@ -36,6 +39,12 @@ describe("visibleText", () => {
     "\u179f\u17ca\u200c\u17b8", "\u0628\u0651\u064e\u200c\u0628", "0\ufe0f\u20e3", "9\ufe0f\u20e3",
     // Japanese in single signs, and the P of Ainu, which has no sign of its own.
     "\u30c6\u3099\u30fc\u30bf\u3078\u309a\u30fc\u30b7\u3099", "\u31f7\u309a",
+    // The plain form of a star, a flash and a watch, which are coloured without U+FE0E.
+    "\u2b50\ufe0e \u26a1\ufe0e \u231a\ufe0e",
+    // App and access in Marathi, app in Gujarati: a dotted circle shows without the joiner.
+    "\u0905\u200d\u0945\u092a", "\u0905\u200d\u0945\u0915\u094d\u0938\u0947\u0938", "\u0a85\u200d\u0ac5\u0aaa",
+    // Small letters above a letter, as old German, Latin and Church Slavonic texts have them.
+    "gu\u0366t", "q\u0363\u0364\u0365", "\u0433\u0483\u2de3",
   ])("keeps %j", (text) => {
     expect(visibleText(text)).toBe(text);
   });
@@ -80,7 +89,14 @@ describe("visibleText", () => {
     ["👩🏽\ufe0f", "👩🏽"],
     ["a\u200cb", "ab"],
     ["\u0628\u200c", "\u0628"],
-    ["\u0628\u200c\u200c\u0628", "\u0628\u0628"],
+    // A half-space typed twice in the Persian word for policy, and the longest run of which one stays.
+    ["\u062e\u0637\u200c\u200c\u0645\u0634\u06cc", "\u062e\u0637\u200c\u0645\u0634\u06cc"],
+    ["\u0628" + "\u200c".repeat(1_000) + "\u0628", "\u0628\u200c\u0628"],
+    ["\u0628" + "\u200c".repeat(1_001) + "\u0628", "\u0628\u0628"],
+    ["\u0628\u0651\u064e\u200c\u200c\u200c\u0628", "\u0628\u0651\u064e\u200c\u0628"],
+    ["\u0628\u200c\u200ca", "\u0628a"],
+    ["\u0628\u200c\u200b\u200c\u0628", "\u0628\u0628"],
+    ["\u0628\u200c\u200d\u0628", "\u0628\u0628"],
     ["\u0628\u061c\u200c\u0628", "\u0628\u0628"],
     ["\u0915\u094d\u200d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
     ["Go" + "\u0336".repeat(300), "Go" + "\u0336".repeat(30)],
@@ -119,12 +135,30 @@ describe("visibleText", () => {
     ["\u179f\u200c\u17b8", "\u179f\u17b8"],
     ["\u179f\u17ca\u200d\u17b8", "\u179f\u17ca\u17b8"],
     ["\u179f\u17ca\u200c\u200c\u17b8", "\u179f\u17ca\u17b8"],
+    // Marathi and Gujarati keep one U+200D between their own letter A and their own vowel sign, and nothing else.
+    ["\u0905\u200d\u200d\u0945", "\u0905\u0945"],
+    ["\u0905\u200c\u0945", "\u0905\u0945"],
+    ["\u0905\u200d\u093e", "\u0905\u093e"],
+    ["\u0906\u200d\u0945", "\u0906\u0945"],
+    ["\u0a85\u200d\u0945", "\u0a85\u0945"],
+    // One sign for the plain or the coloured form, and only directly behind an emoji.
+    ["\u2b50\ufe0e\ufe0f", "\u2b50\ufe0e"],
+    ["\u2b50\ufe0f\ufe0e", "\u2b50\ufe0f"],
+    ["a\ufe0e 1\ufe0e\u20e3", "a 1\u20e3"],
+    // Small letters set above a letter: a sentence in them, one with accents and one with joiners in between, and one
+    // in Cyrillic and Glagolitic. Three stay.
+    ["Go" + "\u1de4\u0363\u0365\u0369\u036d\u036a\u0365\u1de4", "Go\u1de4\u0363\u0365"],
+    ["Go" + "\u0363\u0301".repeat(6) + " a\u0363", "Go" + "\u0363\u0301".repeat(3) + "\u0301".repeat(3) + " a\u0363"],
+    ["\u0915" + "\u0363\u094d\u200d".repeat(5), "\u0915" + "\u0363\u094d\u200d".repeat(3) + "\u094d\u200d".repeat(2)],
+    ["\u0433\u2ded\ua675\u{1e000}\u{1e08f}\u2de0", "\u0433\u2ded\ua675\u{1e000}"],
+    // U+1E007 lies between those letters, but Unicode has not given it out: it is no mark, and a new run starts behind it.
+    ["a" + "\u{1e000}".repeat(4) + "\u{1e007}\u{1e000}", "a" + "\u{1e000}".repeat(3) + "\u{1e007}\u{1e000}"],
   ])("%j becomes %j", (text, expected) => {
     expect(visibleText(text)).toBe(expected);
   });
 
   it("gives the same when it runs again", () => {
-    const pieces = ["a", "1", "\u20e3", "👩", "💻", "🏽", "\ufe0f", "\u200d", "\u200b", "\udb40", "\udc41", "\r", "\n", "\u200c", "\u0628", "\u061c", "\u094d", "\ue000", "\u0301".repeat(30), "\u304b", "\u3099", "\u309a", "\u0930", "\u17ca", "\u17b8"];
+    const pieces = ["a", "1", "\u20e3", "👩", "💻", "🏽", "\ufe0f", "\u200d", "\u200b", "\udb40", "\udc41", "\r", "\n", "\u200c", "\u0628", "\u061c", "\u094d", "\ue000", "\u0301".repeat(30), "\u304b", "\u3099", "\u309a", "\u0930", "\u17ca", "\u17b8", "\ufe0e", "\u0905", "\u0945", "\u0a85", "\u0ac5", "\u0363\u0364"];
     const differ: string[] = [];
     let count = 0;
     /** Every sequence of one to four pieces. */
@@ -137,7 +171,7 @@ describe("visibleText", () => {
       }
     };
     check("", 4);
-    expect(count).toBe(406_900);
+    expect(count).toBe(954_304);
     expect(differ).toEqual([]);
   }, 30_000);
 
@@ -153,17 +187,19 @@ describe("visibleText", () => {
     expect(result).toBe(expected);
   }, 30_000);
 
-  // One replace over all of these ends the whole program, and no catch helps: see limitMarks.
-  it("takes twenty million letters with one mark each", () => {
-    const text = "a\u0301".repeat(20_000_000);
-    // Not toBe(text), which would print millions of signs.
-    expect(visibleText(text) === text).toBe(true);
+  // One replace over all of these ends the whole program, and no catch helps: see inPieces.
+  it.each([["a", "a"], ["\ue000", " "]])("takes twenty million times %j with one mark", (before, expected) => {
+    const result = visibleText(`${before}\u0301`.repeat(20_000_000));
+    // Not toBe(), which would print millions of signs.
+    expect(result === `${expected}\u0301`.repeat(20_000_000)).toBe(true);
   }, 60_000);
 
   it("gives the same wherever a long text is cut", () => {
     // Forty marks, some of them two units long and some with a joiner, between letters that have marks and joiners too.
-    const part = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d";
-    const expected = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d";
+    // Behind them a run of joiners, one of private use, a hidden sign of two units, and one letter with four above it.
+    const more = "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d\u2b50\ufe0e\u0905\u200d\u0945";
+    const part = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + more + "\u0628\u200c\u200c\u200c\u0628\u{f0000}\ue000\u{f0001}e\u{e0041}\u0363\u0364\u0365\u0366f";
+    const expected = "e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d" + more + "\u0628\u200c\u0628 e\u0363\u0364\u0365f";
     const differ: number[] = [];
     for (let at = 0; at <= part.length; at++) {
       const before = "x".repeat(PIECE - at);
@@ -172,8 +208,17 @@ describe("visibleText", () => {
     expect(differ).toEqual([]);
   }, 30_000);
 
+  // Safari's own engine, which is on every Mac as a program. It gives a long search up without an error: see inPieces.
+  // The second text is one run of marks, in which there is no letter to cut at.
+  const JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc";
+  it.skipIf(!existsSync(JSC)).each(["\u0628\u0651\u064e\u200c", "\u06d6\u06d6\u06d6\u200c"])("takes out what stands behind a million characters of %j in Safari", (part) => {
+    const file = fileURLToPath(new URL("../../helper/visible.mjs", import.meta.url));
+    const code = `import(${JSON.stringify(file)}).then(({ visibleText }) => print(escape(visibleText(${JSON.stringify(part)}.repeat(250_000) + "a\\u{e0041}\\u200bb").slice(-2))), print)`;
+    expect(execFileSync(JSC, ["-e", code], { encoding: "utf8", timeout: 60_000 }).trim()).toBe("ab");
+  }, 60_000);
+
   // The best of three runs, because another program on the machine can slow one down.
-  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099"])("is quick with a million characters of %j", (part) => {
+  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363"])("is quick with a million characters of %j", (part) => {
     const text = part.repeat(1_000_000 / part.length);
     const times = [1, 2, 3].map(() => {
       const started = performance.now();

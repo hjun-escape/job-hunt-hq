@@ -183,6 +183,9 @@ describe("AI draft assist", () => {
     const draft = within(panel).getByRole<HTMLButtonElement>("button", { name: "Draft" });
     ask("\u200b");
     expect(draft.disabled).toBe(true);
+    // The empty Braille sign, which shows only a gap.
+    ask("\u2800");
+    expect(draft.disabled).toBe(true);
     ask("Why this team?");
     expect(draft.disabled).toBe(false);
     fireEvent.click(draft);
