@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { buildDraftPrompt, profileSummary, shown } from "../../capabilities/ai";
+import { useEffect, useState } from "react";
+import { buildDraftPrompt, cutNote, profileSummary, shown } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Answer, Application } from "../../domain/types";
 import { useApp, useAppState, useProfile } from "../../store/context";
@@ -32,6 +32,10 @@ interface Form {
   edited: boolean;
 }
 
+/** The question as the prompt has it. In one line, as its box is: a browser takes a line break out of it, and two words
+ * would become one. */
+const askedIn = (question: string) => shown(question).replace(/\n+/g, " ");
+
 /** Spec §6 "Draft answer": explicit click, streamed into an editable textarea, save/attach/discard. Inline so no dialog nests inside a drawer.
  * All that is filled in stays with its application or answer until it is saved or discarded. */
 export function DraftPanel({ app, answer, sample: sampleCapability, onClose, guard: { writing } }: Props) {
@@ -52,7 +56,10 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const [saving, setSaving] = useUnsentHere(`${DRAFT} saving`, false);
   const change = (part: Partial<Form>) => setForm((now) => ({ ...now, ...part }));
   const { question, language, length, includeJd, includeProfile, ticked } = form;
-  const asked = shown(question);
+  const asked = askedIn(question);
+  /** The person is typing the question. Its box shows `asked` once it is left, and not with each key: a half-space is
+   * only right once a letter follows. */
+  const [typing, setTyping] = useState(false);
   const text = form.text ?? "";
   const sample = useSample(sampleCapability, [text, (next) => change({ text: next })]);
   const bank = Object.values(state.answers).sort((a, b) => a.title.localeCompare(b.title));
@@ -60,7 +67,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const canSave = !!text.trim() && !busy && !repo.readOnly && !saving;
 
   const draftInput = {
-    question, company, role: app?.title ?? "the role",
+    question: asked, company, role: app?.title ?? "the role",
     jobDescription: includeJd ? jobDescription : undefined,
     sources: ticked.map((id) => state.answers[id]).filter((a): a is Answer => !!a).map((a) => ({ title: a.title, body: a.body })),
     profileSummary: includeProfile ? profileSummary(profile) : undefined,
@@ -68,6 +75,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   };
   const prompt = buildDraftPrompt(draftInput);
   const promptBytes = new TextEncoder().encode(prompt).length;
+  const note = includeJd ? cutNote(jobDescription) : undefined;
   const overBy = sample.maxPromptBytes != null ? promptBytes - sample.maxPromptBytes : 0;
 
   const discard = () => { sample.reset(); setForm(blank); };
@@ -79,6 +87,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const draft = async () => {
     if (form.edited && text.trim() && !(await confirm({ title: "Replace your edits?", message: "Drafting again discards the changes you made to this text.", confirmLabel: "Replace" }))) return;
     change({ edited: false });
+    setTyping(false);
     void sample.run(prompt, { cache: false });
   };
 
@@ -100,7 +109,8 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
     <section className="section ai-panel" aria-label="Draft with Claude" onKeyDown={(e) => { if (e.key === "Escape" && busy) e.stopPropagation(); }}>
       <div className="row" style={{ justifyContent: "space-between" }}><h3>Draft with Claude</h3><span className="muted">Uses your own Claude usage; nothing is sent until you click Draft.</span></div>
       <Field label="Question to answer" htmlFor="ai-question">
-        <input id="ai-question" value={question} onChange={(e) => change({ question: e.target.value })} placeholder="Why do you want to work here?" disabled={busy} />
+        <input id="ai-question" value={typing ? question : asked} onChange={(e) => { setTyping(true); change({ question: e.target.value }); }}
+          onBlur={() => setTyping(false)} placeholder="Why do you want to work here?" disabled={busy} />
       </Field>
       <div className="grid-3">
         <Field label="Output language" htmlFor="ai-language">
@@ -111,6 +121,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
         </Field>
         <div className="field">
           {jobDescription ? <label className="row"><input type="checkbox" checked={includeJd} onChange={(e) => change({ includeJd: e.target.checked })} disabled={busy} /> Include job description</label> : null}
+          {note ? <span className="field-hint">{note}</span> : null}
           <label className="row"><input type="checkbox" checked={includeProfile} onChange={(e) => change({ includeProfile: e.target.checked })} disabled={busy} /> Include background summary</label>
         </div>
       </div>

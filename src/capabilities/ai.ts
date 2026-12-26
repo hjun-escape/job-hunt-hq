@@ -24,6 +24,9 @@ export type SampleOutcome = "hidden" | "retry_later" | "quiet" | "message";
 const WORDS: Record<DraftInput["length"], number> = { short: 120, medium: 250, long: 450 };
 /** The text as the person sees it, with no blank room around it. Empty when it shows nothing. */
 export const shown = (s: string | undefined) => visibleText(s ?? "").trim();
+/** What both panels say when Claude gets only the beginning of a job description, which is cleaned already, as `shown` returns it. */
+export const cutNote = (jobDescription: string): string | undefined =>
+  jobDescription.length > MAX_JD_CHARS ? `Claude reads the first ${MAX_JD_CHARS.toLocaleString("en-US")} characters of the job description.` : undefined;
 /** What nobody can see goes before the cut, or it would push out what the person does see. */
 const clip = (s: string | undefined, max: number) => {
   const text = shown(s);
