@@ -189,6 +189,17 @@ describe("a post that is open", () => {
     expect(requests).toEqual([BOARD.ashby, POST.lever]);
   });
 
+  it("gives each place with what its board says of the country", async () => {
+    const jobs = jobsWith();
+    const at = async (site: Site) => {
+      const { post } = await jobs.posting(LINK[site]);
+      return [post?.places, post?.countries];
+    };
+    expect(await at("greenhouse")).toEqual([["Seoul, South Korea"], [null]]);
+    expect(await at("ashby")).toEqual([["Toronto", "Remote, Canada"], ["Canada", "Canada"]]);
+    expect(await at("lever")).toEqual([["Berlin", "Lyon, France"], ["DE", null]]);
+  });
+
   it("gives the board's name as people read it, and the link's form everywhere else", async () => {
     const address = "https://api.ashbyhq.com/posting-api/job-board/Sable%20Media%20Lab";
     expect(await jobsWith({ [address]: ashbyBoard }).posting(`https://jobs.ashbyhq.com/Sable%20Media%20Lab/${U}`)).toMatchObject({
