@@ -2,9 +2,13 @@ import { describe, it, expect } from "vitest";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildCompany } from "../../src/domain/factories";
-import { createStore } from "../../src/store/store";
+import { MIGRATIONS } from "../../src/domain/migrate";
+import type { Profile, Settings } from "../../src/domain/types";
+import { createStore, type Store } from "../../src/store/store";
 import { startSync } from "../../src/store/sync";
 import { Repository, RepoError, stripUndefined } from "../../src/store/repository";
+import { rowKeys, withKeys } from "../../src/store/rowKeys";
+import { deafDb } from "./deafDb";
 import { gatedDb } from "./gatedDb";
 import { watchedDb } from "./watchedDb";
 
@@ -289,8 +293,9 @@ describe("who may change the tracker", () => {
 
   /** They change nothing. */
   const READS = ["readOnly", "get"];
-  /** Parts of the methods below. `writeProfile` is handed the database, which only `requireDb` gives. */
-  const PARTS = ["constructor", "requireDb", "requireSettings", "guard", "serialize", "writeProfile"];
+  /** Parts of the methods below. `writeProfile` is handed the database, which only `requireDb` gives. `readStored` and `latest`
+   * only read. */
+  const PARTS = ["constructor", "requireDb", "requireSettings", "requireProfile", "guard", "serialize", "readStored", "latest", "writeProfile"];
   /** Every other method, with a call that changes something. */
   const WRITES: Record<string, (repo: Repository) => Promise<unknown>> = {
     write: (repo) => repo["write"]("companies", company),
@@ -352,5 +357,228 @@ describe("who may change the tracker", () => {
     const { repo, asked } = open({ canEdit, readOnly: true });
     await expect(repo.createCompany({ name: "Oakline" })).rejects.toMatchObject({ code: "read_only", message: "Storage is unavailable in this view, so changes cannot be saved." });
     expect(asked).toEqual([]);
+  });
+});
+
+describe("a change of the settings or the profile starts from what the storage holds", () => {
+  const [SETTINGS, PROFILE] = ["settings/main", "profile/main"];
+  const FAIR = { id: "job-fair", label: "Job fair" }, TRAINEE = { id: "trainee", label: "Trainee" };
+  const [CA, KR] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
+  type Body = Record<string, unknown>;
+  const put = (db: DB, path: string, body: object) => db.doc(path).set(body as Body);
+  const usual = defaultSettings("America/Toronto", NOW), blank = defaultProfile(NOW);
+  const adding = (list: "levels" | "channels", entry: { id: string; label: string }) => (cur: Settings): Partial<Settings> => ({ pickLists: { ...cur.pickLists, [list]: [...cur.pickLists[list], entry] } });
+
+  /** One storage and two windows. A shows the old copy of its browser, which lacks a channel and a phone number that the
+   * storage holds, and hears only what the test says. B is a window that has them. */
+  async function windows() {
+    const real = createFakeDb();
+    await put(real, SETTINGS, { ...usual, ...adding("channels", FAIR)(usual) });
+    await put(real, PROFILE, { ...blank, phones: [KR] });
+    const a = deafDb(real, [SETTINGS, PROFILE]), store = createStore(), other = createStore({ settings: usual, profile: blank });
+    startSync(a.db, store, { homeTz: "America/Toronto", now: () => NOW });
+    const old = () => { a.copy(SETTINGS, usual); a.copy(PROFILE, blank); };
+    old();
+    const stored = <T extends object>(path: string) => real._dump()[path] as unknown as T;
+    return { real, a, old, store, repo: new Repository(a.db, store, () => NOW), b: new Repository(real, other, () => NOW), stored };
+  }
+  type Windows = Awaited<ReturnType<typeof windows>>;
+
+  /** The same questions to both documents: the one, what A changes, and what B adds. */
+  interface Of { path: string; what: string; fields: (Partial<Settings> | Partial<Profile>)[]; change(repo: Repository, fields: object): Promise<unknown>; seen(repo: Repository): Promise<unknown>; add(b: Repository): Promise<unknown>; added(w: Windows): string[]; page(store: Store): unknown }
+  const OF: Of[] = [
+    {
+      path: SETTINGS, what: "settings", fields: [{ followUpCadenceDays: 21 }, { displayCurrency: "KRW" }],
+      change: (repo, fields) => repo.modifySettings(() => fields), add: (b) => b.modifySettings(adding("levels", TRAINEE)), page: (store) => store.getState().settings,
+      seen: async (repo) => { let seen: unknown; await repo.modifySettings((cur) => { seen = cur; return {}; }); return seen; },
+      added: ({ stored }) => { const { channels, levels } = stored<Settings>(SETTINGS).pickLists; return [channels.at(-1)!.id, levels.at(-1)!.id]; },
+    },
+    {
+      path: PROFILE, what: "profile", fields: [{ name: "Noor Haddad" }, { email: "noor@example.com" }],
+      change: (repo, fields) => repo.modifyProfile(() => fields), add: (b) => b.modifyProfile((cur) => ({ phones: [...cur.phones, CA] })), page: (store) => store.getState().profile,
+      seen: async (repo) => { let seen: unknown; await repo.modifyProfile((cur) => { seen = cur; return {}; }); return seen; },
+      added: ({ stored }) => stored<Profile>(PROFILE).phones.map(({ label }) => label),
+    },
+  ];
+  const ALL: Record<string, string[]> = { settings: ["job-fair", "trainee"], profile: ["KR", "CA"] };
+  const orders = <T,>(of: T[]): T[][] => (of.length ? of.flatMap((first, i) => orders(of.filter((_, at) => at !== i)).map((rest) => [first, ...rest])) : [[]]);
+
+  describe.each(OF)("$what", ({ path, what, fields, change, add, added, page, seen }) => {
+    const [one, two] = fields;
+
+    it("keeps what another window has added, which this one has not heard of", async () => {
+      const w = await windows();
+      await add(w.b);
+      await change(w.repo, one);
+      expect([added(w), w.stored(path)]).toEqual([ALL[what], page(w.store)]);
+      expect(w.stored(path)).toMatchObject(one);
+      expect(w.a.asked).toEqual([`get ${path}`, `set ${path}`]);
+    });
+
+    it("keeps it whatever comes first: the old copy, the answer of the storage, the entry of the other window, or two changes here", async () => {
+      const steps: Record<string, (w: Windows) => unknown> = {
+        copy: (w) => w.old(), answer: (w) => w.a.hear(path), added: (w) => add(w.b), one: (w) => change(w.repo, one), two: (w) => change(w.repo, two),
+      };
+      const tried = orders(Object.keys(steps));
+      for (const order of tried) {
+        const w = await windows();
+        for (const step of order) await steps[step](w);
+        expect([order, added(w), w.stored(path)]).toEqual([order, ALL[what], { ...w.stored<Body>(path), ...one, ...two }]);
+      }
+      expect(tried).toHaveLength(120);
+    });
+
+    it("keeps both of two changes that are made at once, the second on top of the first", async () => {
+      const w = await windows();
+      await add(w.b);
+      await Promise.all([change(w.repo, one), change(w.repo, two)]);
+      expect([added(w), w.stored(path)]).toEqual([ALL[what], { ...w.stored<Body>(path), ...one, ...two }]);
+      expect(w.a.asked).toEqual([`get ${path}`, `set ${path}`, `get ${path}`, `set ${path}`]);
+    });
+
+    it("keeps what the page hears of while it reads, and reads once more for it", async () => {
+      const w = await windows();
+      w.a.fail(async () => { await add(w.b); await w.a.hear(path); });
+      await change(w.repo, one);
+      expect([added(w), w.stored(path)]).toEqual([ALL[what], page(w.store)]);
+      expect(w.a.asked).toEqual([`get ${path}`, `get ${path}`, `set ${path}`]);
+    });
+
+    it("does not read for ever when another window saves something with every read", async () => {
+      const w = await windows();
+      w.a.fail(...[1, 2, 3, 4, 5].map((n) => async () => { await put(w.real, path, { ...w.stored<Body>(path), updatedAt: `2026-10-0${n}T00:00:00.000Z` }); await w.a.hear(path); }));
+      await change(w.repo, one);
+      expect(w.stored(path)).toEqual(page(w.store));
+      expect(w.a.asked).toEqual([...Array.from({ length: 3 }, () => `get ${path}`), `set ${path}`]);
+    });
+
+    it("is not read before the page has any", async () => {
+      const w = await windows(), none = new Repository(w.a.db, createStore(), () => NOW);
+      await expect(change(none, one)).rejects.toMatchObject({ code: "not_ready", message: expect.stringMatching(/is not loaded yet|are not loaded yet/) });
+      expect(w.a.asked).toEqual([]);
+    });
+
+    it("is given to a change as the page has it, that same object, when the storage holds the same", async () => {
+      const w = await windows();
+      await w.a.hear(path);
+      const shown = page(w.store);
+      expect(await seen(w.repo)).toBe(shown);
+    });
+
+    it.each([["has none", undefined], ["has an empty one", {}]])("is given to a change as the page has it when the storage %s", async (_, body) => {
+      const w = await windows();
+      await w.a.hear(path);
+      const shown = page(w.store);
+      await w.real.doc(path).delete();
+      if (body) await put(w.real, path, body);
+      expect(await seen(w.repo)).toBe(shown);
+      await change(w.repo, one);
+      expect(w.stored(path)).toEqual({ ...(shown as Body), ...one });
+    });
+
+    it.each<[string, Parameters<Windows["a"]["fail"]>]>([
+      ["is refused", ["revoked"]], ["is one too many", ["resource_exhausted"]], ["fails twice", ["unavailable", "unavailable"]], ["is answered from the browser's own copy", ["cache"]], ["fails, and then is answered from there", ["unavailable", "cache"]],
+    ])("stays as it is, here and in the storage, when the read %s", async (_, faults) => {
+      const w = await windows(), before = [w.stored(path), w.store.getState()];
+      w.a.fail(...faults);
+      const refused = await change(w.repo, one).then(() => null, (e: unknown) => e);
+      expect(refused).toBeInstanceOf(RepoError);
+      expect(refused).toMatchObject({ code: "not_ready", message: `The ${what} could not be read just now, so nothing was changed. Try again.` });
+      expect([w.stored(path), w.store.getState()]).toEqual(before);
+      expect(w.a.asked).toEqual(faults.map(() => `get ${path}`));
+      await change(w.repo, one);
+      expect(w.stored(path)).toMatchObject(one);
+    });
+
+    it("is read once more after a passing fault", async () => {
+      const w = await windows();
+      w.a.fail("unavailable");
+      await change(w.repo, one);
+      expect([w.a.asked, w.stored(path)]).toEqual([[`get ${path}`, `get ${path}`, `set ${path}`], page(w.store)]);
+    });
+
+    it.each<[string, object, DbErrorCode | null]>([["fails", { readOnly: true }, null], ["fails, and the read with it", { readOnly: true }, "revoked"], ["stops being this person's to change", { canEdit: false }, null]])("is not written when the tracker %s in the middle of the read", async (_, state, code) => {
+      const w = await windows(), before = w.stored(path);
+      w.a.fail(() => { w.store.setState(state); if (code) throw { code, message: "" }; });
+      await expect(change(w.repo, one)).rejects.toMatchObject({ code: "read_only" });
+      expect([w.stored(path), w.a.asked]).toEqual([before, [`get ${path}`]]);
+    });
+  });
+
+  it("gives the settings to a change as they come in, moved to the new version", async () => {
+    const { real, a, repo, store } = await windows(), older = { ...usual, schemaVersion: 0, followUpCadenceDays: 3 };
+    MIGRATIONS.push({ to: 1, apply: (s) => ({ ...s, followUpCadenceDays: s.followUpCadenceDays * 7 }) });
+    try {
+      await put(real, SETTINGS, older);
+      let seen: unknown;
+      await repo.modifySettings((cur) => { seen = cur; return { displayCurrency: "KRW" }; });
+      await put(real, SETTINGS, older);
+      await a.hear(SETTINGS);
+      expect(seen).toEqual(store.getState().settings);
+      expect(seen).toMatchObject({ schemaVersion: 1, followUpCadenceDays: 21 });
+    } finally {
+      MIGRATIONS.pop();
+    }
+  });
+
+  it("gives the profile to a change as it comes in, with every part that the pages count on", async () => {
+    const { real, repo, stored } = await windows();
+    await put(real, PROFILE, { name: "Noor", phones: "647 555 0100", links: null });
+    await repo.modifyProfile((cur) => ({ links: [...cur.links, { label: "GitHub", url: "u" }] }));
+    expect(stored(PROFILE)).toEqual({ ...blank, name: "Noor", phones: ["647 555 0100"], links: [{ label: "GitHub", url: "u" }] });
+  });
+
+  describe("the rows of the profile", () => {
+    const phones = (store: Store) => store.getState().profile!.phones;
+    const keyOf = (store: Store, label: string) => rowKeys(phones(store))[phones(store).findIndex((phone) => phone.label === label)];
+    /** Another window puts a row above. It writes past this page, which knows only the rows that it has sent itself. */
+    const above = (real: DB, row = CA) => put(real, PROFILE, { ...blank, phones: [row, KR] });
+    /** What a page saves when somebody leaves a box in that row. */
+    const typed = (key: number, value: string) => (cur: Profile): Partial<Profile> => ({ phones: withKeys(cur.phones.map((row, i) => (rowKeys(cur.phones)[i] === key ? { ...row, value } : row)), rowKeys(cur.phones)) });
+
+    it("take a text that was typed into one of them, also when another window has put one above it", async () => {
+      const { real, a, store, repo, stored } = await windows();
+      await a.hear(PROFILE);
+      const key = keyOf(store, "KR");
+      await above(real);
+      await repo.modifyProfile(typed(key, "22"));
+      expect(stored<Profile>(PROFILE).phones).toEqual([CA, { label: "KR", value: "22" }]);
+      expect(keyOf(store, "KR")).toBe(key);
+      await a.hear(PROFILE);
+      expect([keyOf(store, "KR"), phones(store)]).toEqual([key, [CA, { label: "KR", value: "22" }]]);
+    });
+
+    it("stay the same ones through many quick saves that a slow storage shows one after another later", async () => {
+      const real = createFakeDb(), store = createStore();
+      await put(real, SETTINGS, usual);
+      await put(real, PROFILE, { ...blank, phones: [{ label: "KR", value: "" }, { label: "JP", value: "" }] });
+      const slow = gatedDb(real);
+      await startSync(slow.db, store, { homeTz: "America/Toronto", now: () => NOW }).ready;
+      const repo = new Repository(slow.db, store, () => NOW), its = [...rowKeys(phones(store))], seen: unknown[] = [];
+      const texts = ["7", "70", "701", "7012", "70123", "701234"];
+      for (const text of texts) await repo.modifyProfile(typed(its[0], text));
+      const stop = store.subscribe(() => seen.push([phones(store)[0].value, ...rowKeys(phones(store))]));
+      await slow.flush();
+      stop();
+      expect(seen).toEqual(texts.map((text) => [text, ...its]));
+    });
+
+    it("are the same ones when the page has shown such a save and takes it back", async () => {
+      const { real, a, store, stored } = await windows();
+      await a.hear(PROFILE);
+      // A number that no test before this one has sent: what a page has sent is remembered for as long as it is open.
+      const key = keyOf(store, "KR"), keys: number[] = [], us = { label: "US", value: "3" };
+      await above(real, us);
+      // The view shows the change of this page at once, and what the storage holds again when it is refused.
+      const set = async (body: Body) => {
+        a.copy(PROFILE, body);
+        keys.push(keyOf(store, "KR"));
+        await a.hear(PROFILE);
+        throw { code: "invalid_argument", message: "" };
+      };
+      const refusing = new Repository({ ...a.db, doc: (path: string) => ({ ...a.db.doc(path), set }) } as DB, store, () => NOW);
+      await expect(refusing.modifyProfile(typed(key, "22"))).rejects.toMatchObject({ code: "invalid_argument" });
+      expect([keys, keyOf(store, "KR"), phones(store), stored<Profile>(PROFILE).phones]).toEqual([[key], key, [us, KR], [us, KR]]);
+    });
   });
 });

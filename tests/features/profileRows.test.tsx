@@ -5,6 +5,7 @@ import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import type { Profile } from "../../src/domain/types";
+import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
 
 // The rows of a profile, in the whole app: storage, saves and the page together.
@@ -324,5 +325,40 @@ describe("a profile list that holds something other than rows", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("a row that another window has moved, changed or removed, while this page has not heard of it", () => {
+  /** Opens the profile with these numbers. By now the storage holds the others. */
+  async function late(shownHere: Profile["phones"], theirs: Profile["phones"]) {
+    const db = createFakeDb(), put = (path: string, doc: object) => db.doc(path).set(doc as Record<string, unknown>);
+    await put("settings/main", defaultSettings("America/Toronto", NOW));
+    await put("profile/main", { ...defaultProfile(NOW), phones: shownHere });
+    const page = deafDb(db, ["profile/main"]);
+    await page.hear("profile/main");
+    window.location.hash = "#/profile";
+    render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(page.db) }} />);
+    await waitFor(() => expect(document.querySelector("h1")?.textContent).toBe("Profile"));
+    await put("profile/main", { ...defaultProfile(NOW), phones: theirs, noticePeriod: "Two weeks" });
+    return { hear: () => act(() => page.hear("profile/main")), stored: async () => { const { phones, noticePeriod } = (await db.doc("profile/main").get()).data() as unknown as Profile; return [phones, noticePeriod]; } };
+  }
+  const numbers = () => shown("Phone numbers").map((boxes) => boxes.join(" "));
+
+  it("gets the text that was typed into it, and shows what the other window has done", async () => {
+    const { stored, hear } = await late([ca, kr], [us, kr, ca]);
+    await edit("Phone numbers 1 Number", "11");
+    expect(await stored()).toEqual([[us, kr, phone("CA", "11")], "Two weeks"]);
+    for (let n = 0; n < 2; n++) {
+      expect([numbers(), notices(), messages()]).toEqual([["US 3", "KR 2", "CA 11"], [], []]);
+      await hear();
+    }
+  });
+
+  it.each([["changed", [phone("CA", "+1 1"), kr]], ["removed", [kr]]])("says that the text was not saved when the row was %s", async (_, theirs) => {
+    const { stored, hear } = await late([ca, kr], theirs);
+    await edit("Phone numbers 1 Number", "11");
+    expect([await stored(), notices()]).toEqual([[theirs, "Two weeks"], [lost("11", "Phone numbers 1 Number")]]);
+    await hear();
+    expect([numbers(), notices(), messages()]).toEqual([theirs.map(({ label, value }) => `${label} ${value}`), [lost("11", "Phone numbers 1 Number")], []]);
   });
 });

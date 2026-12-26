@@ -66,18 +66,18 @@ export function retryOnce(attach: (onError: (e: DbError) => void) => Unsubscribe
   return () => current?.();
 }
 
-function hasSchema(snap: DocumentSnapshot): boolean {
+export function hasSchema(snap: DocumentSnapshot): boolean {
   return snap.exists && typeof snap.data()?.schemaVersion === "number";
 }
 /** An empty document counts as missing: taking a lease on a missing one may create it. Anything in it is
  * someone's profile, though, whatever else is wrong with it, and must never be replaced by an empty one. */
-function hasContent(snap: DocumentSnapshot): boolean {
+export function hasContent(snap: DocumentSnapshot): boolean {
   return snap.exists && Object.keys(snap.data() ?? {}).length > 0;
 }
 
 /** A profile written by hand or by a tool may lack parts that the pages count on. What it has in place of a
  * list becomes the one entry of that list. */
-function completeProfile(empty: Profile, stored: object | undefined): Profile {
+export function completeProfile(empty: Profile, stored: object | undefined): Profile {
   const profile: Record<string, unknown> = { ...empty, ...stored };
   for (const [name, part] of Object.entries(empty)) if (Array.isArray(part)) profile[name] = [profile[name] ?? []].flat();
   return profile as unknown as Profile;
