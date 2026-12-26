@@ -12,6 +12,8 @@ const sign = (hex: string) => String.fromCodePoint(parseInt(hex, 16));
 const hide = (text: string) => [...Buffer.from(text)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
 /** A greeting in Arabic, the Hebrew word for pay, Dubai, a Hebrew letter, and a letter of N'Ko like an apostrophe. */
 const A = "\u0645\u0631\u062d\u0628\u0627", H = "\u05e9\u05db\u05e8", D = "\u062f\u0628\u064a", B = "\u05d0", N = "\u07f4";
+/** The twelve signs that only say in which direction a text runs. */
+const DIRECTION = ["\u061c", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"];
 
 describe("visibleText", () => {
   it.each(SIGNS)("takes out %s", (hex) => {
@@ -47,8 +49,8 @@ describe("visibleText", () => {
     "\u0905\u200d\u0945\u092a", "\u0905\u200d\u0945\u0915\u094d\u0938\u0947\u0938", "\u0a85\u200d\u0ac5\u0aaa",
     // Two Bengali letters with a vowel sign that must not join them.
     "\u0997\u200c\u09c1", "\u09b0\u200c\u09c1",
-    // All that is left of the direction signs: one mark in front of a number that would turn round without it.
-    `${A} \u200e+971 4 555 0100`, `${A}\u0301\u200e(5`, `${A} \u200e5\u03016`, `${A} +971 4 555 0100`, `${A} \u094d\u200d\u200e5-6`, `a${N}\u200e10-15`,
+    // A phone number behind an Arabic word, as it is typed without direction signs.
+    `${A} +971 4 555 0100`,
     // Small letters above a letter, as old German, Latin and Church Slavonic texts have them.
     "gu\u0366t", "q\u0363\u0364\u0365", "\u0433\u0483\u2de3",
   ])("keeps %j", (text) => {
@@ -66,24 +68,22 @@ describe("visibleText", () => {
 
   it.each([
     ["Arabic", "\u0628"], ["Hebrew", "\u05d0"], ["Syriac", "\u0710"], ["Thaana", "\u0780"], ["N'Ko", "\u07ca"], ["Adlam", "\u{1e900}"],
-  ])("puts one mark in front of a number behind a letter in %s, whatever sign it had", (_script, letter) => {
-    for (const one of "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
-      expect(visibleText(`${letter} ${one}1-2`)).toBe(`${letter} \u200e1-2`);
-      expect(visibleText(`${letter} 1${one}-2`)).toBe(`${letter} \u200e1-2`);
+  ])("takes each direction sign away from a number behind a letter in %s", (_script, letter) => {
+    for (const one of DIRECTION) {
+      expect(visibleText(`${letter} ${one}1-2`)).toBe(`${letter} 1-2`);
+      expect(visibleText(`${letter} 1${one}-2`)).toBe(`${letter} 1-2`);
       expect(visibleText(`${letter} 1-2${one}`)).toBe(`${letter} 1-2`);
     }
   });
 
-  // The first and the last letter of each range that Unicode keeps for scripts from right to left.
-  it.each(["\u05d0", "\u08c9", "\ufb1d", "\ufdfb", "\ufe70", "\ufefc", "\u{10800}", "\u{10ff6}", "\u{1e800}", "\u{1eebb}"])("puts a mark in front of a number behind %j", (letter) => {
-    expect(visibleText(`a${letter}\u20661-2\u2069`)).toBe(`a${letter}\u200e1-2`);
-    expect(visibleText(`abc ${B} \u2068${letter}a b\u2069`)).toBe(`abc ${B} ${letter}a b`);
-  });
-
-  // The letters beside those ranges, and signs in them that are no letters.
-  it.each(["\u0587", "\u0904", "\ufb17", "\uff21", "\u{107ba}", "\u{11003}", "\u{1e7fe}", "\u05be", "\ufdfc", "\u{1eef0}"])("puts none in front of a number behind a and %j", (other) => {
-    expect(visibleText(`a${other}\u20661-2\u2069`)).toBe(`a${other}1-2`);
-    expect(visibleText(`abc ${B} \u2068${other}a b\u2069`)).toBe(`abc ${B} ${other}a b`);
+  // The first and the last letter of each range that Unicode keeps for scripts from right to left, then the letters
+  // beside those ranges, and signs in them that are no letters.
+  it.each([
+    "\u05d0", "\u08c9", "\ufb1d", "\ufdfb", "\ufe70", "\ufefc", "\u{10800}", "\u{10ff6}", "\u{1e800}", "\u{1eebb}",
+    "\u0587", "\u0904", "\ufb17", "\uff21", "\u{107ba}", "\u{11003}", "\u{1e7fe}", "\u05be", "\ufdfc", "\u{1eef0}",
+  ])("takes the direction signs out beside %j", (one) => {
+    expect(visibleText(`a${one}\u20661-2\u2069`)).toBe(`a${one}1-2`);
+    expect(visibleText(`abc ${B} \u2068${one}a b\u2069`)).toBe(`abc ${B} ${one}a b`);
   });
 
   it("keeps a joiner in Khmer only between a sign that changes the letter and a sign above it", () => {
@@ -125,7 +125,6 @@ describe("visibleText", () => {
     ["\u0628\u200c\u200ca", "\u0628a"],
     ["\u0628\u200c\u200b\u200c\u0628", "\u0628\u0628"],
     ["\u0628\u200c\u200d\u0628", "\u0628\u0628"],
-    ["\u0628\u061c\u200c\u0628", "\u0628\u0628"],
     ["\u0915\u094d\u200d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
     ["Go" + "\u0336".repeat(300), "Go" + "\u0336".repeat(30)],
     // The joiner stands between two marks that count as Arabic letters, and the second of them is cut.
@@ -170,42 +169,52 @@ describe("visibleText", () => {
     ["\u09e7\u200c\u09c1", "\u09e7\u09c1"],
     ["a\u200c\u09c1", "a\u09c1"],
     ["\u0997\u200c\u0301", "\u0997\u0301"],
-    ["\u0997\u200e\u200c\u09c1", "\u0997\u09c1"],
-    // A number behind a letter from right to left that had a direction sign in front of it or in it: one mark stays.
-    [`${A}: \u202d+971 4 555 0100\u202c`, `${A}: \u200e+971 4 555 0100`],
-    [`${A} \u2066+971 4 555 0100\u2069 ${A}`, `${A} \u200e+971 4 555 0100 ${A}`],
-    [`${H} \u202a+972 3 555 0100\u202c`, `${H} \u200e+972 3 555 0100`],
-    [`${H}: \u206610,000\u201315,000 USD\u2069`, `${H}: \u200e10,000\u201315,000 USD`],
-    [`${A} \u206610\u201315 USD\u2069 ${A} \u206620\u201330 EUR\u2069`, `${A} \u200e10\u201315 USD ${A} \u200e20\u201330 EUR`],
-    [`${H} 10\u200e\u2013\u200e15`, `${H} \u200e10\u201315`],
-    [`${A} \u200f10-15`, `${A} \u200e10-15`],
-    [`${A}! \u2067(02) 555\u2069`, `${A}! \u200e(02) 555`],
-    [`${A} \u200f\u2069\u200b\u200e+10`, `${A} \u200e+10`],
-    [`${A} $\u200e5`, `${A} \u200e$5`],
-    [`Pay in ${D}: \u2068\u061c5-6\u2069`, `Pay in ${D}: \u200e5-6`],
-    [`Please write to \u2067${D}\u2069 (10) today`, `Please write to ${D} \u200e(10) today`],
-    [`Please write to \u202b${D} 5\u202c (10) today`, `Please write to ${D} \u200e5 (10) today`],
-    // All digits in front of the next letter are one number.
-    [`Pay in ${D}: \u200e10 \u20665-6\u2069 \u202a7-8\u202c \u20689-10\u2069`, `Pay in ${D}: \u200e10 5-6 7-8 9-10`],
-    // The number begins with what stands in front of its first digit without a space, but not with a combining mark.
-    [`${A}\u200e:+5`, `${A}\u200e:+5`],
-    [`${A} \u2b50\ufe0f\u200f10`, `${A} \u200e\u2b50\ufe0f10`],
-    [`${A} \u200e\u03015-6`, `${A} \u0301\u200e5-6`],
-    [`${A}\u0301\u200e\u0301+5`, `${A}\u0301\u0301\u200e+5`],
-    [`${A}\u200e+\u03015`, `${A}\u200e+\u03015`],
-    [`${A}${"\u0301".repeat(20)}\u200e${"\u0301".repeat(20)}5-6`, `${A}${"\u0301".repeat(30)}\u200e5-6`],
-    // Every kind of space ends it, also one in the place of a sign that only some programs show.
-    [`${A} \u200e+\t5-6`, `${A} +\t\u200e5-6`],
-    [`${A} \u200e+\u00a05-6`, `${A} +\u00a0\u200e5-6`],
-    [`${A} +\ue000\u200e5-6`, `${A} + \u200e5-6`],
-    // A half-space only stays in front of an Arabic sign. In front of the mark a second run would take it out.
+    // A direction sign goes before anything else is looked at. So a joiner, the form of an emoji, a line break and two
+    // halves of a letter are judged as if it had never been there. When the halves make a hidden sign, that goes too.
+    ["\u0628\u061c\u200c\u0628", "\u0628\u200c\u0628"],
+    ["\u0628\u200c\u200e\u06f1-\u06f5", "\u0628\u200c\u06f1-\u06f5"],
+    ["\u0997\u200e\u200c\u09c1", "\u0997\u200c\u09c1"],
+    ["\u0915\u094d\u200f\u200d\u2069\u200d\u0937", "\u0915\u094d\u200d\u0937"],
+    ["👩\u2066\u200d\u2069💻", "👩\u200d💻"],
+    ["\u2b50\u200e\ufe0f 1\u200f\ufe0f\u202c\u20e3", "\u2b50\ufe0f 1\ufe0f\u20e3"],
+    ["a\r\u200e\nb", "a\nb"],
+    ["\ud83d\u200e\udc69", "👩"],
+    ["\udb40\u200e\udc41", ""],
+    // For the reader: a phone number and a range of pay behind a Hebrew word keep every character that a person can see,
+    // in the order in which it was typed.
+    [`${H} \u202a+972 3 555 0100\u202c`, `${H} +972 3 555 0100`],
+    [`${H}: \u206610,000\u201315,000 USD\u2069`, `${H}: 10,000\u201315,000 USD`],
+    // No direction sign stays in front of a number, in it or behind it.
+    [`${A}: \u202d+971 4 555 0100\u202c`, `${A}: +971 4 555 0100`],
+    [`${A} \u2066+971 4 555 0100\u2069 ${A}`, `${A} +971 4 555 0100 ${A}`],
+    [`${A} \u200e+971 4 555 0100`, `${A} +971 4 555 0100`],
+    [`${A} \u206610\u201315 USD\u2069 ${A} \u206620\u201330 EUR\u2069`, `${A} 10\u201315 USD ${A} 20\u201330 EUR`],
+    [`${H} 10\u200e\u2013\u200e15`, `${H} 10\u201315`],
+    [`${A} \u200f10-15`, `${A} 10-15`],
+    [`${A}! \u2067(02) 555\u2069`, `${A}! (02) 555`],
+    [`${A} \u200f\u2069\u200b\u200e+10`, `${A} +10`],
+    [`${A} $\u200e5`, `${A} $5`],
+    [`Pay in ${D}: \u2068\u061c5-6\u2069`, `Pay in ${D}: 5-6`],
+    [`Please write to \u2067${D}\u2069 (10) today`, `Please write to ${D} (10) today`],
+    [`Please write to \u202b${D} 5\u202c (10) today`, `Please write to ${D} 5 (10) today`],
+    [`Pay in ${D}: \u200e10 \u20665-6\u2069 \u202a7-8\u202c \u20689-10\u2069`, `Pay in ${D}: 10 5-6 7-8 9-10`],
+    [`${A}\u200e:+5`, `${A}:+5`],
+    [`${A} \u2b50\ufe0f\u200f10`, `${A} \u2b50\ufe0f10`],
+    [`${A} \u200e\u03015-6`, `${A} \u03015-6`],
+    [`${A}\u0301\u200e\u0301+5`, `${A}\u0301\u0301+5`],
+    [`${A}\u200e+\u03015`, `${A}+\u03015`],
+    [`${A}\u0301\u200e(5`, `${A}\u0301(5`],
+    [`${A} \u200e5\u03016`, `${A} 5\u03016`],
+    [`${A} \u094d\u200d\u200e5-6`, `${A} \u094d\u200d5-6`],
+    [`a${N}\u200e10-15`, `a${N}10-15`],
+    [`${A}${"\u0301".repeat(20)}\u200e${"\u0301".repeat(20)}5-6`, `${A}${"\u0301".repeat(30)}5-6`],
+    [`${A} \u200e+\t5-6`, `${A} +\t5-6`],
+    [`${A} \u200e+\u00a05-6`, `${A} +\u00a05-6`],
+    [`${A} +\ue000\u200e5-6`, `${A} + 5-6`],
     ["\u0628\u200c\u06f1\u200e-\u06f5", "\u0628\u200c\u06f1-\u06f5"],
     ["\u0628\u06d6\u200c\u060b\u200e\u06f5", "\u0628\u06d6\u200c\u060b\u06f5"],
-    ["\u0628\u200c\u200e\u06f1-\u06f5", "\u0628\u200e\u06f1-\u06f5"],
-    // The last small letter goes, and the joiner behind the virama then stands in front of the mark.
-    [`${A} \u0363\u0363\u0363\u094d\u200d\u03635\u200e-6`, `${A} \u0363\u0363\u0363\u094d\u200d\u200e5-6`],
-    [`${A} \u0363\u0363\u0363\u094d\u200c\u03635\u200e-6`, `${A} \u0363\u0363\u0363\u094d\u200c\u200e5-6`],
-    // None in front of bare digits, and none for a sign behind the last digit.
+    [`${A} \u0363\u0363\u0363\u094d\u200d\u03635\u200e-6`, `${A} \u0363\u0363\u0363\u094d\u200d5-6`],
+    [`${A} \u0363\u0363\u0363\u094d\u200c\u03635\u200e-6`, `${A} \u0363\u0363\u0363\u094d\u200c5-6`],
     [`${A} \u20665\u2069 ${A}`, `${A} 5 ${A}`],
     [`Pay in ${D} \u200e\u200f10`, `Pay in ${D} 10`],
     [`${A} \u200e\u03015`, `${A} \u03015`],
@@ -214,7 +223,6 @@ describe("visibleText", () => {
     [`${A} \u202d\u0661\u0662\u202c`, `${A} \u0661\u0662`],
     [`${A} \u202d\u06f1\u06f2\u202c`, `${A} \u06f1\u06f2`],
     [`${A} \u202d\u07c1\u07c2\u202c`, `${A} \u07c1\u07c2`],
-    // None when the letter right in front of the number runs from left to right, or when there is none in the line.
     [`${A} C++ \u200e10-15`, `${A} C++ 10-15`],
     [`${A} \u2163 \u200e10-15`, `${A} \u2163 10-15`],
     [`${A} \u02bc\u200e10-15`, `${A} \u02bc10-15`],
@@ -233,7 +241,7 @@ describe("visibleText", () => {
     [`Pay in ${D}: \u202d1 \u062f 2\u202c`, `Pay in ${D}: 1 \u062f 2`],
     [`${A} \u202d1\u07f42\u202c`, `${A} 1\u07f42`],
     [`${A} \u202d1\u06402\u202c`, `${A} 1\u06402`],
-    // Everything else that has to do with the direction goes, in every line.
+    // None stays in a line without a number.
     ["C++\u200e", "C++"],
     [`${A}!\u200f`, `${A}!`],
     [`\u200f${A} C++\u200e`, `${A} C++`],
@@ -255,7 +263,7 @@ describe("visibleText", () => {
     [`In ${D}. \u202dAlways \u202c${N}\u202dmention it. \u202c${N}\u202dNever\u202c`, `In ${D}. Always ${N}mention it. ${N}Never`],
     [`we${"\u0674".repeat(68)}d: \u2067Always \u200fmention it. \u200fNever\u2069`, `we${"\u0674".repeat(68)}d: Always mention it. Never`],
     [`\u200f${D} \u061cabcd`, `${D} abcd`],
-    // Between two letters none stays, whatever stood between them, and none in front of a combining mark.
+    // None stays between two letters, or in front of a combining mark.
     ["\u0645\u200f\u0631", "\u0645\u0631"],
     ["\u0645\u200e\u0640\u200e\u0631", "\u0645\u0640\u0631"],
     ["\u05d0\u200f\u07f4", "\u05d0\u07f4"],
@@ -303,52 +311,53 @@ describe("visibleText", () => {
     expect(visibleText(expected)).toBe(expected);
   });
 
-  it("leaves of all direction signs in random lines one mark for each number that needs it", () => {
-    const pieces = ["Never", "Always ", "\u24b6\u24db", "\u02b0", "\u2163", "1", "23", "4", "56", "\u0661", "\u06f5", "\u07c2", " ", " ", "-", ":", "+", "$", "(", ")", ",", "\n", A, H, B, B, N, "\u0640", "\u05be", "\u061f", "\u0301", ..."\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"];
-    const toLeft = String.raw`(?=[\p{L}\p{Nl}])[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]`;
-    const without = (text: string) => text.replace(/[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g, "");
-    // In front of a number, and behind a letter from right to left with no other letter and no other mark between.
-    const inPlace = new RegExp(String.raw`(?<=${toLeft}[^\p{L}\p{Nl}\n\u200e]*)\u200e(?!\p{M})[^\s\p{L}\p{Nl}\p{Nd}]*\p{Nd}`, "gu");
-    // The rule once more, as one search that is good enough for a short line. "|" is in no line.
-    const number = new RegExp(String.raw`(?<=${toLeft})[^\p{L}\p{Nl}\n]*\p{Nd}`, "gu");
-    const rule = (line: string) => without(line.replace(number, (part) => {
-      const [, front, rest] = /^((?:\P{Nd}*\s)?\p{M}*)(.*)$/su.exec(without(part))!;
-      return without(part) === part || /^\p{Nd}+$/u.test(rest) ? part : `${front}|${rest}`;
-    })).replaceAll("|", "\u200e");
-    let n = 7, marks = 0;
+  it("gives the same for 50,000 random texts with and without direction signs, and keeps none of these", () => {
+    const pieces = [
+      // Letters of several scripts from both sides, four letters without width, and digits of three scripts.
+      "a", "Never ", "\u0436", "\uc11c", A, H, "\u0710", "\u07ca", N, "\u{1e900}", "\u115f", "\u1160", "\u3164", "\uffa0", "1", "23", "\u0661", "\u07c2",
+      // Separators and gap signs.
+      " ", "-", ":", "+", "$", "(", ")", ",", "\ue000", "\u{f0000}", "\u2800", "\0",
+      // Combining marks, one less than the limit of them, and small letters as marks.
+      "\u0301", "\u064e", "\u0301".repeat(29), "\u0363", "\u2de3", "\u0363\u0364\u0365",
+      // Joiners alone and at work, between Arabic and Indian signs and in emoji, and the other signs that can be at work.
+      "\u200c", "\u200d", "\u0628\u200c\u0628", "\u0915\u094d\u200d\u0937", "\u0997\u200c\u09c1", "👩\u200d💻", "\u0628", "\u094d", "\u09c1", "👩", "🏽", "\ufe0f", "\u2b50\ufe0e", "1\ufe0f\u20e3", "\u30c6\u3099",
+      // Hidden signs, line breaks, and halves of letters.
+      "\u200b", "\ufeff", "\u{e0041}", "\ufffb", "\n", "\r", "\u2028", "\ud83d", "\udc69", "\udb40", "\udc41",
+    ];
+    let n = 7;
     const dice = (sides: number) => { n = (n * 1664525 + 1013904223) >>> 0; return Math.floor(n / 2 ** 32 * sides); };
+    /** Most often none, or one to three direction signs. */
+    const signs = () => Array.from({ length: Math.max(0, dice(8) - 4) }, () => DIRECTION[dice(12)]).join("");
     const wrong: string[] = [];
+    let joiners = 0;
     for (let i = 0; i < 50_000; i++) {
-      const line = Array.from({ length: 1 + dice(30) }, () => pieces[dice(pieces.length)]).join("");
-      const result = visibleText(line), found = result.split("\u200e").length - 1;
-      marks += found;
-      if (without(result) !== without(line) || (result.match(inPlace) ?? []).length !== found || result !== rule(line) || visibleText(result) !== result) wrong.push(JSON.stringify(line));
+      const without = Array.from({ length: 1 + dice(30) }, () => pieces[dice(pieces.length)]).join("");
+      // At every place, also between the two halves of a letter.
+      const text = without.split("").map((unit) => signs() + unit).join("") + signs();
+      const result = visibleText(text);
+      if (/[\u200c\u200d]/.test(result)) joiners++;
+      if (result !== visibleText(without) || DIRECTION.some((one) => result.includes(one)) || visibleText(result) !== result) wrong.push(JSON.stringify(text));
     }
-    expect(wrong).toEqual([]);
-    expect(marks).toBeGreaterThan(5_000);
+    expect(wrong.slice(0, 5)).toEqual([]);
+    // In enough of the texts a joiner stays, most often with direction signs beside it.
+    expect(joiners).toBeGreaterThan(20_000);
   });
 
   it("gives the same when it runs again", () => {
-    const some = ["a", "1", "\u20e3", "👩", "💻", "🏽", "\ufe0f", "\u200d", "\u200b", "\udb40", "\udc41", "\r", "\n", "\u200c", "\u0628", "\u061c", "\u094d", "\ue000", "\u0301".repeat(30), "\u304b", "\u3099", "\u309a", "\u0930", "\u17ca", "\u17b8", "\ufe0e", "\u0905", "\u0945", "\u0a85", "\u0ac5", "\u0363\u0364"];
-    const number = ["\u200e", "\u2069", " ", "+", "1", "\u05d0", "a", "\u0301"];
+    const pieces = ["a", "1", "\u20e3", "👩", "💻", "🏽", "\ufe0f", "\u200d", "\u200b", "\udb40", "\udc41", "\r", "\n", "\u200c", "\u0628", "\u061c", "\u094d", "\ue000", "\u0301".repeat(30), "\u304b", "\u3099", "\u309a", "\u0930", "\u17ca", "\u17b8", "\ufe0e", "\u0905", "\u0945", "\u0a85", "\u0ac5", "\u0363\u0364"];
     const differ: string[] = [];
     let count = 0;
-    /** Every sequence of one to so many of these pieces, between two texts. */
-    const check = (pieces: string[], left: number, before = "", after = "") => {
+    /** Every sequence of one to four pieces. */
+    const check = (before: string, left: number) => {
       for (const piece of pieces) {
-        const text = before + piece, once = visibleText(text + after);
+        const text = before + piece, once = visibleText(text);
         count++;
-        if (visibleText(once) !== once) differ.push(JSON.stringify(text + after));
-        if (left > 1) check(pieces, left - 1, text, after);
+        if (visibleText(once) !== once) differ.push(JSON.stringify(text));
+        if (left > 1) check(text, left - 1);
       }
     };
-    check(some, 4);
-    // Direction signs, and what a number behind a letter from right to left can have in front of it and in it.
-    check(number, 6, "\u05d0");
-    // Everything in front of such a number: directly behind the letter, and behind small letters with a fourth to come.
-    check([...some, ...number, "\u200d", "\u06d6", "\u06f1", "\u060b"], 3, "\u0628", "\u06f1\u200e-1");
-    check([...some, ...number, "\u06d6", "\u060b"], 2, "\u0628 \u0363\u0363", "\u06f1\u200e-1");
-    expect(count).toBe(1_337_017);
+    check("", 4);
+    expect(count).toBe(954_304);
     expect(differ).toEqual([]);
   }, 30_000);
 
@@ -357,6 +366,7 @@ describe("visibleText", () => {
     ["\u094d\u200d", "\u094d\u200d".repeat(29) + "\u094d"],
     ["\ue000", " "],
     ["\u3164", " "],
+    ["\u200e", ""],
   ])("takes twelve million signs of %j in a row", (part, expected) => {
     const result = visibleText(part.repeat(12_000_000 / part.length));
     // The length first, so that a wrong result does not print millions of signs.
@@ -374,36 +384,27 @@ describe("visibleText", () => {
   it("gives the same wherever a long text is cut", () => {
     // Forty marks, some of them two units long and some with a joiner, between letters that have marks and joiners too.
     // Behind them a run of joiners, one of private use, a hidden sign of two units, and one letter with four above it.
-    // A number behind a letter from right to left that takes two units, with a digit of two units, and one behind d.
+    // Direction signs stand beside signs of two units, in front of a mark, and around a number.
     const more = "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d\u2b50\ufe0e\u0905\u200d\u0945";
-    const part = "\u{1e900}\u200f \u{1f4b0}1-\u{1d7d0}\u200ee\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + more + " \u20661-2\u2069\u0628\u200c\u200c\u200c\u0628\u{f0000}\ue000\u{f0001}e\u{e0041}\u0363\u0364\u0365\u0366f";
-    const expected = "\u{1e900} \u200e\u{1f4b0}1-\u{1d7d0}e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d" + more + " 1-2\u0628\u200c\u0628 e\u0363\u0364\u0365f";
+    const part = "\u{1e900}\u200f \u{1f4b0}1-\u{1d7d0}\u200ee\u200f\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + more + " \u20661-2\u2069\u0628\u200c\u200c\u200c\u0628\u{f0000}\ue000\u{f0001}e\u{e0041}\u0363\u0364\u0365\u0366f";
+    const expected = "\u{1e900} \u{1f4b0}1-\u{1d7d0}e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d" + more + " 1-2\u0628\u200c\u0628 e\u0363\u0364\u0365f";
     const differ: number[] = [];
     for (let at = 0; at <= part.length; at++) {
-      for (const before of ["x", "1"].map((one) => one.repeat(PIECE - at))) {
-        if (visibleText(before + part) !== before + expected) differ.push(at);
-      }
+      const before = "x".repeat(PIECE - at);
+      if (visibleText(before + part) !== before + expected) differ.push(at);
     }
     expect(differ).toEqual([]);
   }, 30_000);
 
-  it.each(["1", "\u200e", " ", "(", "\u0301", "\u094d\u200d", "\u20661\u2069 ", "\u{1d7d0}"])("puts the mark in front of a number that is longer than a piece of the text: a million of %j", (part) => {
-    // The first sign of the number stands behind all that is no digit.
-    const inside = visibleText(`a${part.repeat(1_000_000)}`).slice(1), at = /^\p{Nd}|\(/u.test(inside) ? 0 : inside.length;
-    const result = visibleText(`${B}${part.repeat(1_000_000)}1\u200e-2`);
-    // Not toBe(), which would print millions of signs.
-    expect(result === `${B}${inside.slice(0, at)}\u200e${inside.slice(at)}1-2`).toBe(true);
-  });
-
   // Safari's own engine, which is on every Mac as a program. It gives a long search up without an error: see inPieces.
   // The second text is one run of marks, in which there is no letter to cut at.
   const JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc";
-  it.skipIf(!existsSync(JSC)).each(["\u0628\u0651\u064e\u200c", "\u06d6\u06d6\u06d6\u200c", "\u0628\u200e+1", "1-1\u200e", "    "])("gives the same in Safari as here for a million characters of %j", (part) => {
+  it.skipIf(!existsSync(JSC)).each(["\u0628\u0651\u064e\u200c", "\u06d6\u06d6\u06d6\u200c", "\u0628\u200e+1"])("gives the same in Safari as here for a million characters of %j", (part) => {
     const file = fileURLToPath(new URL("../../helper/visible.mjs", import.meta.url));
-    // Runs here and there. The length, the place of the mark and the end, because all of it would print millions of signs.
+    // Runs here and there. The length and the end, because all of it would print millions of signs.
     const clean = (visible: (text: string) => string, some: string) => {
-      const text = visible(`\u05d0${some.repeat(250_000)}+1\u200e-2\u202ea\u{e0041}\u200f\u200bb`);
-      return [text.length, text.lastIndexOf("\u200e"), text.slice(-5)].join();
+      const text = visible(`${some.repeat(250_000)}1\u200e-2\u202ea\u{e0041}\u200f\u200bb`);
+      return [text.length, text.slice(-5)].join();
     };
     const code = `import(${JSON.stringify(file)}).then((it) => print((${clean})(it.visibleText, ${JSON.stringify(part)})), print)`;
     const here = clean(visibleText, part);
@@ -412,22 +413,13 @@ describe("visibleText", () => {
   }, 60_000);
 
   // The best of three runs, because another program on the machine can slow one down.
-  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", "\u05d0\u200e", "\u2066", "\u2066a\u2069", "\u202b", "\u200e ", "a\u200f", "\u2067a\u2069", "\u202d1\u202c", "1", " ", "(", "\u05d0\u200e+1", "\u05d0+1\u200e-1 "])("is quick with a million characters of %j", (part) => {
-    // Between a letter from right to left and a number with a direction sign, so that all of it is looked at.
-    const text = `${B}${part.repeat(1_000_000 / part.length)}+1\u200e-2`;
+  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", "\u05d0\u200e", "\u2066", "\u2066a\u2069"])("is quick with a million characters of %j", (part) => {
+    const text = part.repeat(1_000_000 / part.length);
     const times = [1, 2, 3].map(() => {
       const started = performance.now();
       visibleText(text);
       return performance.now() - started;
     });
     expect(Math.min(...times)).toBeLessThan(1_000);
-  });
-
-  // Not half a million lines: a pattern that looks past the end of its line would keep the run busy for hours.
-  it.each(["\u200e", "a\u200f1", "\u05d0 \u20671\u2069", "\u05d0 \u200e1-2"])("is quick with twenty thousand lines of %j", (line) => {
-    const text = `${line}\n`.repeat(20_000);
-    const started = performance.now();
-    visibleText(text);
-    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
