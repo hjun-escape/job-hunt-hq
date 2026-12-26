@@ -287,3 +287,22 @@ The review also found joiners at work one word at a time: Marathi, Gujarati, the
 - [ ] **Step 3: Implement** as one step in time in proportion to the length, with the pieces that exist: no list of all finds of a long text, and no search over a whole line from every sign. The text above the step gives the rule and why it holds. "Lost on purpose" says: the direction of everything but such numbers, so that a full stop or a bracket can stand at the other end of an Arabic or Hebrew phrase, and names in such a phrase stand as if typed without signs; and the order of a number in Arabic digits with spaces, which U+200E does not hold.
 - [ ] **Step 4:** The three test files, `npm run typecheck`, the comparison with the function of `eb7131c` on 300,000 random texts (they differ only in U+200E in front of such numbers, and in joiners in front of Indian marks), and a second run that gives the same. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): keep one mark in front of a number and no other direction sign`.
+
+### Task 8: No direction sign stays
+
+**After Task 7, and in place of the rules of Tasks 5, 6 and 7 for direction signs.** Each of the three kept some signs, and each had to judge which. The first two could be used to show a person other words than Claude reads. The third could not, but it cut ordinary Hebrew and Arabic sentences in two: of the interface lines of macOS and Chrome that got its mark, it repaired 154 and broke 927.
+
+**The rule.** U+200E, U+200F, U+061C, U+202A to U+202E and U+2066 to U+2069 go, always, before anything else is looked at. So a text comes out the same with and without them, and there is nothing to judge and nothing to get round.
+
+**What that costs.** Behind an Arabic or Hebrew word, a phone number with spaces or a range of pay is drawn turned round, as in every text that is typed without such signs. The text itself keeps its order, so whoever copies the number gets the right one, and a page can still draw it in order later. That it could not be repaired once it was stored, as Task 7 said, was wrong.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`. `markNumbers`, `markNumber` and all patterns that only they use go, and so does the part of `showGaps` for direction signs.
+
+- [ ] **Step 1: Failing tests**
+  - Every row of Tasks 5 to 7 that expects a direction sign in a result expects the same text without it. The report lists these rows once.
+  - The property that holds the rule: for 50,000 random texts from a fixed seed (letters of several scripts from both sides, letters without width, digits of three scripts, separators, combining marks, small letters as marks, both joiners between Arabic and Indian signs and in emoji, gap signs, hidden signs, line breaks, halves of letters, and all twelve direction signs at every place), `visibleText(text)` equals `visibleText(text without the twelve signs)`, and holds none of them.
+  - Two rows for the reader: a phone number and a range of pay behind a Hebrew word, each with signs around it, come out with every visible character in the order in which it was typed.
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement.** They go first, in one pass, so that no later step ever meets one: a run of gap signs, a run of combining marks and a joiner with its neighbours are then judged as if the sign had never been there. The comment gives the rule and why nothing is kept, in a few lines. "Lost on purpose" says what the paragraph above says. What Task 5 decided for joiners in front of Indian marks stays.
+- [ ] **Step 4:** The three test files, `npm run typecheck`, and 300,000 random texts against the function of `eb7131c`: they differ only in joiners in front of Indian marks. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): keep no direction sign at all`.
