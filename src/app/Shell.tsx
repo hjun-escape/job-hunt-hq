@@ -35,6 +35,9 @@ export function Shell() {
             Storage is unavailable in this view. You can browse, but changes will not be saved.
           </div>
         )}
+        {!state.readOnly && !state.canEdit && (
+          <div className="banner" role="note">You can look at this tracker but not change it. Only its owner and Editors can.</div>
+        )}
         {!state.ready ? (
           <div className="boot">Connecting to storage…</div>
         ) : Page ? (

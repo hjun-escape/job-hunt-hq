@@ -55,8 +55,8 @@ export function PrepPage({ parts }: PageProps) {
         <span className="muted">{rows.length} shown</span>
       </div>
       <div className="toolbar">
-        <label className="field"><span className="field-label">New prep kind</span><select value={newKind} onChange={(e) => setNewKind(e.target.value)}>{openPrepKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
+        <label className="field"><span className="field-label">New prep kind</span><select value={newKind} disabled={repo.readOnly} onChange={(e) => setNewKind(e.target.value)}>{openPrepKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
+        <label className="field"><span className="field-label">New prep title</span><input value={newTitle} disabled={repo.readOnly} onChange={(e) => setNewTitle(e.target.value)} placeholder="Two Sum, Design a rate limiter, 'Tell me about a conflict'…" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add prep item</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort} onRowClick={(p) => navigate(`/prep/${p.id}`)} selectedId={parts[0]} emptyText="No prep items yet. Track coding problems, system design topics and behavioral stories here." />

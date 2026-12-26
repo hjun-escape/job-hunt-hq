@@ -17,9 +17,9 @@ export interface SyncOptions {
   /** Injectable timer for the definitive-snapshot watchdog; defaults to setTimeout/clearTimeout.
    * Tests pass a synchronous fake so the timeout path is deterministic. */
   timer?: (fn: () => void, ms: number) => () => void;
-  /** Whether this viewer is an Editor or the owner. A path hidden by an access rule reads like a
-   * missing document, so a viewer below Editor keeps default singletons in memory instead of
-   * seeding them (the write would be refused). Default true. */
+  /** Whether this viewer is an Editor or the owner. Below that every write is refused, so the sync writes
+   * nothing: default singletons and settings moved to a new version stay in memory. (A path hidden by an
+   * access rule reads like a missing document.) Default true. */
   canEdit?: boolean;
 }
 export interface SyncHandle {
@@ -177,8 +177,9 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           const migrated = migrateSettings(raw, opts.migrations);
           store.setState({ settings: migrated });
           // The store already holds the migrated settings; a failed write just means the next page
-          // load retries the migration, so report it without flipping the page read-only.
-          if (!snap.metadata.fromCache && migrated !== raw) void migrateWithLease(migrated.schemaVersion).catch((e) => opts.onError?.(e as DbError));
+          // load retries the migration, so report it without flipping the page read-only. A viewer
+          // below Editor leaves the writing to the next editor who opens the page.
+          if (canEdit && !snap.metadata.fromCache && migrated !== raw) void migrateWithLease(migrated.schemaVersion).catch((e) => opts.onError?.(e as DbError));
           markReady("settings");
         }, onError),
       { isStopped: () => stopped, fail },

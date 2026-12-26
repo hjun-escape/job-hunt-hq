@@ -53,7 +53,16 @@ Everything you enter lives in your own artifact's database and file store, never
 
 ## Sharing
 
-An artifact is private until you share it, and keeping it private is the safe default. If you do share it, contacts, assets (resume records), answers and the profile stay visible only to you and Editors: the private tabs are hidden for everyone else, and the server returns nothing for those records. Everything else is visible to anyone the page is shared with, including free text on those records: application notes and next actions, and interview notes, meeting links and interviewer names. Preview what a viewer sees locally at `dev.html?viewer`.
+An artifact is private until you share it, and keeping it private is the safe default. People you share it with can look at everything except the private pages, and change nothing.
+
+- **What stays private:** contacts, assets (resume records), answers and the profile are visible only to you and Editors. Their tabs are hidden for everyone else, and the server returns nothing for those records.
+- **What everyone it is shared with can see:** everything else, including free text on those records: application notes and next actions, and interview notes, meeting links and interviewer names.
+- **What they can change:** nothing. The server refuses it, whatever they try, and the page switches off the buttons and fields for it, the ones that ask Claude included. A line above each page says so.
+- **To let somebody change records,** make them an Editor. Editors then see the private pages too.
+
+**A copy that is already online needs the new rule.** It is the one with the path `""` in `capabilities.json`. A copy that was put online without it keeps the old rule until you put it online again together with the new `capabilities.json`. Until then everybody who can open that copy can change and delete its applications, companies, interviews, prep items and settings.
+
+Preview what a viewer sees locally at `dev.html?viewer`.
 
 ## Data
 

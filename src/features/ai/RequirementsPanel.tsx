@@ -8,7 +8,7 @@ import type { AppPatch } from "../applications/ApplicationDetail";
 import { useSample } from "./useSample";
 
 /** Spec §6 "Extract requirements": sample.json → checklist the user can copy or append to the notes. */
-export function RequirementsPanel({ app, patch, sample: sampleCapability }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; sample: SampleLike | null | undefined }) {
+export function RequirementsPanel({ app, patch, sample: sampleCapability, disabled }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; sample: SampleLike | null | undefined; disabled?: boolean }) {
   const sample = useSample(sampleCapability);
   const toast = useToast();
   const [reqs, setReqs] = useState<Requirements | null>(null);
@@ -41,7 +41,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability }: { ap
   return (
     <div className="ai-panel">
       <div className="row">
-        <button type="button" className="btn" onClick={() => void extract()} disabled={busy || sample.disabledUntil > Date.now()}>Extract requirements</button>
+        <button type="button" className="btn" onClick={() => void extract()} disabled={disabled || busy || sample.disabledUntil > Date.now()}>Extract requirements</button>
         <span className="muted" aria-live="polite">{busy ? "Thinking…" : ""}</span>
       </div>
       {sample.error || shapeError ? <p className="field-hint danger-text" role="alert">{sample.error ?? shapeError}</p> : null}
@@ -57,7 +57,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability }: { ap
           ))}
           <div className="row" style={{ marginTop: 8 }}>
             <button type="button" className="btn" onClick={() => void copy()}>Copy as checklist</button>
-            <button type="button" className="btn" onClick={append}>Append to notes</button>
+            <button type="button" className="btn" onClick={append} disabled={disabled}>Append to notes</button>
           </div>
         </div>
       ) : null}

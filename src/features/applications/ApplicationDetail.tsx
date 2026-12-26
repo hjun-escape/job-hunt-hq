@@ -57,13 +57,13 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
       <div className="row" style={{ marginBottom: 12 }}>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Status</span>
-          <select aria-label="Application status" value={app.statusId} onChange={(e) => void run(() => repo.changeStatus(id, e.target.value))}>
+          <select aria-label="Application status" value={app.statusId} disabled={repo.readOnly} onChange={(e) => void run(() => repo.changeStatus(id, e.target.value))}>
             {settings.pickLists.statuses.filter((s) => !s.archived || s.id === app.statusId).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </label>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Tier</span>
-          <select aria-label="Application tier" value={app.tier ?? ""} onChange={(e) => void patch({ tier: (e.target.value || null) as Tier | null })}>
+          <select aria-label="Application tier" value={app.tier ?? ""} disabled={repo.readOnly} onChange={(e) => void patch({ tier: (e.target.value || null) as Tier | null })}>
             <option value="">—</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
           </select>
         </label>

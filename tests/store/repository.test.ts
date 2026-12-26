@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
-import { buildCompany } from "../../src/domain/factories";
+import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
+import { buildApplication, buildCompany } from "../../src/domain/factories";
 import { createStore } from "../../src/store/store";
 import { startSync } from "../../src/store/sync";
 import { Repository, RepoError, stripUndefined } from "../../src/store/repository";
 import { gatedDb } from "./gatedDb";
+import { watchedDb } from "./watchedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 
@@ -276,5 +278,74 @@ describe("Repository", () => {
     const { repo, store } = await boot();
     store.setState({ readOnly: true });
     await expect(repo.createCompany({ name: "x" })).rejects.toMatchObject({ code: "read_only" });
+  });
+});
+
+describe("who may change the tracker", () => {
+  const company = buildCompany({ name: "Fernway" }, "co_1", NOW);
+  const application = buildApplication({ companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved" }, "app_1", NOW);
+  const settings = defaultSettings("UTC", NOW);
+  const profile = defaultProfile(NOW);
+
+  /** They change nothing. */
+  const READS = ["readOnly", "get"];
+  /** Parts of the methods below. `writeProfile` is handed the database, which only `requireDb` gives. */
+  const PARTS = ["constructor", "requireDb", "requireSettings", "guard", "serialize", "writeProfile"];
+  /** Every other method, with a call that changes something. */
+  const WRITES: Record<string, (repo: Repository) => Promise<unknown>> = {
+    write: (repo) => repo["write"]("companies", company),
+    create: (repo) => repo.create("companies", company),
+    update: (repo) => repo.update("companies", "co_1", { name: "Oakline" }),
+    modify: (repo) => repo.modify("companies", "co_1", () => ({ name: "Oakline" })),
+    remove: (repo) => repo.remove("companies", "co_1"),
+    saveSettings: (repo) => repo.saveSettings(settings),
+    modifySettings: (repo) => repo.modifySettings(() => ({ followUpCadenceDays: 3 })),
+    saveProfile: (repo) => repo.saveProfile(profile),
+    modifyProfile: (repo) => repo.modifyProfile(() => ({ name: "Noor Haddad" })),
+    createCompany: (repo) => repo.createCompany({ name: "Oakline" }),
+    createApplication: (repo) => repo.createApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved" }),
+    createContact: (repo) => repo.createContact({ name: "Noor Haddad", relationshipId: "recruiter" }),
+    createAsset: (repo) => repo.createAsset({ kindId: "resume", name: "Backend resume" }),
+    createAnswer: (repo) => repo.createAnswer({ kindId: "answer", title: "Why us" }),
+    createInterview: (repo) => repo.createInterview({ applicationId: "app_1", roundTypeId: "coding" }),
+    createPrep: (repo) => repo.createPrep({ kindId: "coding", title: "Two Sum" }),
+    changeStatus: (repo) => repo.changeStatus("app_1", "applied"),
+    logActivity: (repo) => repo.logActivity("app_1", { type: "note", text: "Called back" }),
+  };
+
+  const open = (state: { canEdit?: boolean; readOnly?: boolean } = {}) => {
+    const { db, asked } = watchedDb(createFakeDb());
+    const store = createStore({ ready: true, settings, profile, companies: { co_1: company }, applications: { app_1: application }, ...state });
+    return { repo: new Repository(db, store, () => NOW), store, asked };
+  };
+
+  it("knows of every method whether it writes", () => {
+    expect(Object.getOwnPropertyNames(Repository.prototype).sort()).toEqual([...READS, ...PARTS, ...Object.keys(WRITES)].sort());
+  });
+
+  it("is read-only for a viewer, and not for an editor", () => {
+    expect(open({ canEdit: false }).repo.readOnly).toBe(true);
+    expect(open({ canEdit: true }).repo.readOnly).toBe(false);
+    expect(open().repo.readOnly).toBe(false);
+  });
+
+  it.each(Object.entries(WRITES))("%s writes for an editor, and is refused to a viewer", async (_name, call) => {
+    const editor = open();
+    await call(editor.repo);
+    expect(editor.asked).toHaveLength(1);
+
+    const viewer = open({ canEdit: false });
+    const before = viewer.store.getState();
+    const refused = await call(viewer.repo).then(() => null, (e: unknown) => e);
+    expect(refused).toBeInstanceOf(RepoError);
+    expect(refused).toMatchObject({ code: "read_only", message: "Only the owner and Editors of this tracker can change it." });
+    expect(viewer.asked).toEqual([]);
+    expect(viewer.store.getState()).toBe(before);
+  });
+
+  it.each([["an editor", true], ["a viewer", false]])("tells %s about storage when that is what failed", async (_who, canEdit) => {
+    const { repo, asked } = open({ canEdit, readOnly: true });
+    await expect(repo.createCompany({ name: "Oakline" })).rejects.toMatchObject({ code: "read_only", message: "Storage is unavailable in this view, so changes cannot be saved." });
+    expect(asked).toEqual([]);
   });
 });

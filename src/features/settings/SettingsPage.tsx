@@ -22,6 +22,7 @@ export function SettingsPage() {
   const [fx, setFx, sendFx] = useUnsentHere("new exchange rate", { currency: "", rate: "" });
   const [fxError, setFxError] = useState<string | null>(null);
   const w = settings.priorityWeights;
+  const ro = repo.readOnly;
 
   type SettingsPatch = Partial<Settings> | ((current: Settings) => Partial<Settings>);
   const save = (p: SettingsPatch) => run(() => repo.modifySettings((cur) => (typeof p === "function" ? p(cur) : p)));
@@ -58,16 +59,16 @@ export function SettingsPage() {
         <h2>General</h2>
         <div className="grid-2">
           <Field label="Home timezone" htmlFor="home-tz">
-            <ZoneSelect id="home-tz" value={usableZone(settings.homeTz)} onChange={(e) => void save({ homeTz: e.target.value })} />
+            <ZoneSelect id="home-tz" value={usableZone(settings.homeTz)} disabled={ro} onChange={(e) => void save({ homeTz: e.target.value })} />
           </Field>
-          <TextField label="Display currency" value={settings.displayCurrency} onCommit={(v) => save({ displayCurrency: v.trim().toUpperCase() || "CAD" })} />
-          <NumberField label="Follow-up cadence (days)" value={settings.followUpCadenceDays} min={1} onCommit={(v) => save({ followUpCadenceDays: v ?? 7 })} />
+          <TextField label="Display currency" value={settings.displayCurrency} onCommit={(v) => save({ displayCurrency: v.trim().toUpperCase() || "CAD" })} disabled={ro} />
+          <NumberField label="Follow-up cadence (days)" value={settings.followUpCadenceDays} min={1} onCommit={(v) => save({ followUpCadenceDays: v ?? 7 })} disabled={ro} />
         </div>
         <h3>Priority weights</h3>
         <div className="grid-3">
-          <NumberField label="Desire weight" value={w.desire} step={0.05} min={0} onCommit={(v) => setWeight("desire", v)} />
-          <NumberField label="Fit weight" value={w.fit} step={0.05} min={0} onCommit={(v) => setWeight("fit", v)} />
-          <NumberField label="Likelihood weight" value={w.likelihood} step={0.05} min={0} onCommit={(v) => setWeight("likelihood", v)} />
+          <NumberField label="Desire weight" value={w.desire} step={0.05} min={0} onCommit={(v) => setWeight("desire", v)} disabled={ro} />
+          <NumberField label="Fit weight" value={w.fit} step={0.05} min={0} onCommit={(v) => setWeight("fit", v)} disabled={ro} />
+          <NumberField label="Likelihood weight" value={w.likelihood} step={0.05} min={0} onCommit={(v) => setWeight("likelihood", v)} disabled={ro} />
         </div>
       </div>
 
@@ -80,16 +81,16 @@ export function SettingsPage() {
               {Object.entries(settings.fxRates).map(([cur, rate]) => (
                 <tr key={cur}>
                   <td>{cur}</td><td>{rate}</td>
-                  <td><button type="button" className="btn ghost" aria-label={`Remove ${cur}`} onClick={() => removeFx(cur)}>Remove</button></td>
+                  <td><button type="button" className="btn ghost" aria-label={`Remove ${cur}`} disabled={ro} onClick={() => removeFx(cur)}>Remove</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : null}
         <div className="row" style={{ marginTop: 8 }}>
-          <input aria-label="Currency code" placeholder="USD" value={fx.currency} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
-          <input aria-label="Rate" placeholder="1.36" value={fx.rate} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
-          <button type="button" className="btn" onClick={addFx} disabled={repo.readOnly}>Add rate</button>
+          <input aria-label="Currency code" placeholder="USD" value={fx.currency} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, currency: e.target.value }))} style={{ width: 100 }} />
+          <input aria-label="Rate" placeholder="1.36" value={fx.rate} disabled={ro} onChange={(e) => setFx((now) => ({ ...now, rate: e.target.value }))} style={{ width: 120 }} />
+          <button type="button" className="btn" onClick={addFx} disabled={ro}>Add rate</button>
         </div>
         {fxError ? <p className="field-hint danger-text" role="alert" aria-label="Exchange rate problem">{fxError}</p> : null}
       </div>
@@ -112,7 +113,7 @@ export function SettingsPage() {
 
       <div className="section">
         <h2>Reset</h2>
-        <button type="button" className="btn danger" onClick={() => void reset()} disabled={repo.readOnly}>Reset settings to defaults</button>
+        <button type="button" className="btn danger" onClick={() => void reset()} disabled={ro}>Reset settings to defaults</button>
       </div>
     </section>
   );

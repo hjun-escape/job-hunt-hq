@@ -8,7 +8,9 @@ import { absentCapabilities, type Capabilities } from "../../src/capabilities/ty
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildCompany } from "../../src/domain/factories";
 import type { Application } from "../../src/domain/types";
+import { RequirementsPanel } from "../../src/features/ai/RequirementsPanel";
 import { resetSamplePolicy } from "../../src/features/ai/useSample";
+import { ToastProvider } from "../../src/ui/Toast";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const put = (db: ReturnType<typeof createFakeDb>, path: string, doc: object) => db.doc(path).set(doc as unknown as Record<string, unknown>);
@@ -218,6 +220,19 @@ describe("AI draft assist", () => {
     await waitFor(async () => expect((await db.doc("applications/app_1").get()).data()?.notes).toContain("- [x] Go"));
     const notes = String((await db.doc("applications/app_1").get()).data()?.notes);
     expect(notes.split("## Requirements")).toHaveLength(2);
+  });
+
+  it("leaves an extracted checklist to be copied once nothing can be stored any more", async () => {
+    const sample = createFakeSample({ json: () => ({ must: ["Go"], nice: [] }) });
+    const app = buildApplication({ companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied", jobDescription: "We need Go." }, "app_1", NOW);
+    const panel = (disabled: boolean) => <ToastProvider><RequirementsPanel app={app} patch={async () => true} sample={sample} disabled={disabled} /></ToastProvider>;
+    const isOff = (name: string) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
+    const { rerender } = render(panel(false));
+    fireEvent.click(screen.getByRole("button", { name: "Extract requirements" }));
+    await screen.findByRole("checkbox", { name: "Go" });
+    expect(["Extract requirements", "Append to notes", "Copy as checklist"].map(isOff)).toEqual([false, false, false]);
+    rerender(panel(true));
+    expect(["Extract requirements", "Append to notes", "Copy as checklist"].map(isOff)).toEqual([true, true, false]);
   });
 
   it("asks before leaving through Manage the bank while a draft is in progress", async () => {

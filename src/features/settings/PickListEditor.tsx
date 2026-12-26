@@ -27,6 +27,7 @@ export function PickListEditor() {
   const list = settings.pickLists[name] as PickEntry[];
   const used = referencedPickIds(state, name);
   const isStatus = name === "statuses";
+  const ro = repo.readOnly;
   const clash = (curList: PickEntry[], text: string, exceptId?: string) =>
     curList.some((e) => e.id !== exceptId && e.label.trim().toLowerCase() === text.toLowerCase());
 
@@ -79,9 +80,9 @@ export function PickListEditor() {
         </label>
         <label className="field">
           <span className="field-label">New entry</span>
-          <input value={label} placeholder="Label" onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
+          <input value={label} placeholder="Label" disabled={ro} onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
-        <button type="button" className="btn primary" onClick={add} disabled={repo.readOnly}>Add</button>
+        <button type="button" className="btn primary" onClick={add} disabled={ro}>Add</button>
         <SaveIndicator status={status} />
       </div>
       {addError ? <p className="field-hint danger-text" role="alert" aria-label="New entry label problem">{addError}</p> : null}
@@ -103,7 +104,7 @@ export function PickListEditor() {
                 <DraftPlace key={row} value={row}>
                   <tr>
                     <td>
-                      <TextField inTable label={`Label ${e.id}`} value={e.label}
+                      <TextField inTable label={`Label ${e.id}`} value={e.label} disabled={ro}
                         onCommit={(text) => {
                           // Renaming a row is a separate action from the "New entry" add flow above;
                           // clear any stale add-error so it doesn't linger alongside this row's own feedback.
@@ -118,33 +119,33 @@ export function PickListEditor() {
                         }} />
                     </td>
                     <td>
-                      <select aria-label={`Color ${e.id}`} value={e.color ?? "gray"} onChange={(ev) => void edit(e.id, { color: ev.target.value as ColorToken })}>
+                      <select aria-label={`Color ${e.id}`} value={e.color ?? "gray"} disabled={ro} onChange={(ev) => void edit(e.id, { color: ev.target.value as ColorToken })}>
                         {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </td>
                     {isStatus ? (
                       <>
                         <td>
-                          <select aria-label={`Group ${e.id}`} value={s.group} onChange={(ev) => void edit(e.id, { group: ev.target.value as StatusEntry["group"] })}>
+                          <select aria-label={`Group ${e.id}`} value={s.group} disabled={ro} onChange={(ev) => void edit(e.id, { group: ev.target.value as StatusEntry["group"] })}>
                             <option value="open">open</option><option value="won">won</option><option value="lost">lost</option>
                           </select>
                         </td>
                         <td>
-                          <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} onCommit={(n) => (n === null ? false : edit(e.id, { stageRank: n }))} />
+                          <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} disabled={ro} onCommit={(n) => (n === null ? false : edit(e.id, { stageRank: n }))} />
                         </td>
                       </>
                     ) : null}
-                    <td><input type="checkbox" aria-label={`Archive ${e.id}`} checked={!!e.archived} onChange={(ev) => void edit(e.id, { archived: ev.target.checked })} /></td>
+                    <td><input type="checkbox" aria-label={`Archive ${e.id}`} checked={!!e.archived} disabled={ro} onChange={(ev) => void edit(e.id, { archived: ev.target.checked })} /></td>
                     <td>
                       {/* Locate the entry by id inside the updater, not by its rendered index `i`:
                           a click applied after a sibling move already shifted this list would
                           otherwise swap whatever now sits at index `i`, silently undoing or
                           misapplying the move. */}
-                      <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={i === 0} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1))}>↑</button>
-                      <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
+                      <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={ro || i === 0} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1))}>↑</button>
+                      <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={ro || i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
                     </td>
                     <td>
-                      <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || repo.readOnly}
+                      <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || ro}
                         title={inUse ? "In use by existing records; archive it instead" : "Delete"}
                         onClick={() => void erase(() => write((curList) => removeEntry(curList, e.id)), row)}>Delete</button>
                     </td>

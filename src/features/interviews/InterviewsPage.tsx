@@ -48,13 +48,13 @@ export function InterviewsPage({ parts }: PageProps) {
       <h1>Interviews</h1>
       <div className="toolbar">
         <label className="field"><span className="field-label">New round application</span>
-          <select value={newApp} onChange={(e) => setNewApp(e.target.value)}>
+          <select value={newApp} disabled={repo.readOnly} onChange={(e) => setNewApp(e.target.value)}>
             <option value="">Choose an open application</option>
             {openApps.map((a) => <option key={a.id} value={a.id}>{state.companies[a.companyId]?.name ?? "?"} · {a.title}</option>)}
           </select>
         </label>
         <label className="field"><span className="field-label">New round type</span>
-          <select value={newType} onChange={(e) => setNewType(e.target.value)}>{openRoundTypes.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>
+          <select value={newType} disabled={repo.readOnly} onChange={(e) => setNewType(e.target.value)}>{openRoundTypes.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>
         </label>
         <button type="button" className="btn primary" onClick={create} disabled={!newApp || repo.readOnly}>Add round</button>
       </div>

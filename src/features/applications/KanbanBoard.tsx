@@ -42,6 +42,7 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
     return isRepeat ? `${s.label} (${s.id})` : s.label;
   };
   const onDrop = (e: DragEvent<HTMLElement>, statusId: string) => {
+    if (repo.readOnly) return;
     e.preventDefault();
     setOver(null);
     const id = e.dataTransfer.getData("text/plain");
@@ -53,7 +54,7 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
       <div className="kanban">
         {columns.map(({ status: s, apps: cards }) => (
           <section key={s.id} className={over === s.id ? "kanban-col over" : "kanban-col"} aria-label={regionName(s)}
-            onDragOver={(e) => { e.preventDefault(); if (over !== s.id) setOver(s.id); }} onDragLeave={() => setOver(null)} onDrop={(e) => onDrop(e, s.id)}>
+            onDragOver={(e) => { if (repo.readOnly) return; e.preventDefault(); if (over !== s.id) setOver(s.id); }} onDragLeave={() => setOver(null)} onDrop={(e) => onDrop(e, s.id)}>
             <h3 className="kanban-head">{s.label} <span className="muted">{cards.length}</span></h3>
             {cards.map((a) => {
               const deadline = a.deadline ? formatForHome(a.deadline, settings.homeTz) : null;

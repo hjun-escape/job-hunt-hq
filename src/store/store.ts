@@ -3,8 +3,9 @@ import type { Profile, RecordSets, Settings } from "../domain/types";
 
 export interface StoreState extends RecordSets {
   ready: boolean;
+  /** There is no storage in this view, or it failed. Whether a change can be offered: `Repository.readOnly`. */
   readOnly: boolean;
-  /** Editor or owner. Below that, the private pages' records are hidden by the db access rules. */
+  /** Editor or owner. Below that, the db access rules hide the private pages' records and refuse every write. */
   canEdit: boolean;
   settings: Settings | null;
   profile: Profile | null;

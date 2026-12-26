@@ -66,7 +66,7 @@ export function CompaniesPage({ parts }: PageProps) {
         </label>
         <label className="field">
           <span className="field-label">New company</span>
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} />
+          <input value={newName} disabled={repo.readOnly} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} />
         </label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add company</button>
       </div>

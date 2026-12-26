@@ -127,7 +127,7 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
         <TagInput label="Tags" value={app.tags} onChange={(fn) => patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
         <TextArea label="Job description" rows={10} value={app.jobDescription ?? ""} onCommit={(v) => patch({ jobDescription: opt(v) })}
           placeholder="Paste the posting here. Claude uses it when drafting answers and extracting requirements." disabled={ro} />
-        <RequirementsPanel app={app} patch={patch} sample={sampleCap} />
+        <RequirementsPanel app={app} patch={patch} sample={sampleCap} disabled={ro} />
       </div>
     </div>
   );
