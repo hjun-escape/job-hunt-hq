@@ -167,3 +167,23 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 3: Implement.** Rename the test block "a backup saved by a viewer" to "for somebody who does not get everything".
 - [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(backup): say what Replace deletes so that it cannot be misread`.
+
+### Task 6b: The Replace sentence names the lists
+
+**After Task 6.** Its first row was wrong: beside a choice called "Replace the lists in this file", "in the other lists" reads as the lists that are NOT in the file. This task takes the place of that row. No word may point at a group of lists by "other", "these" or "that": the sentence names them, as the question before Replace does.
+
+**Files:** Modify `src/features/settings/BackupSection.tsx`, the line on Restore in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`, and `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| A file that leaves out | Expected in the restore box |
+|---|---|
+| assets and answers | "Replace also deletes current applications, companies, contacts, interviews and prep items that the file does not contain." |
+| contacts | "Replace also deletes current applications, companies, assets, answers, interviews and prep items that the file does not contain." |
+| contacts, assets, answers and the profile | "Replace also deletes current applications, companies, interviews and prep items that the file does not contain." |
+| nothing, the profile only, or only names that the app does not know (`leftOut: ["letters"]`) | "Replace also deletes current records the file does not contain." and the choice "Replace everything", as today |
+
+- [ ] **Step 2:** FAIL for the first three rows. The last holds what is there: read the raw `leftOut` in `sparesAList` once and see it fail.
+- [ ] **Step 3: Implement.** The names come from the same list of lists as the question. Everything else in the box, both choices and the question stay word for word. The design document says that the box names the lists.
+- [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): name the lists that Replace deletes from`.
