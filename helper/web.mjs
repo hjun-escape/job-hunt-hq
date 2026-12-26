@@ -162,3 +162,15 @@ export async function readJson(response, maxBytes) {
     throw new SyntaxError("The answer is not JSON.");
   }
 }
+
+/**
+ * Whether an error of `web` or `readJson` comes from the network: from the request, its body or its time. Node's fetch
+ * gives a TypeError with one of these two texts for everything that goes wrong on the way. So the text decides, because
+ * a TypeError is also what most faults of a program are.
+ * @param {unknown} error
+ */
+export function isOfNetwork(error) {
+  if (error instanceof DOMException) return error.name === "TimeoutError" || error.name === "AbortError";
+  if (error instanceof TypeError) return error.message === "fetch failed" || error.message === "terminated";
+  return error instanceof SyntaxError; // The body is not JSON.
+}

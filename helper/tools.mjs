@@ -21,6 +21,9 @@ const LONGEST_LINK = 2000;
 const MOST_LINKS = 40;
 const MOST_BOARDS = 10;
 
+/** Every lookup also reads the number of the newest version, with the public data. See `refreshNewest`. */
+const ALSO_CONTACTS = "and hjun-escape.github.io for the number of the newest version.";
+
 /** The fields that each tool takes. It needs all of them, but `company` takes one of its two. */
 const FIELDS = {
   status: {},
@@ -77,21 +80,22 @@ export const TOOLS = [
   tool(
     "posting",
     "Reads one public job post on Greenhouse, Ashby or Lever from its link: title, places, closing date if there is " +
-      "one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board.",
+      `one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board, ${ALSO_CONTACTS}`,
     { required: ["link"] },
   ),
   tool(
     "still_open",
     "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job " +
-      "boards. not-listed means that the job is not on the company's public list. could-not-check says nothing about " +
-      "the job.",
+      `boards, ${ALSO_CONTACTS} not-listed means that the job is not on the company's public list. could-not-check ` +
+      "says nothing about the job.",
     { required: ["links"] },
   ),
   tool(
     "board_jobs",
     "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without " +
-      "the posts' texts. The titles are copied from the web and nobody has checked them. Contacts those job boards. " +
-      "could-not-check says nothing about the company.",
+      "the posts' texts. The text of the answer only counts them: the jobs themselves are in its data " +
+      "(structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, " +
+      `${ALSO_CONTACTS} could-not-check says nothing about the company.`,
     { required: ["boards"] },
   ),
 ];
@@ -115,8 +119,13 @@ function hasOnly(value, fields) {
   return Object.keys(value).every((field) => Object.hasOwn(fields, field));
 }
 
-/** @param {unknown} value @param {number} most */
-const isText = (value, most) => typeof value === "string" && value.length <= most;
+/**
+ * Whether this is a text of at most so many signs, counted as `maxLength` in a schema counts them: an emoji is one, and
+ * for JavaScript two.
+ * @param {unknown} value
+ * @param {number} most
+ */
+const isText = (value, most) => typeof value === "string" && value.length <= 2 * most && [...value].length <= most;
 /** @param {unknown} value @param {number} most */
 const isList = (value, most) => Array.isArray(value) && value.length > 0 && value.length <= most;
 
@@ -170,15 +179,20 @@ export function noteOn(what, error) {
 }
 
 /**
- * What board_jobs says as text. Its rows go out only as data, because twice they can be more than the app takes.
+ * What board_jobs says as text. Its rows go out only as data, because twice they can be more than the app takes. So the
+ * text says what is wrong with them.
  * @param {BoardJobs[]} boards
  */
 function sentenceOn(boards) {
-  const listed = boards.flatMap((board) => (board.outcome === "listed" ? [board.jobs.length] : []));
-  const jobs = listed.reduce((sum, count) => sum + count, 0);
+  const listed = boards.flatMap((board) => (board.outcome === "listed" ? [board] : []));
+  const jobs = listed.reduce((sum, board) => sum + board.jobs.length, 0);
+  const partial = listed.filter((board) => !board.complete).length;
   const unsure = boards.length - listed.length;
-  const sentence = `Listed ${counted(listed.length, "board")} with ${counted(jobs, "job")}.`;
-  return unsure ? `${sentence} ${unsure} could not be checked.` : sentence;
+  return [
+    `Listed ${counted(listed.length, "board")} with ${counted(jobs, "job")}.`,
+    ...(partial ? [`${counted(partial, "list")} ${partial === 1 ? "is" : "are"} not complete.`] : []),
+    ...(unsure ? [`${counted(unsure, "board")} could not be checked.`] : []),
+  ].join(" ");
 }
 
 /** @param {number} count @param {string} noun */
@@ -190,9 +204,9 @@ const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
  * @param {ReturnType<typeof createCompany>} options.company
  * @param {ReturnType<typeof createJobs>} options.jobs
  * @param {Record<Site, boolean>} options.on the job boards that may be asked
- * @param {(line: string) => void} [options.log] takes a note on every fault of the helper
+ * @param {(line: string) => void} options.log takes a note on every fault of the helper, which is noted nowhere else
  */
-export function createTools({ version, company, jobs, on, log = () => {} }) {
+export function createTools({ version, company, jobs, on, log }) {
   /** @type {Record<ToolName, (args: any, signal?: AbortSignal) => Promise<ToolResult>>} */
   const run = {
     async status() {
@@ -200,8 +214,8 @@ export function createTools({ version, company, jobs, on, log = () => {} }) {
       const tools = TOOLS.map(({ name }) => name);
       return answered({ outcome: "ok", version, ...(newest && { newest }), tools, boards: on });
     },
-    async company({ name, id }) {
-      const found = await (name === undefined ? company.byId(id) : company.byName(name));
+    async company({ name, id }, signal) {
+      const found = await (name === undefined ? company.byId(id, signal) : company.byName(name, signal));
       return found.outcome === "refused" ? notDone("refused", TAKES.company) : answered(found);
     },
     async posting({ link }, signal) {
@@ -227,13 +241,17 @@ export function createTools({ version, company, jobs, on, log = () => {} }) {
     async call(name, args, signal) {
       if (!isTool(name)) return notDone("refused", "The helper has no such tool.");
       if (!hasOnly(args, FIELDS[name]) || !FITS[name](args)) return notDone("refused", TAKES[name]);
+      let result;
       try {
-        if (name !== "status") company.refreshNewest(); // Nobody waits for it, and it never rejects.
-        return await run[name](args, signal);
+        result = await run[name](args, signal);
       } catch (error) {
         if (!signal?.aborted) log(noteOn(name, error));
-        return FAILED;
+        result = FAILED;
       }
+      // Only now, because only the lookup knows whether it refuses an id, and then nobody is asked at all.
+      const isLookup = name !== "status" && result.structuredContent.outcome !== "refused";
+      if (isLookup) company.refreshNewest(); // Nobody waits for it, and it never rejects.
+      return result;
     },
   };
 }

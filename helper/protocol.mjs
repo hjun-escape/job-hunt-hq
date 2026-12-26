@@ -24,11 +24,19 @@ export function createProtocol({ tools, version, send, log }) {
   /** The calls under way, by the ids that the app gave them. @type {Map<unknown, AbortController>} */
   const running = new Map();
 
-  /** @param {string | number} id @param {{ result: object } | { error: { code: number, message: string } }} answer */
+  /**
+   * It never throws: nobody could do more about an answer that cannot be sent than to note it.
+   * @param {string | number} id
+   * @param {{ result: object } | { error: { code: number, message: string } }} answer
+   */
   function reply(id, answer) {
-    // JSON allows these two signs as they are, but some programs end a line at them.
-    const line = JSON.stringify({ jsonrpc: "2.0", id, ...answer });
-    send(line.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"));
+    try {
+      // JSON allows these two signs as they are, but some programs end a line at them.
+      const line = JSON.stringify({ jsonrpc: "2.0", id, ...answer });
+      send(line.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"));
+    } catch (error) {
+      log(noteOn("sending an answer", error));
+    }
   }
 
   /** @param {any} params */
@@ -69,7 +77,7 @@ export function createProtocol({ tools, version, send, log }) {
       result = FAILED;
     }
     if (caller.signal.aborted) return;
-    running.delete(id);
+    if (running.get(id) === caller) running.delete(id); // Else its number belongs to a later call, still under way.
     reply(id, { result });
   }
 

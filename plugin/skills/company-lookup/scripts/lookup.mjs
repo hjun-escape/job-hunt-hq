@@ -203,10 +203,10 @@ async function readIndex(store) {
   }
 }
 
-/** A file that may not exist: null when the site has no such file. */
-async function optional(store, path) {
+/** A file that may not exist, asked for by the caller: null when the site has no such file. */
+async function optional(file) {
   try {
-    return await store.get(path);
+    return await file;
   } catch (error) {
     if (error.name === "NotFound") return null;
     throw error;
@@ -380,7 +380,7 @@ function companyOut(lib, meta, file, role, places, among) {
 
 /** The file of one employer, or null when there is none. */
 async function employerFile(store, id, path, used) {
-  const file = await optional(store, path);
+  const file = await optional(store.get(path));
   if (!file) return null;
   // A profiled company has its own file; the others share a file keyed by id.
   const data = path.startsWith("companies/") ? file.data : file.data[id];
@@ -478,7 +478,7 @@ async function who(context, { role, place }) {
   const wantedPlaces = placesFor(lib, meta, place);
   const reverseFiles = new Map();
   for (const country of new Set(wantedPlaces.map((p) => countryOf(p.id)))) {
-    const file = await optional(store, `reverse/${country.toLowerCase()}/${wantedRole.id}.json`);
+    const file = await optional(store.get(`reverse/${country.toLowerCase()}/${wantedRole.id}.json`));
     if (file) used.add(file);
     reverseFiles.set(country, file && file.data);
   }
@@ -589,7 +589,7 @@ export async function answer(asked, options = {}) {
   });
   const used = provenance();
 
-  const metaFile = await optional(store, "meta.json");
+  const metaFile = await optional(store.meta());
   if (!metaFile) throw new Failure(1, "unavailable", `The site has no ${baseUrl}meta.json.`);
   const meta = metaFile.data;
   if (meta.schemaVersion !== 1) {

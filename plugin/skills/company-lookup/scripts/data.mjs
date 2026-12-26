@@ -28,7 +28,10 @@ export class NotFound extends Error {
   name = "NotFound";
 }
 
-/** The file could not be downloaded and there is no saved copy. */
+/**
+ * The file could not be downloaded and there is no saved copy. `cause` is the error of the request. Without one the site
+ * has answered, but not with the file.
+ */
 export class Unavailable extends Error {
   name = "Unavailable";
 }
@@ -42,6 +45,19 @@ export function pathFor(id) {
   if (DOMAIN.test(id)) return `companies/${id}.json`;
   throw new BadId(`Not an employer id or a domain: ${id}`);
 }
+
+/**
+ * Whether this can be the content of a file: a list in the index, and an object everywhere else.
+ * @param {string} path
+ * @param {unknown} data
+ */
+function isContentOf(path, data) {
+  if (path.startsWith("index/")) return Array.isArray(data);
+  return typeof data === "object" && data !== null && !Array.isArray(data);
+}
+
+/** Without its version nobody could tell a new form of meta.json from a wrong answer. @param {any} data */
+const isMeta = (data) => typeof data?.schemaVersion === "number";
 
 /** Where copies are kept. The temporary folder can be shared, so each user gets their own. */
 export function defaultDir() {
@@ -100,11 +116,12 @@ export function createStore({ baseUrl, dir, fetch, now }) {
   }
 
   /**
-   * The saved copy if it is under a day old, else a download, else the old copy marked stale.
+   * The saved copy if it is under a day old, else a download, else the old copy marked stale. A content that is not
+   * accepted is never saved: it would be believed for a day.
    * @param {string} path
-   * @param {(data: unknown) => boolean} accept whether the content is what this path should hold
+   * @param {(data: unknown) => boolean} [accept] whether the content is what this path should hold
    */
-  async function load(path, accept) {
+  async function load(path, accept = (data) => isContentOf(path, data)) {
     const url = baseUrl + path;
     const file = join(copies, path);
     const saved = await readCopy(file);
@@ -112,30 +129,34 @@ export function createStore({ baseUrl, dir, fetch, now }) {
     const age = old ? now() - old.savedAt : NaN;
     if (old && age >= 0 && age < FRESH_MS) return { data: old.data, url, savedAt: old.savedAt, stale: false };
 
+    const failure = `Could not download ${url}`;
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (response.status === 404) throw new NotFound(`No such file: ${url}`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new Unavailable(failure);
       const data = await response.json();
-      if (!accept(data)) throw new Error("Unexpected content");
+      if (!accept(data)) throw new Unavailable(failure);
       const savedAt = now();
       await saveCopy(file, { savedAt, data });
       return { data, url, savedAt, stale: false };
     } catch (error) {
       if (error instanceof NotFound) throw error;
       if (old) return { data: old.data, url, savedAt: old.savedAt, stale: true };
-      throw new Unavailable(`Could not download ${url}`, { cause: error });
+      throw error instanceof Unavailable ? error : new Unavailable(failure, { cause: error });
     }
   }
 
   return {
-    /** @param {string} path a path under the base URL, such as `meta.json` or the result of `pathFor` */
-    get: (path) => load(path, () => true),
+    /** @param {string} path a path under the base URL, such as the result of `pathFor`. For meta.json there is `meta`. */
+    get: (path) => load(path),
+
+    /** What the dataset says of itself. */
+    meta: () => load("meta.json", isMeta),
 
     /** The whole name index. It throws rather than leave a file out, which would read as "no filings". */
     async index() {
       // Every request is left to finish, so none is still writing when the caller gets the error.
-      const results = await Promise.allSettled(INDEX_SHARDS.map((shard) => load(`index/${shard}.json`, Array.isArray)));
+      const results = await Promise.allSettled(INDEX_SHARDS.map((shard) => load(`index/${shard}.json`)));
       const files = results.map((result) => {
         if (result.status === "rejected") throw result.reason;
         return result.value;

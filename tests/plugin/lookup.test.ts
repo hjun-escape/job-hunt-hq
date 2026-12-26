@@ -807,6 +807,15 @@ describe("when the data cannot be read", () => {
     expect(out).toMatchObject({ stale: true, savedAt: new Date(old).toISOString() });
   });
 
+  it("is not kept from the data for a day by one meta.json of the wrong form", async () => {
+    files.set("meta.json", []);
+    const { code, out } = await lookup(["company", "databricks.com"]);
+    expect(code).toBe(1);
+    expect(out.error).toBe("unavailable");
+    files.set("meta.json", META);
+    expect(await ok("company", "databricks.com")).toMatchObject({ stale: false });
+  });
+
   it("tells an old Node what it needs", async () => {
     const pretend = 'Object.defineProperty(process,"versions",{value:{node:"16.20.0"}})';
     const { code, out } = await lookup(["terms"], { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(pretend)}` });

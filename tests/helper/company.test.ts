@@ -2,9 +2,10 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCompany } from "../../helper/company.mjs";
-import type { Web } from "../../helper/web.mjs";
+import { createTools } from "../../helper/tools.mjs";
+import { createWeb, type Web } from "../../helper/web.mjs";
 import * as data from "../../plugin/skills/company-lookup/scripts/data.mjs";
 import * as lookup from "../../plugin/skills/company-lookup/scripts/lookup.mjs";
 
@@ -38,7 +39,10 @@ beforeEach(() => {
   clock = Date.UTC(2026, 11, 25, 12);
   requests = [];
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 const now = () => clock;
 /** The door to the network, without a network. Files that `more` does not name are as in FILES. */
@@ -55,6 +59,25 @@ const webWith = (more: Files): Web => async (url) => {
 const companyWith = (more: Files = {}, options: Partial<Parameters<typeof createCompany>[0]> = {}) =>
   createCompany({ lookup, data, web: webWith(more), now, dir: mkdtempSync(join(tmp, "copies-")), ...options });
 const REFUSED_CONNECTIONS = Object.fromEntries(Object.keys(FILES).map((path) => [path, null]));
+/** A request that is over only when its signal says so. */
+const never: Web = (_, init) =>
+  new Promise((_resolve, reject) => {
+    const { signal } = init!;
+    if (signal!.aborted) reject(signal!.reason);
+    signal!.addEventListener("abort", () => reject(signal!.reason));
+  });
+/** The time limits of this length, to be ended by hand. All others are real. */
+function limitsOf(length: number) {
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  const limits: AbortController[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    if (ms !== length) return real(ms);
+    limits.push(new AbortController());
+    return limits.at(-1)!.signal;
+  });
+  return limits;
+}
+const unsure = (why: string) => ({ outcome: "could-not-check", why });
 
 /** The lookup's own words for its command line and for the plugin. The person who asks the helper has neither. */
 const WORDS_OF_THE_PLUGIN = /\bfind\b|plugin|headline|lookup\.mjs|usage/i;
@@ -112,10 +135,110 @@ describe("a name", () => {
       }
     };
     const company = companyWith({}, { lookup: { ...lookup, answer } });
-    const found = await Promise.all(["a", "databricks", "c"].map((name) => company.byName(name)));
+    const found = await Promise.allSettled(["a", "databricks", "c"].map((name) => company.byName(name)));
     expect(most).toBe(1);
-    expect(found.map((each) => each.outcome)).toEqual(["could-not-check", "found", "found"]);
+    expect(found).toMatchObject([
+      { status: "rejected", reason: { message: "this one fails" } },
+      { value: { outcome: "found" } },
+      { value: { outcome: "found" } },
+    ]);
   });
+});
+
+describe("a name in line", () => {
+  /** The lookup with the names that it was really asked for, in order. No two may be under way at the same time. */
+  function listening() {
+    const started: string[] = [];
+    let isBusy = false;
+    const answer: typeof lookup.answer = async (...args) => {
+      expect(isBusy).toBe(false);
+      isBusy = true;
+      started.push(args[0].words[0]);
+      return lookup.answer(...args).finally(() => (isBusy = false));
+    };
+    return { started, lookup: { ...lookup, answer } };
+  }
+
+  it("starts at once when everybody before it has given up, also on a network that hangs", async () => {
+    let hangs = true;
+    const answers = webWith({});
+    const web: Web = (url, init) => (hangs ? (requests.push(url), never(url, init)) : answers(url, init));
+    const { started, lookup: heard } = listening();
+    const company = companyWith({}, { web, lookup: heard });
+    const names = ["Oakline", "Fernway", "Tidewater", "Sable Media", "Clover Legal", "Noru Bank", "Sample Bank"];
+    const callers = names.map(() => new AbortController());
+    const before = Promise.allSettled(names.map((name, i) => company.byName(name, callers[i].signal)));
+    const last = company.byName("databricks", new AbortController().signal);
+    await vi.waitFor(() => expect(requests).toEqual([`${DATASET}meta.json`]), 10_000);
+    hangs = false;
+    for (const caller of callers) caller.abort();
+    // Before the 20 seconds of the hanging request are over: see the limit of this test.
+    expect(await last).toMatchObject({ outcome: "found", candidates: [{ id: "databricks.com" }] });
+    expect(started).toEqual(["Oakline", "databricks"]);
+    expect(await before).toEqual(callers.map((caller) => ({ status: "rejected", reason: caller.signal.reason })));
+  }, 15_000);
+
+  it("is told after 90 seconds that there was no time, and is never searched for", async () => {
+    const waits = limitsOf(90_000);
+    let hangs = true;
+    const answers = webWith({});
+    const web: Web = (url, init) => (hangs ? never(url, init) : answers(url, init));
+    const { started, lookup: heard } = listening();
+    const company = companyWith({}, { web, lookup: heard });
+    const caller = new AbortController();
+    const first = company.byName("Oakline", caller.signal);
+    const second = company.byName("Fernway");
+    const third = company.byName("databricks");
+    await vi.waitFor(() => expect(started).toEqual(["Oakline"]), 10_000);
+    expect(waits).toHaveLength(3);
+    waits[1].abort();
+    expect(await second).toEqual(unsure("no-time")); // while the first one still hangs
+    hangs = false;
+    caller.abort();
+    await expect(first).rejects.toBe(caller.signal.reason);
+    expect(await third).toMatchObject({ outcome: "found" });
+    expect(started).toEqual(["Oakline", "databricks"]);
+  }, 15_000);
+
+  it("is searched for to its end once its turn has come, however long that takes", async () => {
+    const waits = limitsOf(90_000);
+    const answers = webWith({});
+    const web: Web = async (url, init) => {
+      waits[0].abort();
+      return answers(url, init);
+    };
+    expect(await companyWith({}, { web }).byName("databricks")).toMatchObject({ outcome: "found" });
+  });
+});
+
+describe("a caller who gives up", () => {
+  const ways: [string, (company: ReturnType<typeof createCompany>, signal: AbortSignal) => Promise<unknown>][] = [
+    ["a name", (company, signal) => company.byName("databricks", signal)],
+    ["an id", (company, signal) => company.byId("databricks.com", signal)],
+  ];
+
+  it.each(ways)("ends the requests for %s", async (_, ask) => {
+    const caller = new AbortController();
+    const web: Web = (url, init) => (requests.push(url), never(url, init));
+    const asked = ask(companyWith({}, { web }), caller.signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(1), 10_000);
+    caller.abort();
+    await expect(asked).rejects.toBe(caller.signal.reason);
+  }, 15_000);
+
+  it.each(ways)("before the start causes no request for %s", async (_, ask) => {
+    const signal = AbortSignal.abort();
+    await expect(ask(companyWith(), signal)).rejects.toBe(signal.reason);
+    expect(requests).toEqual([]);
+  });
+
+  it.each(ways)("does not take away the time limit of each request for %s", async (_, ask) => {
+    const limits = limitsOf(20_000);
+    const asked = ask(companyWith({}, { web: never }), new AbortController().signal);
+    await vi.waitFor(() => expect(limits).toHaveLength(1), 10_000);
+    limits[0].abort(new DOMException("x", "TimeoutError"));
+    expect(await asked).toEqual(unsure("no-answer"));
+  }, 15_000);
 });
 
 describe("an id", () => {
@@ -152,17 +275,34 @@ describe("both", () => {
   ];
 
   it("say when the data could not be reached", async () => {
-    const unsure = { outcome: "could-not-check", why: "no-answer" };
-    expect(await says(companyWith(REFUSED_CONNECTIONS))).toEqual([unsure, unsure]);
-    expect(await says(companyWith({ "meta.json": 404 }))).toEqual([unsure, unsure]);
-    expect(await says(companyWith({ "meta.json": { schemaVersion: 1 } }))).toEqual([unsure, unsure]);
-    for (const missing of [404, null]) {
-      expect(await companyWith({ "index/Q.json": missing }).byName("databricks")).toEqual(unsure);
+    const both = [unsure("no-answer"), unsure("no-answer")];
+    expect(await says(companyWith(REFUSED_CONNECTIONS))).toEqual(both);
+    for (const answer of [404, 500, [], {}, "a page", null]) {
+      expect(await says(companyWith({ "meta.json": answer }))).toEqual(both);
+    }
+    for (const answer of [404, 500, {}, null]) {
+      expect(await companyWith({ "index/Q.json": answer }).byName("databricks")).toEqual(unsure("no-answer"));
     }
   });
 
+  it.each<[string, Web]>([
+    ["a connection that breaks off", async () => new Response(new ReadableStream({ pull: (body) => body.error(new TypeError("terminated")) }))],
+    ["a request that takes too long", async () => Promise.reject(new DOMException("x", "TimeoutError"))],
+    ["a page in place of a file", async () => new Response("<html>Sign in</html>")],
+  ])("take %s for no answer", async (_, web) => {
+    expect(await says(companyWith({}, { web }))).toEqual([unsure("no-answer"), unsure("no-answer")]);
+  });
+
+  it("are not kept from the data for a day by one wrong answer", async () => {
+    const dir = join(tmp, "one");
+    expect(await says(companyWith({ "meta.json": [] }, { dir }))).toEqual([unsure("no-answer"), unsure("no-answer")]);
+    expect(await says(companyWith({}, { dir }))).toMatchObject([{ outcome: "found", stale: false }, { outcome: "found", stale: false }]);
+    clock += 48 * HOUR;
+    expect(await says(companyWith({ "meta.json": [] }, { dir }))).toMatchObject([{ outcome: "found", stale: true }, { outcome: "found", stale: true }]);
+  });
+
   it("say when the data has a new form", async () => {
-    const tooOld = { outcome: "could-not-check", why: "helper-too-old" };
+    const tooOld = unsure("helper-too-old");
     expect(await says(companyWith({ "meta.json": { ...META, schemaVersion: 2 } }))).toEqual([tooOld, tooOld]);
   });
 
@@ -178,9 +318,115 @@ describe("both", () => {
     const used: string[] = [];
     const defaultDir = () => (used.push("made"), join(tmp, "default"));
     const company = createCompany({ lookup, data: { ...data, defaultDir }, web: webWith({}), now });
+    expect(await company.newest()).toBeUndefined(); // This is what status asks.
     expect(used).toEqual([]);
     expect(await company.byId("databricks.com")).toMatchObject({ outcome: "found" });
     expect(used).toEqual(["made"]);
+  });
+});
+
+describe("a fault of the helper itself", () => {
+  let logged: string[];
+  /** Every look for the newest version. The tools wait for none, but a test must not end before its own are over. */
+  let looks: Promise<void>[];
+  beforeEach(() => void ([logged, looks] = [[], []]));
+  afterEach(async () => void (await Promise.all(looks)));
+  const refreshing = (company: ReturnType<typeof createCompany>) => () => {
+    looks.push(company.refreshNewest());
+    return looks.at(-1)!;
+  };
+  const toolsOn = (company: ReturnType<typeof createCompany>) =>
+    createTools({
+      version: "0.1.0",
+      company: { ...company, refreshNewest: refreshing(company) },
+      jobs: {} as any,
+      on: { ashby: true, greenhouse: true, lever: true },
+      log: (line) => logged.push(line),
+    });
+
+  const door = createWeb({ version: "0.1.0", now, fetch: async () => Promise.reject(new Error("This is never asked.")) });
+  /** What goes wrong at the first request, and the note on it. */
+  const FAULTS: [string, Web, RegExp][] = [
+    ["an address that the door refuses", (_, init) => door("https://oakline.example/", init), /^company failed: NotAllowed at web\.mjs:\d+$/],
+    [
+      "a clock that is called without its object",
+      async () => {
+        const { now } = performance;
+        return new Response(String(now()));
+      },
+      /^company failed: TypeError at /,
+    ],
+    ["a slip in the code", async () => Promise.reject(new TypeError("x is not a function")), /^company failed: TypeError at /],
+  ];
+
+  const FAILED = { isError: true, structuredContent: { outcome: "failed" } };
+
+  it.each(FAULTS)("is an answer of its own and one note, for a name and for an id: %s", async (_, web, note) => {
+    for (const args of [{ name: "Oakline" }, { id: "databricks.com" }]) {
+      logged = [];
+      expect(await toolsOn(companyWith({}, { web })).call("company", args)).toMatchObject(FAILED);
+      expect(logged).toEqual([expect.stringMatching(note)]);
+    }
+  });
+
+  it.each(FAULTS)("does not hold up the next name in line: %s", async (_, broken, note) => {
+    let isFirst = true;
+    const works = webWith({});
+    const web: Web = (url, init) => {
+      if (!isFirst) return works(url, init);
+      isFirst = false;
+      return broken(url, init);
+    };
+    const tools = toolsOn(companyWith({}, { web }));
+    const results = await Promise.all(["Oakline", "databricks"].map((name) => tools.call("company", { name })));
+    expect(results).toMatchObject([FAILED, { structuredContent: { outcome: "found" } }]);
+    expect(logged).toEqual([expect.stringMatching(note)]);
+  });
+
+  it("is one too when the lookup throws it", async () => {
+    const answer: typeof lookup.answer = async (...args) => {
+      if (args[0].words[0] === "databricks") return lookup.answer(...args);
+      throw new TypeError("x is undefined");
+    };
+    const tools = toolsOn(companyWith({}, { lookup: { ...lookup, answer } }));
+    const asked = [{ name: "Oakline" }, { id: "oakline.example" }, { name: "databricks" }];
+    const results = await Promise.all(asked.map((args) => tools.call("company", args)));
+    expect(results.map((result) => result.structuredContent.outcome)).toEqual(["failed", "failed", "found"]);
+    expect(logged).toEqual(Array(2).fill(expect.stringMatching(/^company failed: TypeError at /)));
+  });
+
+  it("is one too in one of the many files of a search", async () => {
+    const works = webWith({});
+    const web: Web = async (url, init) => {
+      if (url.endsWith("/Q.json")) throw new RangeError("Maximum call stack size exceeded");
+      return works(url, init);
+    };
+    expect(await toolsOn(companyWith({}, { web })).call("company", { name: "databricks" })).toMatchObject({
+      structuredContent: { outcome: "failed" },
+    });
+    expect(logged).toEqual([expect.stringMatching(/^company failed: RangeError at /)]);
+  });
+
+  it("is what a data file reads as that has the right form and lacks its parts", async () => {
+    await expect(companyWith({ "meta.json": { schemaVersion: 1 } }).byName("databricks")).rejects.toThrow(TypeError);
+  });
+
+  it("is not what a broken connection or a caller who gave up is", async () => {
+    const { signal } = new AbortController();
+    const cut = toolsOn(companyWith(REFUSED_CONNECTIONS));
+    for (const args of [{ name: "databricks" }, { id: "databricks.com" }]) {
+      expect((await cut.call("company", args, signal)).structuredContent).toEqual(unsure("no-answer"));
+      await toolsOn(companyWith()).call("company", args, AbortSignal.abort());
+    }
+    expect(logged).toEqual([]);
+  });
+
+  it("is not an id of no known form, for which nobody is asked", async () => {
+    const result = await toolsOn(companyWith()).call("company", { id: ".." });
+    expect(result.structuredContent).toEqual({ outcome: "refused" });
+    expect(looks).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(logged).toEqual([]);
   });
 });
 
@@ -199,13 +445,18 @@ describe("the newest version", () => {
     await companyWith({}, { dir }).refreshNewest();
     const readAt = new Date(clock).toISOString();
     clock += 48 * HOUR;
+    const next = companyWith({}, { dir });
+    expect(await next.newest()).toBeUndefined(); // No lookup has run in this one.
+    await next.byId("databricks.com");
     requests = [];
-    expect(await companyWith({}, { dir }).newest()).toEqual({ version: "0.2.0", readAt });
+    expect(await next.newest()).toEqual({ version: "0.2.0", readAt });
     expect(requests).toEqual([]);
   });
 
   it.each([
     [{ version: "9; rm" }],
+    [{ version: "v1.0.0" }],
+    [{ version: "rm 1.0.0" }],
     [{ version: "1.0" }],
     [{ version: "1.0.0\n" }],
     [{ version: 1 }],

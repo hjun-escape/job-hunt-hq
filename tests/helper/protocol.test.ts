@@ -12,10 +12,12 @@ let got: unknown[][];
 let signals: AbortSignal[];
 /** What a call gives. `null` stands for one that ends only when its caller gives up. */
 let answers: object | null | Error;
+/** Whether what the app reads from is closed. */
+let isClosed: boolean;
 let protocol: ReturnType<typeof createProtocol>;
 
 beforeEach(() => {
-  [raw, sent, logged, got, signals, answers] = [[], [], [], [], [], { outcome: "ok" }];
+  [raw, sent, logged, got, signals, answers, isClosed] = [[], [], [], [], [], { outcome: "ok" }, false];
   const call = async (name: any, args: any, signal: AbortSignal): Promise<any> => {
     got.push([name, args]);
     signals.push(signal);
@@ -29,6 +31,7 @@ beforeEach(() => {
     tools: { call } as any,
     version: "0.1.0",
     send: (line) => {
+      if (isClosed) throw new Error("https://jobs.lever.co/OakLine could not be written");
       raw.push(line);
       sent.push(JSON.parse(line));
     },
@@ -131,6 +134,13 @@ describe("what comes in", () => {
     expect(logged[0]).not.toMatch(/link|lever|OakLine/i);
   });
 
+  it("throws at nobody when the answer to it cannot be sent", () => {
+    isClosed = true;
+    for (const method of ["ping", "tools/list", "resources/list"]) receive(message({ id: 1, method }));
+    expect(raw).toEqual([]);
+    expect(logged).toHaveLength(3);
+  });
+
   it("with an unknown method is refused by the protocol", () => {
     for (const method of ["resources/list", "constructor", "__proto__"]) {
       receive(message({ id: 1, method }));
@@ -168,6 +178,31 @@ describe("a call", () => {
     expect(logged).toHaveLength(1);
   });
 
+  it.each([
+    ["the way out is closed", () => (isClosed = true)],
+    ["it cannot be written as JSON", () => (answers = { count: 5n })],
+  ])("leaves a note when its answer cannot be sent, because %s", async (_, breaks) => {
+    const uncaught: unknown[] = [];
+    const listen = (reason: unknown) => uncaught.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      breaks();
+      receive(call(1, "posting"));
+      await settled();
+      await settled(); // Node reports a rejection that nobody has caught by then.
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
+    expect(uncaught).toEqual([]);
+    expect(raw).toEqual([]);
+    expect(logged).toEqual([expect.stringMatching(/^\S.* failed: \w+ at \S.*$/)]);
+    expect(logged[0]).not.toContain("lever");
+    [isClosed, answers] = [false, { outcome: "ok" }];
+    receive(call(1, "posting"));
+    await settled();
+    expect(sent).toMatchObject([{ id: 1, result: { structuredContent: { outcome: "ok" } } }]);
+  });
+
   it("does not hold up a ping, and is not answered once its caller gave up", async () => {
     answers = null;
     receive(call(1, "still_open"));
@@ -197,6 +232,18 @@ describe("a call", () => {
     await settled();
     receive(cancel(1));
     expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+  });
+
+  it("can still be given up when it has the number of one that was under way and is over", async () => {
+    receive(call(1, "status"));
+    answers = null;
+    receive(call(1, "still_open"));
+    await settled();
+    expect(sent).toHaveLength(1);
+    receive(cancel(1));
+    await settled();
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, true]);
+    expect(sent).toHaveLength(1);
   });
 
   it.each([1, 2, "1", undefined, null, {}])("is not disturbed by a cancel of another one or of one that is over: %j", async (id) => {

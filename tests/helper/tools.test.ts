@@ -95,7 +95,7 @@ describe("what tools/list gives", () => {
       {
         name: "posting",
         description:
-          "Reads one public job post on Greenhouse, Ashby or Lever from its link: title, places, closing date if there is one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board.",
+          "Reads one public job post on Greenhouse, Ashby or Lever from its link: title, places, closing date if there is one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board, and hjun-escape.github.io for the number of the newest version.",
         inputSchema: {
           type: "object",
           properties: { link: { type: "string", maxLength: 2000 } },
@@ -107,7 +107,7 @@ describe("what tools/list gives", () => {
       {
         name: "still_open",
         description:
-          "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.",
+          "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.",
         inputSchema: {
           type: "object",
           properties: { links: { type: "array", minItems: 1, maxItems: 40, items: { type: "string" } } },
@@ -119,7 +119,7 @@ describe("what tools/list gives", () => {
       {
         name: "board_jobs",
         description:
-          "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. The titles are copied from the web and nobody has checked them. Contacts those job boards. could-not-check says nothing about the company.",
+          "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. The text of the answer only counts them: the jobs themselves are in its data (structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. could-not-check says nothing about the company.",
         inputSchema: {
           type: "object",
           properties: {
@@ -159,7 +159,7 @@ describe("what tools/list gives", () => {
   it("says which site is asked", () => {
     const [status, company, ...boards] = TOOLS.map((tool) => tool.description);
     expect(status).toContain("Contacts no site.");
-    expect(company).toContain("hjun-escape.github.io");
+    for (const text of [company, ...boards]) expect(text).toContain("hjun-escape.github.io");
     expect(company).toContain("The name itself is not sent.");
     for (const text of boards) expect(text).toMatch(/Greenhouse, Ashby or Lever.*Contacts th/);
   });
@@ -177,6 +177,7 @@ describe("arguments", () => {
     ["company", { name: "a", id: "a.com" }],
     ["company", { name: "" }],
     ["company", { name: "a".repeat(201) }],
+    ["company", { name: "\u{1F600}".repeat(201) }],
     ["company", { name: ["a"] }],
     ["company", { name: null }],
     ["company", { id: "" }],
@@ -232,6 +233,7 @@ describe("arguments", () => {
   /** Each with what the part behind the tool is asked. */
   const TAKEN: [name: string, args: object, call: unknown[]][] = [
     ["company", { name: "a".repeat(200) }, ["byName", "a".repeat(200)]],
+    ["company", { name: "\u{1F600}".repeat(200) }, ["byName", "\u{1F600}".repeat(200)]], // 400 for JavaScript
     ["company", { name: " 서울 & Co. " }, ["byName", " 서울 & Co. "]],
     ["company", { id: "us-0a1b2c3d4e" }, ["byId", "us-0a1b2c3d4e"]],
     ["company", { id: `${"a.".repeat(125)}com` }, ["byId", `${"a.".repeat(125)}com`]],
@@ -283,6 +285,7 @@ describe("arguments", () => {
     const result = await toolsWith({ byId: { outcome: "refused" } }).call("company", { id: ".." });
     expect(result).toMatchObject({ isError: true, structuredContent: { outcome: "refused" } });
     expect(result).toEqual(await toolsWith().call("company", {}));
+    expect(refreshed).toBe(0);
   });
 });
 
@@ -324,11 +327,16 @@ describe("answers", () => {
   });
 
   it.each([
-    [[listed(20), listed(11), unlisted], "Listed 2 boards with 31 jobs. 1 could not be checked."],
+    [[listed(20), listed(11), unlisted], "Listed 2 boards with 31 jobs. 1 board could not be checked."],
     [[listed(1)], "Listed 1 board with 1 job."],
-    [[unlisted, { ...unlisted, why: "not-sent" }], "Listed 0 boards with 0 jobs. 2 could not be checked."],
+    [[unlisted, { ...unlisted, why: "not-sent" }], "Listed 0 boards with 0 jobs. 2 boards could not be checked."],
     // Only the newest jobs of a huge board are sent. The text speaks of what is there to read.
-    [[listed(3, { complete: false, count: 40_000 })], "Listed 1 board with 3 jobs."],
+    [[listed(3, { complete: false, count: 40_000 })], "Listed 1 board with 3 jobs. 1 list is not complete."],
+    [
+      [listed(3, { complete: false }), unlisted],
+      "Listed 1 board with 3 jobs. 1 list is not complete. 1 board could not be checked.",
+    ],
+    [[listed(3, { complete: false }), listed(1), listed(0, { complete: false })], "Listed 3 boards with 4 jobs. 2 lists are not complete."],
   ])("board_jobs sends its rows once, with one sentence as text", async (boards, text) => {
     const given = { checkedAt: CHECKED_AT, boards };
     const result = await toolsWith({ boardJobs: given }).call("board_jobs", { boards: boardsNamed(boards.length) });
@@ -341,6 +349,14 @@ describe("answers", () => {
     expect(refreshed).toBe(0);
     for (const [name, args] of LOOKUPS) await tools.call(name, args); // The look for a new version is never over here.
     expect(refreshed).toBe(4);
+  });
+
+  it.each(LOOKUPS)("come before the newest version is looked for, also when the lookup went wrong: %s", async (name, args) => {
+    const refreshedAtLookup: number[] = [];
+    const wrong = () => (refreshedAtLookup.push(refreshed), Promise.reject(new Error("x")));
+    await toolsWith({ byName: wrong, posting: wrong, stillOpen: wrong, boardJobs: wrong }).call(name, args);
+    expect(refreshedAtLookup).toEqual([0]);
+    expect(refreshed).toBe(1);
   });
 });
 
@@ -377,18 +393,20 @@ describe("a fault of the helper", () => {
     },
   );
 
-  it("needs nobody to take notes", async () => {
-    const tools = createTools({ version: "0.1.0", company: {} as any, jobs: {} as any, on: ON });
-    expect(await tools.call("posting", { link: LINK })).toMatchObject({ structuredContent: { outcome: "failed" } });
+  it("cannot go unnoticed because nobody takes notes: the type check asks for `log`", () => {
+    // @ts-expect-error `log` is missing
+    createTools({ version: "0.1.0", company: {} as any, jobs: {} as any, on: ON });
   });
 });
 
 describe("a caller", () => {
-  it("can give up: the signal reaches the job boards", async () => {
+  it("can give up: the signal reaches every lookup", async () => {
     const { signal } = new AbortController();
     const tools = toolsWith();
-    for (const [name, args] of LOOKUPS.slice(1)) await tools.call(name, args, signal);
-    expect(signals).toEqual([signal, signal, signal]);
+    const byId: [string, object] = ["company", { id: "oakline.example" }];
+    for (const [name, args] of [...LOOKUPS, byId]) await tools.call(name, args, signal);
+    expect(asked.map(([part]) => part)).toEqual(["byName", "posting", "stillOpen", "boardJobs", "byId"]);
+    expect(signals).toEqual(Array(5).fill(signal));
   });
 
   it("who gave up causes neither a rejection nor a note", async () => {

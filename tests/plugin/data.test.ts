@@ -195,6 +195,70 @@ describe("get", () => {
   });
 });
 
+describe("an answer of the wrong form", () => {
+  const PATHS = ["companies/oakline.example.json", "employers/us/6c9.json", "helper.json"];
+  const NO_OBJECTS = [[], [{ v: 1 }], "Sign in", "", 5, true, null];
+
+  /** What the store does with an answer that it must not believe, at a path whose right answer is `right`. */
+  async function isRefused(get: (from: ReturnType<typeof store>) => Promise<unknown>, wrong: unknown, right: unknown) {
+    await expect(get(store(serve(wrong)))).rejects.toBeInstanceOf(Unavailable);
+    expect(await files(tmp)).toEqual([]);
+    // The next one asks again, on the same day.
+    await expect(get(store(serve(right)))).resolves.toMatchObject({ data: right, savedAt: T0, stale: false });
+    time = T0 + 25 * HOUR;
+    await expect(get(store(serve(wrong)))).resolves.toMatchObject({ data: right, savedAt: T0, stale: true });
+    // A version of this store that believed everything has saved such an answer.
+    const [saved] = await files(dir);
+    await writeFile(saved, JSON.stringify({ savedAt: time, data: wrong }));
+    await expect(get(store(serve(right)))).resolves.toMatchObject({ data: right, savedAt: time, stale: false });
+  }
+
+  it.each(NO_OBJECTS.map((wrong) => [wrong]))("is neither given nor saved when it is no object: %j", async (wrong) => {
+    for (const path of PATHS) {
+      time = T0;
+      await isRefused((from) => from.get(path), wrong, { v: 1 });
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it.each([...NO_OBJECTS, {}, { v: 1 }, { schemaVersion: "1" }, { schemaVersion: null }, { schemaVersion: [1] }].map((wrong) => [wrong]))(
+    "is neither given nor saved as meta.json when it does not say its version: %j",
+    async (wrong) => {
+      await isRefused((from) => from.meta(), wrong, { schemaVersion: 1 });
+    },
+  );
+
+  it.each([[{}], [{ message: "moved" }], ["x"], [null]])("is neither given nor saved as a part of the index: %j", async (wrong) => {
+    await isRefused((from) => from.get("index/Q.json"), wrong, [{ id: "a" }]);
+  });
+
+  it("is told from a request that failed: only that one has a cause", async () => {
+    const failure = async (fetch: () => Promise<Response>) => store(fetch).get("helper.json").catch((error) => error);
+    const cause = new TypeError("fetch failed");
+    expect(await failure(async () => Promise.reject(cause))).toHaveProperty("cause", cause);
+    expect((await failure(async () => new Response("<html>"))).cause).toBeInstanceOf(SyntaxError);
+    for (const answer of [json([]), new Response("{}", { status: 500 })]) {
+      const error = await failure(async () => answer);
+      expect(error).toMatchObject({ name: "Unavailable", message: `Could not download ${BASE}helper.json` });
+      expect(error).not.toHaveProperty("cause");
+    }
+  });
+});
+
+describe("meta", () => {
+  it("gives meta.json as get does, also one of a newer form", async () => {
+    const fetch = serve({ schemaVersion: 2 });
+    const file = { data: { schemaVersion: 2 }, url: `${BASE}meta.json`, savedAt: T0, stale: false };
+    await expect(store(fetch).meta()).resolves.toEqual(file);
+    await expect(store(offline()).meta()).resolves.toEqual(file);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${BASE}meta.json`]);
+  });
+
+  it("throws NotFound on a 404", async () => {
+    await expect(store(async () => new Response("", { status: 404 })).meta()).rejects.toBeInstanceOf(NotFound);
+  });
+});
+
 describe("an unusable folder", () => {
   it("still answers when the folder is a file", async () => {
     await writeFile(dir, "not a folder");

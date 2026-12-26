@@ -4,6 +4,9 @@
 // The lookup's own words are for its command line and for the plugin. A person who asks the helper has neither, so its
 // messages stay here and only a word for each goes out.
 
+import { LIMITS } from "./jobs.mjs";
+import { isOfNetwork } from "./web.mjs";
+
 /** @import { Web } from "./web.mjs" */
 // The types are comments only: a built helper holds these two files in company/.
 /** @typedef {Pick<typeof import("../plugin/skills/company-lookup/scripts/lookup.mjs"), "answer" | "failureOf">} Lookup */
@@ -14,17 +17,22 @@
 const DATASET = "https://hjun-escape.github.io/job-hunt-hq/data/v1/";
 const HOUR_MS = 60 * 60 * 1000;
 
+/** `no-time` means that the search waited too long for its turn and was never made. */
+/** @typedef {"no-answer" | "no-file" | "helper-too-old" | "no-time"} Why */
 /**
- * What an error word of the lookup means here. Every other one is "no-answer". An id comes from a match that the
- * helper has shown, so a missing file means that the saved copies are out of step, and never that there is no record.
- * @type {Map<string, "no-file" | "helper-too-old">}
+ * What an error word of the lookup means here. Every other one but `usage` is a fault of the helper. An id comes from a
+ * match that the helper has shown, so a missing file means that the saved copies are out of step, and never that there
+ * is no record.
+ * @type {Map<string, Why>}
  */
 const WHY = new Map([
+  ["unavailable", "no-answer"],
   ["not-found", "no-file"],
   ["update-plugin", "helper-too-old"],
 ]);
 
 /**
+ * `byName` and `byId` reject when the caller gives up, and when the helper itself is at fault: see `whyNot`.
  * @param {object} options
  * @param {Lookup} options.lookup handed in, because its place is another one in a built helper
  * @param {Data} options.data
@@ -33,8 +41,10 @@ const WHY = new Map([
  * @param {string} [options.dir] where copies are kept, for tests
  */
 export function createCompany({ lookup, data, web, now, dir }) {
-  /** The usual folder is made when it is asked for. So nobody asks before there is something to read or to keep. */
-  const folder = () => dir ?? data.defaultDir();
+  /** Where copies are kept, once a lookup has run in this process. @type {string | undefined} */
+  let usedFolder;
+  /** The usual folder is made when it is asked for. So only a lookup asks. */
+  const folder = () => (usedFolder ??= dir ?? data.defaultDir());
   /** Resolves when the last search in line is over. @type {Promise<unknown>} */
   let line = Promise.resolve();
   /** When the newest version was last looked for. */
@@ -44,35 +54,72 @@ export function createCompany({ lookup, data, web, now, dir }) {
    * @param {"find" | "company"} command
    * @param {string} word
    * @param {(found: any) => object} read
+   * @param {AbortSignal} [signal] the caller's. It ends the requests, and with them the lookup.
    * @returns {Promise<any>}
    */
-  async function ask(command, word, read) {
+  async function ask(command, word, read, signal) {
+    signal?.throwIfAborted();
+    /** @type {Web} */
+    const fetch = (url, init) => web(url, { ...init, signal: eitherOf(signal, init?.signal) });
     try {
-      const found = await lookup.answer({ command, words: [word] }, { baseUrl: DATASET, fetch: web, dir: folder(), now });
+      const found = await lookup.answer({ command, words: [word] }, { baseUrl: DATASET, fetch, dir: folder(), now });
       const { builtAt, savedAt, stale, sources } = found;
       return { ...read(found), builtAt, savedAt, stale, sources };
     } catch (error) {
-      const word = lookup.failureOf(error).body.error;
-      return word === "usage" ? { outcome: "refused" } : { outcome: "could-not-check", why: WHY.get(word) ?? "no-answer" };
+      signal?.throwIfAborted();
+      return whyNot(error);
     }
   }
 
-  /** Where the file with the newest version is read. @param {Web} fetch */
-  const store = (fetch) => data.createStore({ baseUrl: DATASET, dir: folder(), fetch, now });
+  /**
+   * What an error of the lookup says to the caller. A fault of the helper is thrown on: called "no-answer", it would have
+   * people try again for ever.
+   * @param {any} error
+   */
+  function whyNot(error) {
+    const word = lookup.failureOf(error).body.error;
+    if (word === "usage") return { outcome: "refused" };
+    const why = WHY.get(word);
+    if (!why) throw error;
+    // The store takes whatever ends a request for a site that cannot be reached, and keeps the error in `cause`.
+    if (error.cause !== undefined && !isOfNetwork(error.cause)) throw error.cause;
+    return unsure(why);
+  }
+
+  /**
+   * Starts a search when all before it are over, because each needs about 260 MB. One that has waited as long as a whole
+   * call of the other lookups may take is told so at once, and is skipped when its turn comes.
+   * @param {() => Promise<any>} search it ends at once when its caller has given up
+   * @returns {Promise<any>}
+   */
+  function inLine(search) {
+    const timeUp = AbortSignal.timeout(LIMITS.totalMs);
+    let isWaiting = true;
+    const noTime = new Promise((resolve) => {
+      timeUp.addEventListener("abort", () => isWaiting && resolve(unsure("no-time")), { once: true });
+    });
+    const found = line.then(() => {
+      if (timeUp.aborted) return unsure("no-time");
+      isWaiting = false;
+      return search();
+    });
+    line = found.catch(() => {}); // The next one starts all the same.
+    return Promise.race([found, noTime]);
+  }
+
+  /** Where the file with the newest version is read. @param {string} dir @param {Web} fetch */
+  const store = (dir, fetch) => data.createStore({ baseUrl: DATASET, dir, fetch, now });
 
   return {
     /**
-     * The employers that this can be the name of. One search at a time, because each needs about 260 MB.
+     * The employers that this can be the name of. One search at a time.
      * @param {string} name
+     * @param {AbortSignal} [signal]
      */
-    byName(name) {
-      const found = line.then(() => ask("find", name, candidatesIn));
-      line = found; // It never rejects: see `ask`.
-      return found;
-    },
+    byName: (name, signal) => inLine(() => ask("find", name, candidatesIn, signal)),
 
-    /** The record of one employer, by the id of a candidate. @param {string} id */
-    byId: (id) => ask("company", id, recordIn),
+    /** The record of one employer, by the id of a candidate. @param {string} id @param {AbortSignal} [signal] */
+    byId: (id, signal) => ask("company", id, recordIn, signal),
 
     /**
      * Reads the newest version from the site, if its copy is over a day old. Whatever comes of it, the next look is an
@@ -84,17 +131,21 @@ export function createCompany({ lookup, data, web, now, dir }) {
       if (passed >= 0 && passed < HOUR_MS) return; // Below zero the clock was set back.
       lookedAt = now();
       try {
-        await store(web).get("helper.json");
+        await store(folder(), web).get("helper.json");
       } catch {
         // Nobody asked for it. `newest` goes on with the copy that it has.
       }
     },
 
-    /** The newest version, if a lookup has read it. It asks nobody. @returns {Promise<Newest | undefined>} */
+    /**
+     * The newest version, if a lookup has run in this process and a copy is there. It asks nobody and makes no folder.
+     * @returns {Promise<Newest | undefined>}
+     */
     async newest() {
+      if (usedFolder === undefined) return undefined;
       const nobody = () => Promise.reject(new Error("Only a saved copy counts."));
       try {
-        const { data: file, savedAt } = await store(nobody).get("helper.json");
+        const { data: file, savedAt } = await store(usedFolder, nobody).get("helper.json");
         const version = file?.version;
         if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) return undefined;
         return { version, readAt: new Date(savedAt).toISOString() };
@@ -104,6 +155,12 @@ export function createCompany({ lookup, data, web, now, dir }) {
     },
   };
 }
+
+/** @param {Why} why */
+const unsure = (why) => ({ outcome: "could-not-check", why });
+
+/** A signal that ends with the first of the two. @param {AbortSignal} [one] @param {AbortSignal} [other] */
+const eitherOf = (one, other) => (one && other ? AbortSignal.any([one, other]) : (one ?? other));
 
 /** What a search has found. The lookup's `headline` is left out: it is only for sorting. @param {any} found */
 function candidatesIn({ matches, moreMatches, note }) {

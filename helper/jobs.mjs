@@ -8,7 +8,7 @@
 import { setImmediate as nextRound } from "node:timers/promises";
 import { boardJobsUrl, boardUrl, jobUrl, readLink, sameBoard } from "./boards.mjs";
 import { idOf, isListed, jobsIn, readList, readPost } from "./read.mjs";
-import { readJson, TooBig } from "./web.mjs";
+import { isOfNetwork, readJson, TooBig } from "./web.mjs";
 
 /** @import { JobLink, LinkProblem, NamedBoard, Site } from "./boards.mjs" */
 /** @import { ListedJob, Post } from "./read.mjs" */
@@ -219,18 +219,6 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       return answer;
     },
   };
-}
-
-/**
- * Whether an error of `web` or `readJson` comes from the network: from the request, its body or its time. Node's fetch
- * gives a TypeError with one of these two texts for everything that goes wrong on the way. So the text decides, because
- * a TypeError is also what most faults of a program are.
- * @param {unknown} error
- */
-function isOfNetwork(error) {
-  if (error instanceof DOMException) return error.name === "TimeoutError" || error.name === "AbortError";
-  if (error instanceof TypeError) return error.message === "fetch failed" || error.message === "terminated";
-  return error instanceof SyntaxError; // The body is not JSON.
 }
 
 /** @param {Why} why @returns {Unsure} */
