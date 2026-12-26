@@ -127,6 +127,7 @@ describe("an answer that proves nothing", () => {
     ["greenhouse, jobs without an id", "greenhouse", 404, { jobs: [{ id: 1 }, { title: "Data Analyst" }], meta: { total: 2 } }],
     ["greenhouse, a list that is none", "greenhouse", 404, { jobs: { 0: { id: 1 } }, meta: { total: 1 } }],
     ["ashby, jobs without an id", "ashby", null, { jobs: [{ id: OTHER }, null] }],
+    ["ashby, null in place of the first job", "ashby", null, { jobs: [null, { id: OTHER }] }],
     ["ashby, a job whose id is no id", "ashby", null, { jobs: [{ id: { is: OTHER } }] }],
     ["ashby, a bare list", "ashby", null, [{ id: OTHER }]],
     ["ashby, null", "ashby", null, "null"],
@@ -307,16 +308,18 @@ describe("a post that is open", () => {
       [POST.lever]: { ...leverPost, id: U.toUpperCase() },
       [BOARD.greenhouse]: { jobs: [{ id: "4012345" }], meta: { total: 1 } },
     });
-    for (const link of [LINK.ashby, LINK.lever]) expect(await jobs.posting(link)).toHaveProperty("outcome", "open");
+    expect(await jobs.posting(LINK.ashby)).toMatchObject({ outcome: "open", post: { title: "Product Manager" } });
+    expect(await jobs.posting(LINK.lever)).toMatchObject({ outcome: "open", post: { title: "Platform Engineer" } });
     expect((await jobs.stillOpen(Object.values(LINK))).jobs.map((job) => job.outcome)).toEqual(["open", "open", "open"]);
   });
 
   it("knows an id with spaces around it, of the job itself and of another one", async () => {
     const [job] = ashbyBoard.jobs;
     const at = (id: string) => jobsWith({ [BOARD.ashby]: { jobs: [{ ...job, id }] }, [POST.lever]: { ...leverPost, id } });
-    for (const link of [LINK.ashby, LINK.lever]) {
-      expect(await bothSay(at(` ${U}\n`), link)).toMatchObject({ posting: { outcome: "open" }, stillOpen: { outcome: "open" } });
-    }
+    const jobs = at(` ${U}\n`);
+    expect(await jobs.posting(LINK.ashby)).toMatchObject({ outcome: "open", post: { title: "Product Manager" } });
+    expect(await jobs.posting(LINK.lever)).toMatchObject({ outcome: "open", post: { title: "Platform Engineer" } });
+    expect((await jobs.stillOpen([LINK.ashby, LINK.lever])).jobs.map((read) => read.outcome)).toEqual(["open", "open"]);
     expect(await bothSay(at(`\t${OTHER} `), LINK.ashby)).toMatchObject({
       posting: { outcome: "not-listed" }, stillOpen: { outcome: "not-listed" },
     });
