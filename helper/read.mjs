@@ -13,22 +13,29 @@ import { visibleText } from "./visible.mjs";
  * post goes on.
  * `countries` has one entry for each of the `places`: what the board itself says of its country, in the board's own
  * words, a name or a code, and null when it says nothing. Nobody has judged it: the place may say something else.
+ * `placesCut` says that `places` is not all: one was cut, or others are left out. Then the page asks for the country,
+ * also when those that are here name only one.
  * @typedef {{ title: string, company?: string, board: string, places: string[], countries: (string | null)[],
- *             closesAt?: string, text: string, textCut?: true }} Post
+ *             placesCut?: true, closesAt?: string, text: string, textCut?: true }} Post
  */
 /**
- * One job of a list, without its text. `places` and `countries` are those of its Post. `postedAt` is when it came out,
- * with the board's own offset. `ownPage` is its address on the company's own site, which only Greenhouse gives.
+ * One job of a list, without its text. `places` and `countries` are those of its Post, and only the Post says whether
+ * places were cut. `postedAt` is when it came out, with the board's own offset. `ownPage` is its address on the
+ * company's own site, which only Greenhouse gives.
  * @typedef {{ id: string, title: string, places: string[], countries: (string | null)[],
  *             postedAt?: string, closesAt?: string, ownPage?: string }} ListedJob
  */
 /** `text` is made only for a post. It is most of what a board sends. */
-/** @typedef {{ title: unknown, company?: unknown, postedAt: unknown, closesAt?: unknown, page?: unknown, text: () => string }} Fields */
-/** One place as a board gives it. @typedef {{ name: unknown, country?: unknown }} Place */
+/** @typedef {{ title: unknown, company?: unknown, closesAt?: unknown, page?: unknown, text: () => string }} Fields */
+/** One place as a board gives it, each text as one line that nobody has cut. @typedef {{ name: string, country: string }} Place */
 /**
- * What `oneLine` made of each short text of a list. Jobs share their places, and one board can name the same place
+ * A field as one line. As the name of a place it has "; " for each line break, because that stands between two places.
+ * @typedef {{ line: string, place: string }} Lines
+ */
+/**
+ * What `linesOf` made of each short text of a list. Jobs share their places, and one board can name the same place
  * a million times.
- * @typedef {Map<string, string>} Known
+ * @typedef {Map<string, Lines>} Known
  */
 
 const LONGEST_LINE = 300;
@@ -37,6 +44,8 @@ const LONGEST_TEXT = 50_000;
 const MOST_PLACES = 50;
 /** A list of places is read up to here, because it can hold the same one a million times. */
 const MOST_LISTED = 1_000;
+/** A sign that a person sees as one can have several parts. None in use is longer than this. */
+const LONGEST_SIGN = 40;
 /** A list of jobs is read up to here. A big board has several thousand. One made to hang the helper can have millions. */
 const MOST_JOBS = 50_000;
 /**
@@ -51,8 +60,6 @@ const FIELDS = {
   greenhouse: (job) => ({
     title: job.title,
     company: job.company_name,
-    // Not `updated_at`, which changes with every edit.
-    postedAt: job.first_published,
     closesAt: job.application_deadline,
     page: job.absolute_url,
     // The HTML is escaped once as a whole.
@@ -60,12 +67,10 @@ const FIELDS = {
   }),
   ashby: (job) => ({
     title: job.title,
-    postedAt: job.publishedAt,
     text: () => plainText(job.descriptionPlain),
   }),
   lever: (job) => ({
     title: job.text,
-    postedAt: isoTime(job.createdAt),
     text: () =>
       joined("\n\n", [
         plainText(job.descriptionPlain),
@@ -75,42 +80,78 @@ const FIELDS = {
   }),
 };
 
-/** Where each board names a job's places. The job's own one comes first. @type {Record<Site, (job: any, known: Known) => Place[]>} */
+/** When a job came out, or "" when its board does not say. @type {Record<Site, (job: any) => string>} */
+const POSTED = {
+  // Not `updated_at`, which changes with every edit.
+  greenhouse: (job) => momentOf(job?.first_published),
+  ashby: (job) => momentOf(job?.publishedAt),
+  lever: (job) => isoTime(job?.createdAt),
+};
+
+/** Where each board names a job's places. The job's own one comes first. @type {Record<Site, (job: any, known: Known) => Iterable<Place>>} */
 const PLACES = {
-  greenhouse: (job) => [{ name: job.location?.name }],
-  ashby: (job, known) =>
-    [job, ...listOf(job.secondaryLocations).slice(0, MOST_LISTED)].map((place) => ({
-      name: place?.location,
-      country: countryLine(place?.address?.postalAddress?.addressCountry, known) || place?.address?.addressCountry,
-    })),
-  lever: (job, known) => {
-    const listed = listOf(job.categories?.allLocations).slice(0, MOST_LISTED);
+  *greenhouse(job, known) {
+    yield { name: placeLine(job.location?.name, known), country: "" };
+  },
+  *ashby(job, known) {
+    /** @param {any} at @returns {Place} */
+    const place = (at) => ({
+      name: placeLine(at?.location, known),
+      country: wholeLine(at?.address?.postalAddress?.addressCountry, known) || wholeLine(at?.address?.addressCountry, known),
+    });
+    yield place(job);
+    for (const at of listOf(job.secondaryLocations)) yield place(at);
+  },
+  *lever(job, known) {
+    const { location, allLocations } = job.categories ?? {};
+    const listed = listOf(allLocations);
     // The list holds the job's own place once more. Without an own place the first one listed takes its part.
-    const [own, ...others] = [job.categories?.location, ...listed].map((name) => shortLine(name, known)).filter(Boolean);
+    const own = [location, ...listed.slice(0, MOST_LISTED)].find((name) => placeLine(name, known));
+    const name = placeLine(own, known);
     // The one country that Lever names is that of the job's own place.
-    return [{ name: own, country: job.country }, ...others.filter((name) => name !== own).map((name) => ({ name }))];
+    yield { name, country: wholeLine(job.country, known) };
+    for (const other of listed) {
+      const place = placeLine(other, known);
+      yield { name: place === name ? "" : place, country: "" };
+    }
   },
 };
 
 /**
  * The places of a job, and for each one what the board says of its country, as in a Post. A place without a name goes
- * by its country. Two places are the same only when name and country are.
+ * by its country. Two places are the same only when name and country are. `isCut` says that one of them was cut, or
+ * that others are left out.
  * @param {Site} site
  * @param {any} job as the board gives it
  * @param {Known} [known]
- * @returns {{ places: string[], countries: (string | null)[] }}
+ * @returns {{ places: string[], countries: (string | null)[], isCut: boolean }}
  */
 function placesOf(site, job, known = new Map()) {
   /** @type {Map<string, { place: string, country: string | null }>} */
   const found = new Map();
+  let isCut = false;
+  let at = 0;
   for (const { name, country: said } of PLACES[site](job, known)) {
-    const country = countryLine(said, known) || null;
-    const place = shortLine(name, known) || country;
-    if (place) found.set(`${place}\n${country ?? ""}`, { place, country });
-    if (found.size === MOST_PLACES) break;
+    // Behind the last entry that is read it only counts whether another place stands there.
+    const isRead = at++ <= MOST_LISTED;
+    if (!isRead && (isCut || known.size > MOST_LINES)) {
+      isCut = true;
+      break;
+    }
+    const country = startOfLine(said, LONGEST_COUNTRY) || null;
+    const place = startOfPlace(name) || country;
+    if (!place) continue;
+    const key = `${place}\n${country ?? ""}`;
+    if (found.has(key)) continue;
+    if (!isRead || found.size === MOST_PLACES) {
+      isCut = true;
+      break;
+    }
+    found.set(key, { place, country });
+    if (name ? name.length > LONGEST_LINE : said.length > LONGEST_COUNTRY) isCut = true;
   }
   const all = [...found.values()];
-  return { places: all.map(({ place }) => place), countries: all.map(({ country }) => country) };
+  return { places: all.map(({ place }) => place), countries: all.map(({ country }) => country), isCut };
 }
 
 /**
@@ -127,13 +168,16 @@ export function readPost(site, data, board) {
   if (!title) return null;
 
   const company = shortLine(fields.company);
+  const { places, countries, isCut } = placesOf(site, data);
   const closesAt = momentOf(fields.closesAt);
   const text = fields.text();
   return {
     title,
     ...(company && { company }),
     board,
-    ...placesOf(site, data),
+    places,
+    countries,
+    ...(isCut && { placesCut: true }),
     ...(closesAt && { closesAt }),
     text: cut(text, LONGEST_TEXT),
     ...(text.length > LONGEST_TEXT && { textCut: true }),
@@ -167,8 +211,14 @@ export function idOf(site, job) {
 /**
  * The jobs that a board lists, the newest first, without the posts' texts, or null when the answer is no list.
  * `count` is how many the board lists. `complete` is true only when each of them stands in `jobs`: a person takes a job
- * for closed when it is missing on a whole list. So a job without a title or an id, or one that stands there twice,
- * counts, and the list is not whole. Neither is one of Greenhouse that says another number, nor one that was cut.
+ * for closed when it is missing on a whole list. It is false
+ * - when a job has no title or no id, because then it is left out;
+ * - when the list was cut, to its newest jobs;
+ * - on Greenhouse, when its total is another number, or when it gives a job twice: the total counts it twice, so
+ *   another job is missing. The others name no total. There a job that stands twice is given once, and that is all.
+ *
+ * Lever can cut a list without a word, and then `complete` is true all the same. So before a job on Lever counts as
+ * gone, `still_open` is asked for it.
  * @param {Site} site
  * @param {unknown} data
  * @returns {{ count: number, complete: boolean, company?: string, jobs: ListedJob[] } | null}
@@ -176,41 +226,60 @@ export function idOf(site, job) {
 export function readList(site, data) {
   const listed = jobsIn(site, data)?.filter(isListed);
   if (!listed) return null;
-  const newestFirst = listed
-    .slice(0, MOST_JOBS)
-    .map((job) => {
-      const fields = FIELDS[site](job ?? {});
-      const postedAt = momentOf(fields.postedAt);
-      const time = postedAt ? Date.parse(postedAt) : -Number.MAX_VALUE; // Nobody knows how old it is, so it stands last.
-      return { job, fields, postedAt, time };
-    })
-    .sort((a, b) => b.time - a.time);
-
+  const count = listed.length;
+  let isWhole = count <= MOST_JOBS;
   /** @type {Known} */
   const known = new Map();
   let company = "";
   /** @type {Map<string, ListedJob>} */
   const jobs = new Map();
-  for (const { job, fields, postedAt } of newestFirst) {
-    if (known.size > MOST_LINES) break;
+  for (const job of newestOf(site, listed)) {
+    if (known.size > MOST_LINES) {
+      isWhole = false;
+      break;
+    }
+    const fields = FIELDS[site](job ?? {});
     company ||= shortLine(fields.company, known);
     const id = idOf(site, job);
     const title = shortLine(fields.title, known);
+    if (!id || !title) isWhole = false;
     if (!id || !title || jobs.has(id)) continue;
+    const { places, countries } = placesOf(site, job, known);
+    const postedAt = POSTED[site](job);
     const closesAt = momentOf(fields.closesAt);
     const ownPage = ownPageOf(fields.page);
     jobs.set(id, {
       id,
       title,
-      ...placesOf(site, job, known),
+      places,
+      countries,
       ...(postedAt && { postedAt }),
       ...(closesAt && { closesAt }),
       ...(ownPage && { ownPage }),
     });
   }
-  const count = listed.length;
-  const complete = jobs.size === count && (site !== "greenhouse" || /** @type {any} */ (data).meta?.total === count);
-  return { count, complete, ...(company && { company }), jobs: [...jobs.values()] };
+  const isTotal = site !== "greenhouse" || (jobs.size === count && /** @type {any} */ (data).meta?.total === count);
+  return { count, complete: isWhole && isTotal, ...(company && { company }), jobs: [...jobs.values()] };
+}
+
+/**
+ * The newest jobs of a list, as many as are read. Those without a date stand behind them, in the order of the board:
+ * nobody knows how old they are.
+ * @param {Site} site
+ * @param {any[]} listed
+ * @returns {any[]}
+ */
+function newestOf(site, listed) {
+  const dated = [];
+  const others = [];
+  for (const job of listed) {
+    // Lever's date is a number already. To write each one as text first would take longer than all the rest.
+    const time = site === "lever" ? timeOf(job?.createdAt) : Date.parse(POSTED[site](job));
+    if (!Number.isNaN(time)) dated.push({ job, time });
+    else if (others.length < MOST_JOBS) others.push(job);
+  }
+  dated.sort((a, b) => b.time - a.time);
+  return [...dated.slice(0, MOST_JOBS).map(({ job }) => job), ...others].slice(0, MOST_JOBS);
 }
 
 /**
@@ -245,51 +314,97 @@ function momentOf(value) {
   const text = textOf(value);
   const [, day] = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(text) ?? [];
   if (!day || Number.isNaN(Date.parse(text))) return "";
-  // Date.parse takes February 30 for March 2.
-  return new Date(`${day}T00:00Z`).toISOString().startsWith(day) ? text : "";
+  // Date.parse takes February 30 for March 2. Every month has the days up to 28.
+  return Number(day.slice(-2)) <= 28 || new Date(`${day}T00:00Z`).toISOString().startsWith(day) ? text : "";
 }
 
-/** Milliseconds since 1970 as text, or "" when they are no time. @param {unknown} value */
+const FIRST_TIME = Date.parse("0000-01-01T00:00:00.000Z");
+const LAST_TIME = Date.parse("9999-12-31T23:59:59.999Z");
+
+/** Milliseconds since 1970, or NaN when the field says no time in a year of four digits. @param {unknown} value */
+function timeOf(value) {
+  return typeof value === "number" && value >= FIRST_TIME && value <= LAST_TIME ? value : NaN;
+}
+
+/** The same as text, or "". @param {unknown} value */
 function isoTime(value) {
-  const time = new Date(typeof value === "number" ? value : NaN);
-  return Number.isNaN(time.getTime()) ? "" : time.toISOString();
+  const time = timeOf(value);
+  return Number.isNaN(time) ? "" : new Date(time).toISOString();
 }
 
 // ---- Plain text ----
 
-/** A field as `visibleText` gives it. A long list has many that are missing, and they cost nothing. @param {unknown} value */
+/** A field as `visibleText` gives it. @param {unknown} value */
 function seen(value) {
-  const text = textOf(value);
-  return text && visibleText(text);
+  return visibleText(textOf(value));
 }
 
 /** The text of a field in one line, without what nobody can see. @param {unknown} value */
 export function oneLine(value) {
-  return seen(value).split(/\s+/).join(" ").trim();
+  return withoutBreaks(seen(value));
 }
 
+/** @param {string} text */
+function withoutBreaks(text) {
+  return text.split(/\s+/).join(" ").trim();
+}
+
+/** The lines of a field that is missing. A long list has many of them. @type {Lines} */
+const NOTHING = { line: "", place: "" };
+
 /**
- * As `oneLine`, but a text that is known costs next to nothing. A long one is never known: to look up many very long
+ * A field as one line. A text that is known costs next to nothing. A long one is never known: to look up many very long
  * ones of the same length would take longer than to clean them.
  * @param {unknown} value
  * @param {Known} [known]
+ * @returns {Lines}
  */
-function knownLine(value, known) {
+function linesOf(value, known) {
   const text = textOf(value);
-  if (!known || text.length > LONGEST_LINE) return oneLine(text);
-  let line = known.get(text);
-  if (line === undefined) known.set(text, (line = oneLine(text)));
-  return line;
+  if (!text) return NOTHING;
+  const isShort = text.length <= LONGEST_LINE;
+  const before = isShort ? known?.get(text) : undefined;
+  if (before) return before;
+  const clean = seen(text);
+  const line = withoutBreaks(clean);
+  const lines = { line, place: clean.includes("\n") ? placesInOneLine(clean) : line };
+  if (isShort) known?.set(text, lines);
+  return lines;
+}
+
+/** A comma or a semicolon at a line break parts the two places as well, and one sign is enough. @param {string} text */
+function placesInOneLine(text) {
+  const places = text.split("\n").map((line) => {
+    const place = line.trim();
+    return place.endsWith(",") || place.endsWith(";") ? place.slice(0, -1).trimEnd() : place;
+  });
+  return withoutBreaks(joined("; ", places));
+}
+
+/** @param {unknown} value @param {Known} [known] */
+function wholeLine(value, known) {
+  return linesOf(value, known).line;
+}
+
+/** @param {unknown} value @param {Known} [known] */
+function placeLine(value, known) {
+  return linesOf(value, known).place;
 }
 
 /** @param {unknown} value @param {Known} [known] */
 function shortLine(value, known) {
-  return startOfLine(knownLine(value, known), LONGEST_LINE);
+  return startOfLine(wholeLine(value, known), LONGEST_LINE);
 }
 
-/** @param {unknown} value @param {Known} [known] */
-function countryLine(value, known) {
-  return startOfLine(knownLine(value, known), LONGEST_COUNTRY);
+const SEEN_SIGNS = new Intl.Segmenter("en", { granularity: "grapheme" });
+
+/** The name of a place. One that is cut ends before a sign of several parts, such as a flag or a family. @param {string} name */
+function startOfPlace(name) {
+  if (name.length <= LONGEST_LINE) return name;
+  // The sign that stands at the cut. What it is hangs on the signs before it: of many flags in a row, two letters each
+  // make one. One without end is cut like any text, or a name of nothing else would be lost.
+  const { index = LONGEST_LINE } = SEEN_SIGNS.segment(name.slice(0, LONGEST_LINE + 2)).containing(LONGEST_LINE) ?? {};
+  return cut(name, LONGEST_LINE - index > LONGEST_SIGN ? LONGEST_LINE : index);
 }
 
 /** A line that is not cut needs no second look, and a list has thousands of them. @param {string} line @param {number} longest */
@@ -404,10 +519,15 @@ const SHORT_NAMES = (
   "iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
 ).split(" ");
 
+/** Browsers know six of them in capitals too. */
+const CAPITAL_NAMES = ["AMP", "LT", "GT", "QUOT", "COPY", "REG"];
+
 /** The others that we read. The last four show nothing, like shy, and are here so that `visibleText` can judge them. */
 const LONG_NAMES = Object.entries({
   apos: "'", ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d",
-  bull: "\u2022", hellip: "\u2026", trade: "\u2122", euro: "\u20ac",
+  bdquo: "\u201e", sbquo: "\u201a", bull: "\u2022", hellip: "\u2026", trade: "\u2122", euro: "\u20ac",
+  ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", minus: "\u2212", le: "\u2264", ge: "\u2265", infin: "\u221e",
+  larr: "\u2190", rarr: "\u2192", check: "\u2713", oelig: "\u0153", OElig: "\u0152", scaron: "\u0161", Scaron: "\u0160",
   zwj: "\u200d", zwnj: "\u200c", lrm: "\u200e", rlm: "\u200f",
 });
 
@@ -423,11 +543,12 @@ const SIGNS = new Map([
   ...SHORT_NAMES.map((name, i) => /** @type {const} */ ([name, i < 4 ? '&<>"'[i] : String.fromCharCode(160 + i - 4)])),
   ...LONG_NAMES,
 ]);
+for (const name of CAPITAL_NAMES) SIGNS.set(name, SIGNS.get(name.toLowerCase()) ?? "");
 
 /** A sign written as a number, with a name that needs its semicolon, or with one that does not. */
 const WRITTEN_SIGN = new RegExp(
   `&(?:#(?:(\\d+)|[xX]([\\da-fA-F]+));?` +
-    `|(${[...LONG_NAMES.map(([name]) => name), ...NOT_READ].join("|")});|(${SHORT_NAMES.join("|")});?)`,
+    `|(${[...LONG_NAMES.map(([name]) => name), ...NOT_READ].join("|")});|(${[...SHORT_NAMES, ...CAPITAL_NAMES].join("|")});?)`,
   "g",
 );
 
@@ -473,6 +594,7 @@ const LINE_BREAKS = new Map([
 
 /**
  * What a page never draws, beside `template`. No tag counts inside but the one that ends it, which the pattern finds.
+ * Within a drawing that is not so: there they hold tags like any other. See `createNesting`.
  * Styles are not looked at: words that a page hides with them stay. The tracker shows the person the same text that
  * Claude gets, so nothing is hidden there.
  */
@@ -483,6 +605,78 @@ const NOT_DRAWN = new Map(
 );
 
 const DRAWINGS = new Set(["svg", "math"]);
+
+/** What holds a piece of page within each of these. @type {Record<string, Set<string>>} */
+const PAGES_WITHIN = {
+  svg: new Set(["title", "desc", "foreignobject"]),
+  math: new Set(["mi", "mo", "mn", "ms", "mtext"]),
+};
+
+/**
+ * The tags that never stand in a drawing, so that they end one that is still open: the list of the HTML standard,
+ * without `font`, which does so only with some attributes.
+ */
+const ENDS_DRAWING = new Set(
+  (
+    "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol " +
+    "p pre ruby s small span strong strike sub sup table tt u ul var"
+  ).split(" "),
+);
+
+/**
+ * Follows which drawings, and which parts that are not drawn, are open at a place in the HTML, as a browser does. An
+ * end tag also ends what is still open within its own part. Each part comes and goes once, and none is looked for that
+ * is not there, so the work stays in proportion to the tags.
+ */
+function createNesting() {
+  /**
+   * `isPage` says that HTML stands in it and no part of a drawing. `drawing` is the name of the one that it belongs
+   * to: a math within an svg is a part of the svg.
+   * @type {{ name: string, isPage: boolean, isHidden: boolean, drawing: string }[]}
+   */
+  const open = [];
+  /** How many of each name are open. @type {Map<string, number>} */
+  const counts = new Map();
+  let hidden = 0;
+
+  const inPage = () => open.at(-1)?.isPage ?? true;
+
+  function leave() {
+    const part = open.pop();
+    if (!part) return "";
+    counts.set(part.name, (counts.get(part.name) ?? 0) - 1);
+    if (part.isHidden) hidden--;
+    return part.name;
+  }
+
+  return {
+    inPage,
+    /** Whether a page draws nothing here. */
+    isHidden: () => hidden > 0,
+
+    /** Ends the drawings that are open here, up to a piece of page that holds them. */
+    endDrawing() {
+      while (!inPage()) leave();
+    },
+
+    /** @param {string} name of a start tag that does not end itself */
+    enter(name) {
+      const around = inPage() ? undefined : open.at(-1)?.drawing;
+      const isTemplate = name === "template";
+      const isHidden = isTemplate || (around !== undefined && NOT_DRAWN.has(name));
+      const isPage = around === undefined ? isTemplate : PAGES_WITHIN[around].has(name);
+      if (!isHidden && !isPage && !DRAWINGS.has(name)) return;
+      open.push({ name, isPage, isHidden, drawing: around ?? name });
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+      if (isHidden) hidden++;
+    },
+
+    /** @param {string} name of an end tag */
+    end(name) {
+      if (counts.get(name)) while (leave() !== name);
+    },
+  };
+}
 
 /**
  * The text of a piece of HTML as a page shows it, with "- " before the points of a list.
@@ -510,16 +704,12 @@ export function htmlToText(html) {
     if (!lineBreaks) out.push(text);
   };
 
-  // How many of these are open here, because they may stand in each other. A page draws nothing of a template, and only
-  // in a drawing can a tag such as <title/> end itself.
-  let templates = 0;
-  let drawings = 0;
-
+  const nesting = createNesting();
   let at = 0;
   for (;;) {
     TAG.lastIndex = at;
     const tag = TAG.exec(html);
-    if (!templates) line += decode(html.slice(at, tag?.index));
+    if (!nesting.isHidden()) line += decode(html.slice(at, tag?.index));
     if (!tag) break;
 
     const end = endOfTag(tag[1], html, TAG.lastIndex);
@@ -528,25 +718,26 @@ export function htmlToText(html) {
 
     const closes = tag[1].startsWith("/");
     const name = tag[1].slice(closes ? 1 : 0).toLowerCase();
-    const opens = !closes && !(html[end - 1] === "/" && (drawings || DRAWINGS.has(name)));
-    const step = opens ? 1 : closes ? -1 : 0;
-    if (name === "template") templates = Math.max(0, templates + step);
-    if (DRAWINGS.has(name)) drawings = Math.max(0, drawings + step);
-    if (!templates) {
-      if (name === "br" || LINE_BREAKS.has(name)) write();
-      if (name === "br") lineBreaks += 1;
-      lineBreaks = Math.max(lineBreaks, LINE_BREAKS.get(name) ?? 0);
-      if (name === "li") point = !closes;
-      if (closes && (name === "ul" || name === "ol")) point = false;
+    if (closes ? name === "p" || name === "br" : ENDS_DRAWING.has(name)) nesting.endDrawing();
+    // Only a drawing, and what stands in one, can end itself, as in <title/>.
+    const opens = !closes && !(html[end - 1] === "/" && (DRAWINGS.has(name) || !nesting.inPage()));
+    const itsEnd = opens && nesting.inPage() ? NOT_DRAWN.get(name) : undefined;
+    if (itsEnd) {
+      itsEnd.lastIndex = at;
+      const last = itsEnd.test(html) ? endOfAttributes(html, itsEnd.lastIndex - 1) : -1;
+      if (last < 0) break;
+      at = last + 1;
+      continue;
     }
+    if (opens) nesting.enter(name);
+    if (closes) nesting.end(name);
 
-    const inside = opens ? NOT_DRAWN.get(name) : undefined;
-    if (inside) {
-      inside.lastIndex = at;
-      const close = inside.exec(html);
-      if (!close) break;
-      at = close.index;
-    }
+    if (nesting.isHidden()) continue;
+    if (name === "br" || LINE_BREAKS.has(name)) write();
+    if (name === "br") lineBreaks += 1;
+    lineBreaks = Math.max(lineBreaks, LINE_BREAKS.get(name) ?? 0);
+    if (name === "li") point = !closes;
+    if (closes && (name === "ul" || name === "ol")) point = false;
   }
   write();
   return withoutPictures(out.join("").replace(/ {2,}/g, " "));

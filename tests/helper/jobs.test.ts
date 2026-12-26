@@ -239,10 +239,22 @@ describe("a Greenhouse job that its whole board does not list", () => {
   });
 
   it("is not asked for when its board lists it, or when the board proves nothing", async () => {
-    for (const answer of [ALL_OPEN[BOARD.greenhouse], { ...board, meta: { total: 3 } }, { jobs: [], meta: { total: 0 } }, 404, 500, null]) {
-      await jobsWith({ [BOARD.greenhouse]: answer }).stillOpen([LINK.greenhouse]);
-    }
-    expect(requests).toEqual(Array(6).fill(BOARD.greenhouse));
+    const answers = [ALL_OPEN[BOARD.greenhouse], { ...board, meta: { total: 3 } }, { jobs: [], meta: { total: 3 } }, { jobs: [] }, 404, 500, null];
+    for (const answer of answers) await jobsWith({ [BOARD.greenhouse]: answer }).stillOpen([LINK.greenhouse]);
+    expect(requests).toEqual(Array(answers.length).fill(BOARD.greenhouse));
+  });
+
+  it.each([
+    [greenhousePost, { outcome: "open" }],
+    [404, unsure("board-empty")],
+    [500, unsure("no-answer")],
+    [null, unsure("no-answer")],
+    [{ ...greenhousePost, id: 1 }, unsure("no-answer")],
+  ])("is asked for by itself too when its board lists no job at all: %j", async (post, verdict) => {
+    const jobs = withAnswers("greenhouse", post, { jobs: [], meta: { total: 0 } });
+    expect((await jobs.stillOpen([LINK.greenhouse])).jobs).toEqual([{ ...verdict, job: "greenhouse/cloverlegal/4012345" }]);
+    expect(requests).toEqual([BOARD.greenhouse, POST.greenhouse]);
+    expect(await jobs.posting(LINK.greenhouse)).toMatchObject(verdict);
   });
 
   it("is asked for once, however often it is named, and its board as well", async () => {
@@ -516,6 +528,77 @@ describe("a fault", () => {
     const broken = () => new Response(new ReadableStream({ pull: (body) => body.error(error) }));
     const webs: Web[] = [async () => Promise.reject(error), async () => broken()];
     for (const web of webs) expect(await bothWith(web)).toMatchObject([unsure("no-answer"), unsure("no-answer")]);
+  });
+
+  describe("in one of many requests", () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `${U.slice(0, -2)}${10 + i}`);
+    const links = ids.map((id) => `https://jobs.lever.co/OakLine/${id}`);
+    const boards = ids.map((_, i) => ({ site: "lever", board: `OakLine${i}` }) as const);
+    const rounds = async (count: number) => {
+      for (let i = 0; i < count; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    /** The real door, whose requests start some rounds of the program apart. `reply` gives the answers. */
+    function behindTheDoor(reply: (url: string) => Response) {
+      let time = 0;
+      const sent: string[] = [];
+      const web = createWeb({
+        version: "0.1.0",
+        now: () => time,
+        wait: async (ms) => {
+          await rounds(10);
+          time += ms;
+        },
+        fetch: async (url) => {
+          sent.push(url);
+          return reply(url);
+        },
+      });
+      return { sent, jobs: createJobs({ web, now: () => NOON, on: ON }) };
+    }
+    const postAt = (url: string) => Response.json({ ...leverPost, id: url.slice(url.lastIndexOf("/") + 1) });
+
+    type Call = (jobs: ReturnType<typeof createJobs>, signal?: AbortSignal) => Promise<unknown>;
+    /** The function, a call of it, and an answer to its first request in which this job stands. */
+    it.each<[string, Call, (job: object) => unknown]>([
+      ["stillOpen", (jobs, signal) => jobs.stillOpen(links, signal), (job) => job],
+      ["boardJobs", (jobs, signal) => jobs.boardJobs(boards, signal), (job) => [job]],
+    ])("sends none of those that still wait: %s", async (_, call, answerWith) => {
+      const fault = new RangeError("Maximum call stack size exceeded");
+      for (const signal of [undefined, new AbortController().signal]) {
+        // The third request fails at the door.
+        const atTheDoor = behindTheDoor((url) => {
+          if (atTheDoor.sent.length === 3) throw fault;
+          return url.includes("mode=json") ? Response.json([leverPost]) : postAt(url);
+        });
+        await expect(call(atTheDoor.jobs, signal)).rejects.toBe(fault);
+        await rounds(200);
+        expect(atTheDoor.sent).toHaveLength(3);
+
+        // The first answer comes, and the helper fails while it reads it.
+        const broken = Object.defineProperty({}, "id", { get: () => { throw fault; } });
+        vi.spyOn(JSON, "parse").mockReturnValueOnce(answerWith(broken));
+        const whileReading = behindTheDoor(postAt);
+        await expect(call(whileReading.jobs, signal)).rejects.toBe(fault);
+        const sent = whileReading.sent.length;
+        expect(sent).toBeLessThan(3);
+        await rounds(200);
+        expect(whileReading.sent).toHaveLength(sent);
+        expect(signal?.aborted).not.toBe(true);
+      }
+    });
+
+    it("ends no other call", async () => {
+      const fault = new RangeError("Maximum call stack size exceeded");
+      const { jobs, sent } = behindTheDoor((url) => {
+        if (url.endsWith(ids[1])) throw fault;
+        return postAt(url);
+      });
+      const [failed, whole] = await Promise.allSettled([jobs.stillOpen(links.slice(0, 6)), jobs.stillOpen(links.slice(6))]);
+      expect(failed).toEqual({ status: "rejected", reason: fault });
+      expect(whole).toMatchObject({ status: "fulfilled", value: { jobs: Array(6).fill({ outcome: "open" }) } });
+      expect(sent.map((url) => ids.indexOf(url.slice(url.lastIndexOf("/") + 1)))).toEqual([0, 1, 6, 7, 8, 9, 10, 11]);
+    });
   });
 
   describe("with Node's own fetch", () => {
@@ -817,6 +900,17 @@ describe("what boards list", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("reads no further board when it has failed on one", async () => {
+    const fault = new RangeError("Maximum call stack size exceeded");
+    const read = vi.spyOn(JSON, "parse").mockImplementation(() => Object.defineProperty({}, "jobs", { get: () => { throw fault; } }));
+    const failed = await withJobs(1).boardJobs(tenBoards).catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const count = read.mock.calls.length;
+    read.mockRestore(); // Vitest needs it to show what went wrong.
+    expect(failed).toBe(fault);
+    expect(count).toBe(1);
+  });
+
   it("gives a fault of the helper to the caller as it is", async () => {
     const fault = new NotAllowed("The helper does not ask this address.");
     const jobs = createJobs({ web: async () => Promise.reject(fault), now: () => NOON, on: ON });
@@ -881,6 +975,28 @@ describe("what boards list", () => {
     }
   });
 
+  it("ends a list before a long title for which there is no room, also when shorter ones stand behind it", async () => {
+    const letters = [5, 5, 290, 5, 200, 5, 5, 290, 5, 5];
+    const list = {
+      jobs: letters.map((count, i) => ({ id: uuid(i), title: "x".repeat(count), publishedAt: new Date(NOON - i * 60_000).toISOString() })),
+    };
+    const ask = async (limits?: Partial<typeof LIMITS>) => {
+      const answer = await withList(list, limits).boardJobs([ASHBY]);
+      const [read] = answer.boards;
+      if (read.outcome !== "listed") throw new Error(read.why);
+      return { bytes: size(answer), jobs: read.jobs };
+    };
+    const whole = (await ask()).jobs;
+    const sent = new Set<number>();
+    for (let answerBytes = 250; answerBytes < 2_800; answerBytes += 23) {
+      const { bytes, jobs } = await ask({ answerBytes });
+      sent.add(jobs.length);
+      expect(jobs).toEqual(whole.slice(0, jobs.length));
+      expect(bytes).toBeLessThanOrEqual(answerBytes);
+    }
+    expect([...sent]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
   it("does not cut a list that just fits, and says that it is whole", async () => {
     const jobs = (limits?: Partial<typeof LIMITS>) => withList(manyJobs(20), limits);
     const whole = await jobs().boardJobs([ASHBY]);
@@ -909,6 +1025,19 @@ describe("what boards list", () => {
       if (listed.length < 10) expect(size(answer) + size(list) + SPARE * (listed.length + 1)).toBeGreaterThan(answerBytes);
     }
     expect([...sent]).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it("counts the room anew when some boards could not be read, because their answers are longer", async () => {
+    for (const lists of [1, 2]) {
+      const answers = Object.fromEntries(tenBoards.map(({ board }, i) => [ashbyAt(board), i < lists ? manyJobs(3) : 404]));
+      const sent = new Set<number>();
+      for (let answerBytes = 1_200; answerBytes < 2_600; answerBytes += 5) {
+        const answer = await jobsWith(answers, { limits: { answerBytes } }).boardJobs(tenBoards);
+        sent.add(answer.boards.filter(({ outcome }) => outcome === "listed").length);
+        expect(size(answer)).toBeLessThanOrEqual(answerBytes);
+      }
+      expect([...sent]).toEqual(Array.from({ length: lists + 1 }, (_, i) => i));
+    }
   });
 
   it("makes room for as many boards as it can, so that few are asked again", async () => {

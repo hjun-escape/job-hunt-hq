@@ -1,12 +1,57 @@
 // @vitest-environment node
 // @ts-expect-error It brings no types.
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { htmlToText, oneLine, readList, readPost } from "../../helper/read.mjs";
 import { visibleText } from "../../helper/visible.mjs";
 import ashbyBoard from "./samples/ashby-board.json";
 import greenhousePost from "./samples/greenhouse-job.json";
 import leverPost from "./samples/lever-job.json";
+
+/** How often the helper has looked for what nobody can see. That takes a while also for a short line. */
+const looks = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../helper/visible.mjs", async (original) => {
+  const real = await original<typeof import("../../helper/visible.mjs")>();
+  const visibleText = (text: string) => {
+    looks.count++;
+    return real.visibleText(text);
+  };
+  return { ...real, visibleText };
+});
+
+/**
+ * The milliseconds that this thread has worked. On a busy computer it often waits, and that time does not count. Nor
+ * does the work of Node's own threads, which can take twice as long there. Node before 23.9 counts them all.
+ */
+function worked() {
+  const { threadCpuUsage = process.cpuUsage } = process as { threadCpuUsage?: () => NodeJS.CpuUsage };
+  const { user, system } = threadCpuUsage.call(process);
+  return (user + system) / 1_000;
+}
+
+/**
+ * Work in proportion takes about 5 times as long for 5 MB as for 1 MB, and a loop within a loop 25 times. A limit in
+ * milliseconds would say more about the computer than about the code. The only one here is wide, against a hang: 5
+ * seconds for 5 MB.
+ * @param prepare makes everything for that many megabytes, and gives back what is to be timed
+ */
+function expectProportion(prepare: (megabytes: number) => () => unknown) {
+  const timeOf = (megabytes: number) => {
+    const run = prepare(megabytes);
+    const before = worked();
+    run();
+    const time = worked() - before;
+    expect(time).toBeLessThan(megabytes * 1_000);
+    return time;
+  };
+  const small = Math.min(timeOf(1), timeOf(1), timeOf(1));
+  // Below 5 milliseconds chance counts for more than the text.
+  const most = 12 * Math.max(small, 5);
+  // The best of three as well. When one is good enough, the others would change nothing.
+  let large = timeOf(5);
+  for (let left = 2; left > 0 && large >= most; left--) large = Math.min(large, timeOf(5));
+  expect(large).toBeLessThan(most);
+}
 
 /** A Lever post with this country, its own place and the list of its places. */
 const lever = (country: unknown, location: unknown, ...allLocations: unknown[]) =>
@@ -212,13 +257,42 @@ describe("the places of a post", () => {
   it("gives a place and a country as one line, of 300 and of 100 characters at most", () => {
     const hidden = `\u202e${hide("one")}\u200b`;
     const read = { places: ["New York", "Oslo"], countries: ["United States", null] };
-    expect(ashby([` New\n\tYork${hidden}`, `United\u2028States ${hidden}`], ["Oslo", hidden])).toMatchObject(read);
+    expect(ashby([` New \tYork${hidden}\n`, `United\u2028States ${hidden}`], ["Oslo", hidden])).toMatchObject(read);
     expect(lever(`United \r\n States${hidden}`, `New\u00a0York${hidden}`, `${hidden}Oslo`, hidden)).toMatchObject(read);
 
     const long = "x".repeat(400);
     const cut = { places: [long.slice(0, 300), long.slice(0, 100)], countries: [long.slice(0, 100), long.slice(0, 100)] };
     expect(ashby([long, long], ["", long])).toMatchObject(cut);
     expect(lever(long, long, long)).toMatchObject({ places: [long.slice(0, 300)], countries: [long.slice(0, 100)] });
+  });
+
+  /** A place with this name, as each service gives it. */
+  const named = (name: string) => [
+    readPost("greenhouse", { title: "A", location: { name } }, "b"), ashby([name, null]), ashby(["Oslo", null], [name, null]), lever(null, name), lever(null, "Oslo", name),
+  ];
+
+  it.each([
+    ["London\nParis, France", "London; Paris, France"],
+    ["London\r\nParis\u2028Oslo", "London; Paris; Oslo"],
+    [" London \n \u200b\n\n Paris\n", "London; Paris"],
+    ["\nNew\tYork\n", "New York"],
+    // What parts them already is not said twice.
+    ["London,\nParis;\nOslo, Norway", "London; Paris; Oslo, Norway"],
+    ["London\n,\nParis", "London; Paris"],
+  ])("puts a sign for a line break between two places: %j", (name, place) => {
+    for (const post of named(name)) expect(post!.places.at(-1)).toBe(place);
+    expect(readList("greenhouse", { jobs: [{ id: 1, title: "A", location: { name } }] })!.jobs[0]).toHaveProperty("places", [place]);
+  });
+
+  it("puts a space for a line break everywhere else, also where the place has the same words", () => {
+    const words = "South\nKorea";
+    expect(readPost("greenhouse", { title: words, company_name: words, location: { name: words } }, "b")).toMatchObject({
+      title: "South Korea", company: "South Korea", places: ["South; Korea"],
+    });
+    const at = { location: words, address: { postalAddress: { addressCountry: words } } };
+    const read = { title: "South Korea", places: ["South; Korea", "South Korea"], countries: ["South Korea", "South Korea"] };
+    expect(readList("ashby", { jobs: [{ id: "0a1b2c3d-4e5f-4a6b-8c7d-000000000001", title: words, ...at, secondaryLocations: [{ ...at, location: "" }] }] })!.jobs[0])
+      .toMatchObject(read);
   });
 
   it("ends a place and a country before an emoji that would be cut", () => {
@@ -228,6 +302,85 @@ describe("the places of a post", () => {
     expect(ashby([place, country])).toMatchObject(read);
     expect(lever(country, place)).toMatchObject(read);
     expect(readPost("greenhouse", { title: "A", location: { name: place } }, "b")).toHaveProperty("places", read.places);
+  });
+
+  it.each([
+    ["a flag", "\u{1f1eb}\u{1f1f7}"], ["a family", "👨\u200d👩\u200d👧\u200d👦"], ["a keycap", "1\ufe0f\u20e3"], ["a tone of skin", "👍\u{1f3fd}"],
+    ["a letter with marks", "e\u0301\u0302\u0303"], ["a Korean letter in parts", "\u1112\u1161\u11ab"],
+  ])("ends a place that is cut before %s", (_, sign) => {
+    for (let before = 301 - sign.length; before < 300; before++) {
+      const start = "x".repeat(before);
+      for (const post of named(`${start}${sign} and more`)) expect(post!.places.at(-1)).toBe(start);
+    }
+    // What just fits stays.
+    const fits = `${"x".repeat(300 - sign.length)}${sign}`;
+    for (const post of named(`${fits} and more`)) expect(post!.places.at(-1)).toBe(fits);
+  });
+
+  it("cuts no flag in two, however many stand in a row, and does not lose a place to a sign without end", () => {
+    for (const start of ["", "x", "xy", "xyz"]) {
+      const [place] = named(`${start}${"\u{1f1eb}\u{1f1f7}".repeat(100)}`)[0]!.places;
+      expect(place).toBe(`${start}${"\u{1f1eb}\u{1f1f7}".repeat(start ? 74 : 75)}`);
+    }
+    expect(named(`${"👩\u200d".repeat(200)}👩`)[0]!.places[0].length).toBeGreaterThan(290);
+  });
+
+  it("says that a place was cut, and only then", () => {
+    const towns = (letters: number) => `${"x".repeat(letters - 1)}y`;
+    for (const post of named(towns(301))) expect(post).toHaveProperty("placesCut", true);
+    for (const post of [...named(towns(300)), ...named(` \n${towns(300)}${" \u200b".repeat(300)}`)]) expect(post).not.toHaveProperty("placesCut");
+    // Without a name a place goes by its country, of which there are 100 characters.
+    expect(ashby(["", towns(101)])).toHaveProperty("placesCut", true);
+    expect(lever(towns(101), "")).toHaveProperty("placesCut", true);
+    expect(ashby(["", towns(100)])).not.toHaveProperty("placesCut");
+    // Nothing else that is cut counts.
+    expect(readPost("greenhouse", { title: towns(301), company_name: towns(301), content: "x".repeat(50_001) }, "b")).not.toHaveProperty("placesCut");
+  });
+
+  it("says that places were left out, and only then", () => {
+    const towns = (count: number) => Array.from({ length: count }, (_, i) => `Town ${i}`);
+    const both = (names: unknown[]) => [lever(null, ...(names as [unknown])), lever(null, "", ...names), ashby(...names.map((name): [unknown, null] => [name, null]))];
+    const nothing = ["Town 3", " Town\t3\n", "To\u200bwn 3", "", " \u200b", null, 5];
+    for (const post of [...both(towns(50)), ...both([...towns(50), ...nothing]), ...both([...nothing, ...towns(50)]), ...both([]), ...both(["Oslo"])]) {
+      expect(post).not.toHaveProperty("placesCut");
+    }
+    for (const post of [...both(towns(51)), ...both([...towns(50), ...nothing, "Oslo"])]) {
+      expect(post).toMatchObject({ places: towns(50), placesCut: true });
+    }
+  });
+
+  it("reads a list of places up to its 1,000th entry, and says when another place stands behind that", () => {
+    const many = (count: number, ...more: unknown[]) => [...Array(count).fill("Oslo"), ...more];
+    const at = (location: unknown) => ({ location, address: { postalAddress: { addressCountry: "Norway" } } });
+    const both = (names: unknown[]) => [
+      lever("Norway", "Oslo", ...names), readPost("ashby", { title: "A", ...at("Oslo"), secondaryLocations: names.map(at) }, "b"),
+    ];
+    for (const post of both(many(999, "Bergen"))) {
+      expect(post).toMatchObject({ places: ["Oslo", "Bergen"] });
+      expect(post).not.toHaveProperty("placesCut");
+    }
+    for (const post of both(many(1_000, "Bergen"))) expect(post).toMatchObject({ places: ["Oslo"], placesCut: true });
+    for (const post of both(many(1_000, "Oslo", " Oslo\n", "Os\u200blo", ...many(5_000), "Bergen"))) {
+      expect(post).toMatchObject({ places: ["Oslo"], placesCut: true });
+    }
+    // Nothing is lost when no other place stands there.
+    for (const post of both(many(1_000, "Oslo", " Oslo\n", "Os\u200blo", ...many(5_000)))) {
+      expect(post).toMatchObject({ places: ["Oslo"], countries: ["Norway"] });
+      expect(post).not.toHaveProperty("placesCut");
+    }
+    for (const nothing of ["", " \u200b", null, 5, {}]) {
+      expect(lever("Norway", "Oslo", ...many(1_000, nothing))).not.toHaveProperty("placesCut");
+      expect(lever("Norway", "", ...Array(2_000).fill(nothing))).toMatchObject({ places: ["Norway"], countries: ["Norway"] });
+      expect(lever("Norway", "", ...Array(2_000).fill(nothing))).not.toHaveProperty("placesCut");
+    }
+    // On Ashby another country makes another place.
+    const abroad = { ...at("Oslo"), address: { postalAddress: { addressCountry: "Sweden" } } };
+    expect(readPost("ashby", { title: "A", ...at("Oslo"), secondaryLocations: [...many(1_000).map(at), abroad] }, "b")).toHaveProperty("placesCut", true);
+  });
+
+  it("keeps a place on Ashby twice when only one of them has a country", () => {
+    const read = { places: ["Toronto", "Toronto"], countries: ["Canada", null] };
+    expect(ashby(["Toronto", "Canada"], ["Toronto", null], ["Toronto", "Canada"])).toMatchObject(read);
   });
 
   it("hears nothing in a value of the wrong kind", () => {
@@ -256,6 +409,7 @@ const uuid = (n: number) => `0a1b2c3d-4e5f-4a6b-8c7d-${String(n).padStart(12, "0
 describe("readList", () => {
   const OLD = "2026-11-02T09:00:00-05:00";
   const NEW = "2026-12-20T09:00:00-05:00";
+  const NOW = Date.parse(NEW);
   const CLOSES = "2027-01-15T23:59:00-05:00";
   const [ashbyJob] = ashbyBoard.jobs;
 
@@ -355,11 +509,17 @@ describe("readList", () => {
     });
   });
 
-  it("gives a job once that stands there twice, and does not call that list whole", () => {
+  it("gives a job once that stands there twice. Only on Greenhouse is the list then not whole", () => {
+    // The total of Greenhouse counts it twice, so another job is missing.
     const twice = [{ id: 1, title: "Old", first_published: OLD }, { id: " 1 ", title: "New", first_published: NEW }];
-    expect(readList("greenhouse", answer("greenhouse", twice))).toMatchObject({ count: 2, complete: false, jobs: [{ id: "1", title: "New" }] });
-    const capitals = [{ id: uuid(1), text: "A" }, { id: uuid(1).toUpperCase(), text: "B" }];
-    expect(readList("lever", capitals)).toMatchObject({ count: 2, complete: false, jobs: [{ id: uuid(1), title: "A" }] });
+    for (const total of [1, 2]) {
+      expect(readList("greenhouse", answer("greenhouse", twice, total))).toMatchObject({ count: 2, complete: false, jobs: [{ id: "1", title: "New" }] });
+    }
+    const capitals = [{ id: uuid(1), title: "A", text: "A" }, { id: uuid(1).toUpperCase(), title: "B", text: "B" }];
+    for (const site of ["ashby", "lever"] as const) {
+      expect(readList(site, answer(site, capitals))).toMatchObject({ count: 2, complete: true, jobs: [{ id: uuid(1), title: "A" }] });
+      expect(readList(site, answer(site, [...capitals, { id: uuid(2) }]))).toMatchObject({ count: 3, complete: false, jobs: { length: 1 } });
+    }
   });
 
   it("believes a Greenhouse list only when it says how long it is", () => {
@@ -418,7 +578,7 @@ describe("readList", () => {
   it("gives a title and a place as one line of 300 characters, without what nobody can see", () => {
     const hidden = `\u202e${hide("one")}`;
     expect(greenhouse({ title: ` Data\n${hidden}\u2028 Analyst${hidden}`, location: { name: `Seoul${hidden}\r\nKorea` } }).jobs[0])
-      .toMatchObject({ title: "Data Analyst", places: ["Seoul Korea"] });
+      .toMatchObject({ title: "Data Analyst", places: ["Seoul; Korea"] });
     const long = `${"x".repeat(299)}\u{1f600}`;
     expect(greenhouse({ title: long, location: { name: long } }).jobs[0]).toMatchObject({ title: "x".repeat(299), places: ["x".repeat(299)] });
   });
@@ -429,6 +589,17 @@ describe("readList", () => {
     expect([list.count, list.complete, list.jobs.length]).toEqual([50_001, false, 50_000]);
     const whole = readList("greenhouse", answer("greenhouse", jobs.slice(1)))!;
     expect([whole.count, whole.complete, whole.jobs.length]).toEqual([50_000, true, 50_000]);
+  });
+
+  it("keeps the newest of a list that is cut, wherever they stand, and leaves out first what has no date", () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString();
+    // The oldest first, as a board can give them. The first two say no day.
+    const jobs = Array.from({ length: 50_003 }, (_, n) => ({ id: uuid(n), title: "A", publishedAt: n < 2 ? undefined : at(n) }));
+    const list = readList("ashby", { jobs })!;
+    expect([list.count, list.complete, list.jobs.length]).toEqual([50_003, false, 50_000]);
+    expect([list.jobs[0], list.jobs.at(-1)]).toMatchObject([{ id: uuid(50_002), postedAt: at(50_002) }, { id: uuid(3), postedAt: at(3) }]);
+    const few = readList("ashby", { jobs: [...jobs.slice(0, 2), ...Array(50_000).fill({}), ...jobs.slice(2, 5)] })!;
+    expect(few.jobs.map(({ id }) => id)).toEqual([4, 3, 2, 0, 1].map(uuid));
   });
 
   it("cuts a country shorter than a place, also where both are the same words", () => {
@@ -457,31 +628,44 @@ describe("readList", () => {
   const inKorea = (location: string) => ({ location, address: { postalAddress: { addressCountry: "한국" } } });
   const hidden = "\u200b".repeat(290);
 
-  // The rule is about 100 ms, because the helper answers nobody meanwhile. The best of three runs counts, and the limit
-  // leaves room for a slower computer.
-  it.each<[string, "ashby" | "greenhouse" | "lever", (n: number) => unknown]>([
+  // The helper answers nobody meanwhile. A list of 5 MB should take less than 0.2 seconds on a computer that is not busy.
+  // The number behind some of them is how many different lines such a list has: each is looked at once.
+  it.each<[string, "ashby" | "greenhouse" | "lever", (n: number) => unknown, number?]>([
     ["jobs with nothing in them", "greenhouse", () => ({})],
     ["nulls", "greenhouse", () => null],
     ["short titles", "greenhouse", (n) => ({ id: n, title: "a" })],
     ["dates", "greenhouse", (n) => ({ id: n, title: "a", first_published: NEW, application_deadline: NEW })],
+    ["dates in no order", "ashby", (n) => ({ publishedAt: new Date((n * 7_919_000_000) % NOW).toISOString() })],
     ["hidden signs", "greenhouse", (n) => ({ id: n, title: `${hidden}a${n}`, company_name: hidden, location: { name: `${hidden}b${n}` } })],
     ["pages", "greenhouse", (n) => ({ id: n, title: "a", absolute_url: `https://cloverlegal.example/${"\u{1f600}".repeat(400)}` })],
-    ["Lever jobs, each with 1,000 times the same place", "lever", (n) => onLever(n, times(1_000, () => "a"))],
-    ["Lever jobs, all with the same 50 places", "lever", (n) => onLever(n, times(50, (i) => `p${i}`))],
-    ["Lever jobs, all with the same 1,000 places", "lever", (n) => onLever(n, times(1_000, (i) => `p${i}`))],
+    ["places that are cut", "greenhouse", (n) => ({ id: n, title: "a", location: { name: `${n}${"x".repeat(290)}${"\u{1f1eb}\u{1f1f7}".repeat(5)}` } })],
+    ["Lever jobs, each with 1,000 times the same place", "lever", (n) => onLever(n, times(1_000, () => "a")), 2],
+    ["Lever jobs, all with the same 50 places", "lever", (n) => onLever(n, times(50, (i) => `p${i}`)), 51],
+    ["Lever jobs, all with the same 1,000 places", "lever", (n) => onLever(n, times(1_000, (i) => `p${i}`)), 1_001],
     ["Lever jobs, each with 50 places of its own", "lever", (n) => onLever(n, times(50, (i) => `서울${n * 50 + i}`))],
-    ["Ashby jobs, all with the same 50 places", "ashby", (n) => onAshby(n, times(50, (i) => inKorea(`서울${i}`)))],
-    ["Ashby jobs, each with 1,000 places without a name", "ashby", (n) => onAshby(n, times(1_000, () => 0))],
-  ])("is quick with 5 MB of %s", (_, site, job) => {
-    const jobs: string[] = [];
-    for (let bytes = 0; bytes < 5_000_000; bytes += Buffer.byteLength(jobs.at(-1)!) + 1) jobs.push(JSON.stringify(job(jobs.length + 1)));
-    const runs = times(3, () => {
-      const data = answer(site, JSON.parse(`[${jobs}]`));
-      const started = performance.now();
-      readList(site, data);
-      return performance.now() - started;
+    ["Ashby jobs, all with the same 50 places", "ashby", (n) => onAshby(n, times(50, (i) => inKorea(`서울${i}`))), 52],
+    ["Ashby jobs, each with 1,000 places without a name", "ashby", (n) => onAshby(n, times(1_000, () => 0)), 1],
+  ])("reads megabytes of %s in proportion", (_, site, job, lines) => {
+    const rows: string[] = [];
+    const ends: number[] = [];
+    for (let bytes = 0; bytes < 5_000_000; ends.push(bytes)) {
+      rows.push(JSON.stringify(job(rows.length + 1)));
+      bytes += Buffer.byteLength(rows.at(-1)!) + 1;
+    }
+    /** Read anew for each run, so that no text in it is known from the one before. */
+    const list = (megabytes: number) => {
+      const count = ends.findIndex((bytes) => bytes >= megabytes * 1_000_000) + 1;
+      return answer(site, JSON.parse(`[${rows.slice(0, count)}]`), count);
+    };
+    expectProportion((megabytes) => {
+      const data = list(megabytes);
+      return () => readList(site, data);
     });
-    expect(Math.min(...runs)).toBeLessThan(300);
+    if (lines === undefined) return;
+    const data = list(5);
+    const before = looks.count;
+    readList(site, data);
+    expect(looks.count - before).toBeLessThanOrEqual(lines);
   });
 });
 
@@ -577,6 +761,30 @@ describe("htmlToText", () => {
     expect(shown(html)).toBe(withoutSpaces(text));
   });
 
+  it("reads the names of more signs, with their semicolon", () => {
+    const names = {
+      ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", minus: "\u2212", le: "\u2264", ge: "\u2265", rarr: "\u2192", larr: "\u2190", check: "\u2713",
+      bdquo: "\u201e", sbquo: "\u201a", oelig: "\u0153", OElig: "\u0152", scaron: "\u0161", Scaron: "\u0160", infin: "\u221e",
+    };
+    for (const [name, sign] of Object.entries(names)) {
+      const html = `a&${name};b &${name}b`;
+      expect([name, htmlToText(html)]).toEqual([name, `a${sign}b &${name}b`]);
+      expect([name, shown(html)]).toEqual([name, withoutSpaces(`a${sign}b &${name}b`)]);
+    }
+  });
+
+  it("reads six names in capitals too, with or without a semicolon", () => {
+    for (const [name, sign] of Object.entries({ AMP: "&", LT: "<", GT: ">", QUOT: '"', COPY: "\u00a9", REG: "\u00ae" })) {
+      for (const html of [`a&${name};b`, `a&${name}b`]) {
+        expect([html, htmlToText(html)]).toEqual([html, `a${sign}b`]);
+        expect([html, shown(html)]).toEqual([html, `a${sign}b`]);
+      }
+    }
+    // No other name has two forms.
+    const others = "&Amp; &NBSP; &POUND; &TRADE; &NDASH; &Rarr; &LE; &Le;";
+    expect(htmlToText(others)).toBe(others);
+  });
+
   it("knows the names of all signs from 160 to 255", () => {
     const names =
       "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para " +
@@ -643,21 +851,99 @@ describe("htmlToText", () => {
     expect(shown(html)).toBe("ad");
   });
 
-  it("lets a tag end itself within a drawing, and nowhere else", () => {
-    for (const tag of ["title", "style", "script", "template"]) {
-      for (const [html, text] of [
-        [`<svg><${tag}/></svg>Requirements`, "Requirements"],
-        [`<svg class="a"><svg></svg><${tag} /><path d="M0"/></svg>Requirements`, "Requirements"],
-        [`<svg><${tag}>a</${tag}></svg>Requirements`, "Requirements"],
-        [`<math><${tag}/></math>Requirements`, "Requirements"],
-        [`<svg/><${tag}/>a</${tag}>Requirements`, "Requirements"],
-        [`<svg></svg></svg><svg><${tag}/></svg>Requirements`, "Requirements"],
-        [`a<${tag}/>Requirements`, "a"],
-      ]) {
-        expect([html, htmlToText(html)]).toEqual([html, text]);
-        expect([html, shown(html)]).toEqual([html, text]);
+  it("leaves out the text of these tags and of no others", () => {
+    // Every other name that HTML has or had, but those without an inside, or whose inside a browser takes out or moves.
+    const others =
+      "a abbr acronym address applet article aside audio b bdi bdo big blink blockquote button canvas center cite code data " +
+      "datalist dd del details dfn dialog dir div dl dt em fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 header " +
+      "hgroup i ins kbd label legend li main map mark marquee menu meter multicol nav nobr object ol output p picture pre " +
+      "progress q rb rp rt rtc ruby s samp search section slot small spacer span strike strong sub summary sup table textarea time tt u " +
+      "ul var video xmp";
+    for (const tag of others.split(" ")) expect([tag, withoutSpaces(htmlToText(`a<${tag}>b</${tag}>c`)).replace("-", "")]).toEqual([tag, "abc"]);
+    for (const tag of ["template", ...RAW]) expect([tag, htmlToText(`a<${tag}>b</${tag}>c`)]).toEqual([tag, "ac"]);
+  });
+
+  const DRAWINGS = ["svg", "math"];
+  /** Every kind of thing that a page never draws, within both kinds of drawings. */
+  const inDrawings = ["template", ...RAW].flatMap((tag) => DRAWINGS.map((drawing) => [drawing, tag]));
+  /** Reads these as given here, and finds the same words as a browser. */
+  const reads = (rows: string[][]) => {
+    for (const [html, text] of rows) {
+      expect([html, htmlToText(html)]).toEqual([html, text]);
+      expect([html, shown(html)]).toEqual([html, withoutSpaces(text)]);
+    }
+  };
+
+  it.each(inDrawings)("lets a tag end itself within %s, and nowhere else: %s", (drawing, tag) => {
+    reads([
+      [`<${drawing}><${tag}/></${drawing}>Requirements`, "Requirements"],
+      [`<${drawing} class="a"><${drawing}></${drawing}><${tag} /><path d="M0"/></${drawing}>Requirements`, "Requirements"],
+      [`<${drawing}><${drawing}/><${tag}/></${drawing}>Requirements`, "Requirements"],
+      [`<${drawing}><${drawing}/></${drawing}><p>Requirements</p>`, "Requirements"],
+      [`<${drawing}><${tag}>a</${tag}></${drawing}>Requirements`, "Requirements"],
+      [`<${drawing}></${drawing}></${drawing}><${drawing}><${tag}/></${drawing}>Requirements`, "Requirements"],
+    ]);
+    // The page of jsdom runs no scripts, so there a noscript holds tags like any other.
+    if (tag === "noscript") return;
+    reads([
+      [`<${drawing}/><${tag}/>a</${tag}>Requirements`, "Requirements"],
+      [`<${drawing}><${drawing}/></${drawing}><${tag}/>a</${tag}>Requirements`, "Requirements"],
+      [`a<${tag}/>Requirements`, "a"],
+    ]);
+  });
+
+  it.each(inDrawings)("ends in %s what is not drawn where a browser ends it: %s", (drawing, tag) => {
+    reads([
+      [`<${drawing}><${tag}>a</${drawing}>Requirements`, "Requirements"],
+      [`<${drawing}><${tag}>a</${drawing}><p>b</p><${tag}>c</${tag}>Requirements`, "b\n\nRequirements"],
+      [`<${drawing}><g><${tag}>a<b2>b</b2></g2></${tag}><text>c</text></g></${drawing}>Requirements`, "cRequirements"],
+      // The end of a drawing within it is not its own end.
+      [`<${drawing}><${tag}>a<${drawing}>b</${drawing}>c</${tag}>d</${drawing}>e`, "de"],
+      [`<${drawing}><${tag}>a<${drawing}/>b</${tag}>d</${drawing}>e`, "de"],
+      [`<${drawing}><${tag}>a<${drawing}><${tag}>b</${drawing}>c</${tag}>d</${drawing}>e`, "de"],
+      [`<${drawing}><${tag}>a<${drawing}>b</${tag}>c</${drawing}>d`, "cd"],
+      // A comment and the value of an attribute end nothing.
+      [`<${drawing}><${tag}><!-- </${drawing}> --><g a="</${tag}>">b</g></${tag}></${drawing}>c`, "c"],
+      [`<${drawing}><${tag}>a`, ""],
+    ]);
+  });
+
+  it("ends a drawing at a tag that never stands in one", () => {
+    const ends = "p div ul ol li h1 h2 h3 h4 h5 h6 table br".split(" ");
+    for (const [drawing, tag] of inDrawings) {
+      for (const name of ends) {
+        // Within the title of an svg a page stands again. There nothing but the title ends.
+        const isPage = drawing === "svg" && tag === "title";
+        const html = `<${drawing}><${tag}>a<${name}>b`;
+        expect([html, htmlToText(html).replace("- ", "")]).toEqual([html, isPage ? "" : "b"]);
+        expect([html, shown(html)]).toEqual([html, isPage ? "" : "b"]);
+        // Behind it no tag ends itself any more.
+        if (tag === "noscript" || isPage) continue;
+        const behind = `<${drawing}><g><${name}>b<${tag}/>c</${tag}>d`;
+        const words = tag === "template" || name !== "table" ? "bd" : shown(behind);
+        expect([behind, withoutSpaces(htmlToText(behind)).replace("-", "")]).toEqual([behind, words]);
+        expect([behind, shown(behind)]).toEqual([behind, words]);
       }
     }
+    reads([
+      ["<svg><title>a<br>b<p>c</p></title></svg>Requirements", "Requirements"],
+      ["<svg><style>a<br>Requirements", "Requirements"],
+      ["<svg><style>a<br/>Requirements", "Requirements"],
+      ["<svg><style>a<section>b</section></style></svg>Requirements", "Requirements"],
+      ["<svg><foreignObject><p>a</p></foreignObject><title/></svg>Requirements", "a\n\nRequirements"],
+      // A drawing within another is a part of that one.
+      ["<svg><math><title>a<br>b</title></math></svg>Requirements", "Requirements"],
+      ["<math><svg><title>a<br>Requirements", "Requirements"],
+    ]);
+  });
+
+  it("ends a template at its own end, also when a drawing within it has none", () => {
+    reads([
+      ["<template><svg>a</template>b", "b"],
+      ["<template><svg><title>a</template>b<title/>c</title>d", "bd"],
+      ["<template><svg><template>a</template>b</svg>c</template>d", "d"],
+      ["<template><svg><template>a</svg>c</template>d", "d"],
+    ]);
   });
 
   it("parts the attributes of a tag only where a browser does", () => {
@@ -711,53 +997,50 @@ describe("htmlToText", () => {
 describe("the text of a stranger", () => {
   const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
 
-  it.each(["<", "&", "[data:image/", "<script>", "<li>", " ", "\u00a0", "&nbsp;", "\n "])(
-    "is quick with a million characters of %j",
-    (piece) => {
-      const text = `${piece.repeat(1_000_000 / piece.length)}x`;
-      const started = performance.now();
-      htmlToText(text);
-      readPost("ashby", { title: "A", descriptionPlain: text }, "b");
-      expect(performance.now() - started).toBeLessThan(1_000);
-    },
-  );
-
-  // A pattern or a search that starts again for each of these would go over the rest of the text each time.
+  // Each of these is read in five ways. The five texts together have 1 or 5 MB, and a post of 5 MB should take less than
+  // a second on a computer that is not busy. A pattern or a search that starts again for each piece would go over the
+  // rest of the text each time.
+  const plain = ["<", "&", "[data:image/", "<script>", "<li>", " ", "\u00a0", "&nbsp;", "\n "];
   const markup = [
     "<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>", "&amp", "&noti",
     "<template>", "<template></template>", "<title>", "<title></title>", "<title></iframe>",
+    // Here everything stands in everything, and the last one ends nothing.
+    "<svg></math>", "<svg><title>", "<svg><g><p>", "<math><style></svg>",
   ];
   const unseen = ["\u200b", "👩\u200d", "👩&#x200D;", "&#8203;", "<b>\u200b", "<p>\u200b</p>", "&shy"];
   const pictures = ["[data:image/]", "\n[data:image/]\n", "[data:image/a", "[data:image/a\n", "[data:image/;base64,a\na\n", "a\n"];
-  it.each([...markup, ...unseen, "\r", ...pictures])(
-    "is quick with a million characters of %j as well",
-    (piece) => {
-      const text = `${piece.repeat(1_000_000 / piece.length)}x`;
-      const started = performance.now();
-      htmlToText(text);
-      htmlToText(`<a ${text}`);
-      htmlToText(`<!--${text}`);
-      readPost("ashby", { title: "A", descriptionPlain: text }, "b");
-      readPost("ashby", { title: "A", descriptionPlain: `[data:image/png;base64,${text}` }, "b");
-      expect(performance.now() - started).toBeLessThan(1_000);
-    },
+  it.each([...plain, ...markup, ...unseen, "\r", ...pictures])("reads megabytes of %j in proportion", (piece) =>
+    expectProportion((megabytes) => {
+      const text = `${piece.repeat((megabytes * 200_000) / piece.length)}x`;
+      return () => {
+        htmlToText(text);
+        htmlToText(`<a ${text}`);
+        htmlToText(`<!--${text}`);
+        readPost("ashby", { title: "A", descriptionPlain: text }, "b");
+        readPost("ashby", { title: "A", descriptionPlain: `[data:image/png;base64,${text}` }, "b");
+      };
+    }),
   );
 
-  it.each([" ", ",", "\u0344", "a ", "\u200b", "2026-12-28T02:45:00Z"])("is quick with lines of 300,000 characters of %j", (piece) => {
-    const text = `${piece.repeat(300_000 / piece.length)}x`;
-    const started = performance.now();
-    readPost("greenhouse", { title: text, company_name: text, location: { name: text }, application_deadline: text }, "b");
-    lever(text, text, text);
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
+  it.each([" ", ",", "\u0344", "a ", "\u200b", "2026-12-28T02:45:00Z", "a\n"])("reads long lines of %j in proportion", (piece) =>
+    expectProportion((megabytes) => {
+      const text = `${piece.repeat((megabytes * 60_000) / piece.length)}x`;
+      return () => {
+        readPost("greenhouse", { title: text, company_name: text, location: { name: text }, application_deadline: text }, "b");
+        lever(text, text, text);
+      };
+    }),
+  );
 
-  it.each(["a", null, { location: "a" }])("is quick with five million places of %j", (place) => {
-    const list = Array(5_000_000).fill(place);
-    const started = performance.now();
-    readPost("lever", { text: "A", categories: { allLocations: list } }, "b");
-    readPost("ashby", { title: "A", secondaryLocations: list }, "b");
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
+  it.each(["a", null, { location: "a" }])("reads millions of places of %j in proportion", (place) =>
+    expectProportion((millions) => {
+      const list = Array(millions * 1_000_000).fill(place);
+      return () => {
+        readPost("lever", { text: "A", categories: { allLocations: list } }, "b");
+        readPost("ashby", { title: "A", secondaryLocations: list }, "b");
+      };
+    }),
+  );
 
   it("lets no hidden sentence through, sent as it is or as a number", () => {
     const fields = { title: `A${hide("one")}`, location: `Seoul${hide("two")}`, descriptionPlain: `b${hide("three")}\u200b` };
@@ -891,6 +1174,24 @@ describe("the text of a stranger", () => {
     expect(text(`a\n[data:image/png;base64,${data}\nRequirements`)).toBe("a\n\nRequirements");
     // Data in another form has other signs. It ends at the first space.
     expect(text("a [data:image/svg+xml,%3Csvg%20a='1'%3E Go")).toBe("a  Go");
+  });
+
+  it("takes no line for data that a word of the post stands before", () => {
+    const start = "a [data:image/png;base64,AAAA";
+    expect(text(`${start}\nRequirements\nBBBB=\nmore`)).toBe("a\nRequirements\nBBBB=\nmore");
+    expect(text(`${start}\n${"B".repeat(76)}\nRequirements\nBBBB=\nmore`)).toBe("a\nRequirements\nBBBB=\nmore");
+  });
+
+  it("takes a line of 40 letters behind a picture for data, and one of 39 for words", () => {
+    const start = "a [data:image/png;base64,AAAA";
+    expect(text(`${start}\n${"B".repeat(40)}\nmore`)).toBe("a\nmore");
+    expect(text(`${start}\n${"B".repeat(39)}\nmore`)).toBe(`a\n${"B".repeat(39)}\nmore`);
+  });
+
+  it("ends a picture at another sign on its first line, also when a ] stands on the next", () => {
+    for (const rest of ["(\nBBBB]", "\u2022 Go\nBBBB] b", ".\n]"]) {
+      expect(text(`a [data:image/png;base64,AAAA${rest}`)).toBe(`a ${rest}`);
+    }
   });
 
   it("leaves one line break where a line held nothing but pictures", () => {

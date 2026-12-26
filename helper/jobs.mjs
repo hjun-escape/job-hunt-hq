@@ -62,41 +62,60 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
    * several can arrive together. Each is then read as a whole, and between two of them the helper does its other work,
    * such as telling the app that it is still there.
    * @param {Response} response
-   * @param {AbortSignal} [signal]
+   * @param {AbortSignal} over
    */
-  function endingInTurn(response, signal) {
+  function endingInTurn(response, over) {
     const flush = async () => {
       turn = turn.then(() => nextRound());
       await turn;
-      signal?.throwIfAborted();
+      over.throwIfAborted();
     };
     return new Response(response.body?.pipeThrough(new TransformStream({ flush })));
   }
 
   /**
-   * The way one call asks. Its time starts now.
+   * One call, whose time starts now: the way it asks, and the way it waits for its parts.
    * @param {AbortSignal} [signal] the caller's
-   * @returns {Ask}
    */
   function startCall(signal) {
     signal?.throwIfAborted();
+    const failed = new AbortController();
+    const over = signal ? AbortSignal.any([signal, failed.signal]) : failed.signal;
     const timeUp = AbortSignal.timeout(limits.totalMs);
-    const until = signal ? AbortSignal.any([signal, timeUp]) : timeUp;
+    const until = AbortSignal.any([over, timeUp]);
 
-    return async function ask(url) {
+    /** @type {Ask} */
+    async function ask(url) {
       try {
         // The request's own time is counted by `web`, because a request can wait for its turn longer than that.
         const response = await web(url, { signal: until, timeoutMs: limits.requestMs });
-        if (response.status === 200) return { data: await readJson(endingInTurn(response, signal), limits.maxBytes) };
+        if (response.status === 200) return { data: await readJson(endingInTurn(response, over), limits.maxBytes) };
         response.body?.cancel().catch(() => {}); // Nobody reads it, and it would hold the connection.
         return { why: response.status === 404 ? "not-found" : "no-answer" };
       } catch (error) {
-        signal?.throwIfAborted();
+        over.throwIfAborted();
         if (error instanceof TooBig) return { why: "too-big" };
         if (!isOfNetwork(error)) throw error;
         return { why: timeUp.aborted ? "no-time" : "no-answer" };
       }
-    };
+    }
+
+    /**
+     * What each part gives. With the first that fails the call is over: a request that still waits for its turn is
+     * never sent, and no other answer is read.
+     * @template T
+     * @param {Promise<T>[]} parts
+     */
+    async function together(parts) {
+      try {
+        return await Promise.all(parts);
+      } catch (error) {
+        failed.abort(error);
+        throw error;
+      }
+    }
+
+    return { ask, together };
   }
 
   return {
@@ -107,7 +126,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
      * @returns {Promise<Verdict & { checkedAt: string, job?: string, page?: string, post?: Post }>}
      */
     async posting(text, signal) {
-      const ask = startCall(signal);
+      const { ask } = startCall(signal);
       const checkedAt = new Date(now()).toISOString();
       const link = readLink(text);
       if ("problem" in link) return { ...unsure(link.problem), checkedAt };
@@ -122,7 +141,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
      * @returns {Promise<{ checkedAt: string, jobs: (Verdict & { job?: string })[] }>}
      */
     async stillOpen(texts, signal) {
-      const ask = startCall(signal);
+      const { ask, together } = startCall(signal);
       const checkedAt = new Date(now()).toISOString();
       /** @type {Map<string, Promise<Verdict>>} */
       const verdicts = new Map();
@@ -138,14 +157,16 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
         // and nobody could say whether it is ever cut.
         if (link.site !== "lever") {
           const verdict = verdictOf(link, await boardOf(link));
-          if (verdict.outcome !== "not-listed" || link.site === "ashby") return verdict;
+          const isMissing = verdict.outcome === "not-listed" || ("why" in verdict && verdict.why === "board-empty");
+          if (!isMissing || link.site === "ashby") return verdict;
         }
-        // Greenhouse is asked again for a job that its board does not list, so that `posting` never says it is open.
+        // Greenhouse is asked again for a job that its board does not list, also when that lists none at all. So the
+        // two functions never say different things of one job.
         const answer = await readByAddress(link, ask, () => boardOf(link));
         return answer.outcome === "open" ? { outcome: "open" } : answer;
       };
 
-      const jobs = await Promise.all(
+      const jobs = await together(
         texts.map(async (text) => {
           const link = readLink(text);
           if ("problem" in link) return unsure(link.problem);
@@ -163,7 +184,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
      * @returns {Promise<{ checkedAt: string, boards: BoardJobs[] }>}
      */
     async boardJobs(boards, signal) {
-      const ask = startCall(signal);
+      const { ask, together } = startCall(signal);
       const checkedAt = new Date(now()).toISOString();
       const asked = boards.map(({ site, board }) => ({ site, board }));
       /** @type {{ checkedAt: string, boards: BoardJobs[] }} */
@@ -172,7 +193,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       const room = limits.answerBytes - bytesOf(answer);
       /** @type {Map<string, Promise<Fitted | Unsure>>} */
       const lists = new Map();
-      const read = await Promise.all(
+      const read = await together(
         asked.map(async (board) => {
           if (!on[board.site]) return unsure("switched-off");
           return once(lists, sameBoard(board), async () => {
