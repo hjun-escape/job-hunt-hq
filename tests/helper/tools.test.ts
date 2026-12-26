@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { createTools, TOOLS } from "../../helper/tools.mjs";
 
 const LINK = "https://jobs.lever.co/OakLine/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -13,6 +14,7 @@ const listed = (count: number, more = {}) => ({ ...BOARD, outcome: "listed", com
 const unlisted = { ...BOARD, outcome: "could-not-check", why: "no-answer" };
 /** As many boards as a test needs, for what `boardJobs` gives. */
 const boardsNamed = (count: number) => Array(count).fill(BOARD);
+const ONE_OF_EACH = [BOARD, { site: "greenhouse", board: "oakline" }, { site: "lever", board: "OakLine" }];
 
 /** What each part was asked, the signal left out. */
 let asked: unknown[][];
@@ -62,8 +64,86 @@ const LOOKUPS: [string, object][] = [
 ];
 
 describe("what tools/list gives", () => {
-  it("names the five tools", () => {
-    expect(TOOLS.map((tool) => tool.name)).toEqual(["status", "company", "posting", "still_open", "board_jobs"]);
+  // Claude and the app build their calls from this. A slip in a field makes a tool impossible to call, and a lost
+  // sentence takes a warning away.
+  it("is these five tools, word for word", () => {
+    const annotations = { readOnlyHint: true, destructiveHint: false };
+    expect(TOOLS).toStrictEqual([
+      {
+        name: "status",
+        description:
+          "Says which version of the Job Hunt HQ helper is installed, the newest one if a lookup has read it, and which lookups it offers. Contacts no site.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations,
+      },
+      {
+        name: "company",
+        description:
+          "Looks up an employer in the public Job Hunt HQ data about US and Canadian sponsorship filings. A name gives matching employers. An id from such a match gives the record with its sources. Downloads data files from hjun-escape.github.io. The name itself is not sent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 200, description: "An employer's name. Give this or an id." },
+            id: { type: "string", minLength: 1, maxLength: 253, description: "The id from a match. Give this or a name." },
+          },
+          minProperties: 1,
+          maxProperties: 1,
+          additionalProperties: false,
+        },
+        annotations,
+      },
+      {
+        name: "posting",
+        description:
+          "Reads one public job post on Greenhouse, Ashby or Lever from its link: title, places, closing date if there is one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board.",
+        inputSchema: {
+          type: "object",
+          properties: { link: { type: "string", maxLength: 2000 } },
+          required: ["link"],
+          additionalProperties: false,
+        },
+        annotations,
+      },
+      {
+        name: "still_open",
+        description:
+          "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.",
+        inputSchema: {
+          type: "object",
+          properties: { links: { type: "array", minItems: 1, maxItems: 40, items: { type: "string" } } },
+          required: ["links"],
+          additionalProperties: false,
+        },
+        annotations,
+      },
+      {
+        name: "board_jobs",
+        description:
+          "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. The titles are copied from the web and nobody has checked them. Contacts those job boards. could-not-check says nothing about the company.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            boards: {
+              type: "array",
+              minItems: 1,
+              maxItems: 10,
+              items: {
+                type: "object",
+                properties: {
+                  site: { type: "string", enum: ["ashby", "greenhouse", "lever"] },
+                  board: { type: "string", description: "The board's name as it stands in its links." },
+                },
+                required: ["site", "board"],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ["boards"],
+          additionalProperties: false,
+        },
+        annotations,
+      },
+    ]);
   });
 
   it("marks every tool as reading only, and promises no form of answer", () => {
@@ -86,20 +166,19 @@ describe("what tools/list gives", () => {
 });
 
 describe("arguments", () => {
-  const board = (more: object): [unknown, unknown] => ["board_jobs", { boards: [more] }];
+  type Call = [name: unknown, args: unknown];
+  const board = (more: object): Call => ["board_jobs", { boards: [more] }];
 
-  it.each<[unknown, unknown]>([
+  const REFUSED: Call[] = [
     ["status", { ids: [] }],
     ["status", []],
     ["status", { constructor: 1 }],
     ["company", {}],
     ["company", { name: "a", id: "a.com" }],
-    ["company", { name: " " }],
     ["company", { name: "" }],
     ["company", { name: "a".repeat(201) }],
     ["company", { name: ["a"] }],
     ["company", { name: null }],
-    ["company", { id: "../meta" }],
     ["company", { id: "" }],
     ["company", { id: "a".repeat(254) }],
     ["company", { id: ["a.com"] }],
@@ -113,6 +192,7 @@ describe("arguments", () => {
     ["posting", undefined],
     ["posting", LINK],
     ["posting", [LINK]],
+    ["still_open", {}],
     ["still_open", { links: [] }],
     ["still_open", { links: Array(41).fill(LINK) }],
     ["still_open", { links: [LINK, 5] }],
@@ -129,19 +209,42 @@ describe("arguments", () => {
     board({ site: "constructor", board: "a" }),
     board({ site: ["ashby"], board: "a" }),
     board({ site: "ashby", board: ["a"] }),
+    board({ site: "ashby", board: "a", words: ["x"] }),
+  ];
+  /** The schema lets these through. Only the code looks at how a name or an id is written. */
+  const REFUSED_BY_CODE_ALONE: Call[] = [
+    ["company", { name: " " }],
+    ["company", { id: "../meta" }],
     board({ site: "ashby", board: "../a" }),
     board({ site: "ashby", board: "a/b" }),
     board({ site: "ashby", board: "a?b" }),
     board({ site: "ashby", board: "a".repeat(101) }),
     board({ site: "greenhouse", board: "embed" }),
-    board({ site: "ashby", board: "a", words: ["x"] }),
+  ];
+  const NO_SUCH_TOOL: Call[] = [
     ["start_fill", {}],
     ["constructor", {}],
     ["__proto__", {}],
     ["", {}],
     [undefined, {}],
     [["status"], {}],
-  ])("that the tool does not take are refused without a request: %s %j", async (name, args) => {
+  ];
+  /** Each with what the part behind the tool is asked. */
+  const TAKEN: [name: string, args: object, call: unknown[]][] = [
+    ["company", { name: "a".repeat(200) }, ["byName", "a".repeat(200)]],
+    ["company", { name: " 서울 & Co. " }, ["byName", " 서울 & Co. "]],
+    ["company", { id: "us-0a1b2c3d4e" }, ["byId", "us-0a1b2c3d4e"]],
+    ["company", { id: `${"a.".repeat(125)}com` }, ["byId", `${"a.".repeat(125)}com`]],
+    ["posting", { link: LINK.padEnd(2000, "a") }, ["posting", LINK.padEnd(2000, "a")]],
+    ["posting", { link: "no link" }, ["posting", "no link"]],
+    ["still_open", { links: Array(40).fill(LINK) }, ["stillOpen", Array(40).fill(LINK)]],
+    ["board_jobs", { boards: boardsNamed(10) }, ["boardJobs", boardsNamed(10)]],
+    ["board_jobs", { boards: [{ site: "ashby", board: "Noru%20Bank" }] }, ["boardJobs", [{ site: "ashby", board: "Noru%20Bank" }]]],
+    ["board_jobs", { boards: ONE_OF_EACH }, ["boardJobs", ONE_OF_EACH]],
+  ];
+
+  const ALL_REFUSED = [...REFUSED, ...REFUSED_BY_CODE_ALONE, ...NO_SUCH_TOOL];
+  it.each(ALL_REFUSED)("that the tool does not take are refused without a request: %s %j", async (name, args) => {
     const result = await toolsWith().call(name, args);
     expect(result).toEqual({
       isError: true,
@@ -154,19 +257,26 @@ describe("arguments", () => {
     expect(logged).toEqual([]);
   });
 
-  it.each([
-    ["company", { name: "a".repeat(200) }, ["byName", "a".repeat(200)]],
-    ["company", { name: " 서울 & Co. " }, ["byName", " 서울 & Co. "]],
-    ["company", { id: "us-0a1b2c3d4e" }, ["byId", "us-0a1b2c3d4e"]],
-    ["company", { id: `${"a.".repeat(125)}com` }, ["byId", `${"a.".repeat(125)}com`]],
-    ["posting", { link: LINK.padEnd(2000, "a") }, ["posting", LINK.padEnd(2000, "a")]],
-    ["posting", { link: "no link" }, ["posting", "no link"]],
-    ["still_open", { links: Array(40).fill(LINK) }, ["stillOpen", Array(40).fill(LINK)]],
-    ["board_jobs", { boards: boardsNamed(10) }, ["boardJobs", boardsNamed(10)]],
-    ["board_jobs", { boards: [{ site: "ashby", board: "Noru%20Bank" }] }, ["boardJobs", [{ site: "ashby", board: "Noru%20Bank" }]]],
-  ])("that it takes are handed on as they are: %s %j", async (name, args, call) => {
+  it.each(TAKEN)("that it takes are handed on as they are: %s %j", async (name, args, call) => {
     expect((await toolsWith().call(name, args)).isError).toBeUndefined();
     expect(asked).toEqual([call]);
+  });
+
+  describe("held against the schema that callers read", () => {
+    /** Whether the schema allows them, as a reader of JSON Schema that is not ours sees it. */
+    const fits = (name: unknown, args: unknown) => {
+      const { inputSchema } = TOOLS.find((tool) => tool.name === name)!;
+      return z.fromJSONSchema(inputSchema as z.core.JSONSchema.JSONSchema).safeParse(args).success;
+    };
+
+    const taken = TAKEN.map(([name, args]): Call => [name, args]);
+    it.each<Call>([["status", {}], ...LOOKUPS, ...taken, ...REFUSED_BY_CODE_ALONE])("are allowed: %s %j", (name, args) => {
+      expect(fits(name, args)).toBe(true);
+    });
+
+    it.each(REFUSED)("are not allowed: %s %j", (name, args) => {
+      expect(fits(name, args)).toBe(false);
+    });
   });
 
   it("that only the lookup itself can judge are refused in the same way", async () => {
