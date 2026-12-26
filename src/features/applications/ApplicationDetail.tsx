@@ -1,3 +1,4 @@
+import { shown } from "../../capabilities/ai";
 import { priorityScore, suggestedTier } from "../../domain/scoring";
 import type { Tier } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -41,18 +42,19 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
     );
   }
 
-  const company = state.companies[app.companyId];
+  // As Claude reads them in "Draft with Claude". They can come from a posting or an import.
+  const [company, title] = [shown(state.companies[app.companyId]?.name) || "?", shown(app.title)];
   const patch = (p: AppPatch) => run(() => (typeof p === "function" ? repo.modify("applications", id, p) : repo.update("applications", id, p)));
   const score = priorityScore(app, settings.priorityWeights);
   const remove = async () => {
-    const ok = await confirm({ title: `Delete ${app.title} at ${company?.name ?? "?"}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
+    const ok = await confirm({ title: `Delete ${title} at ${company}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("applications", id)))) onClose();
   };
 
   return (
     <Drawer open wide onClose={onClose}
       closeGuard={guard.mayLeave}
-      title={<span>{company?.name ?? "?"} <span className="muted">·</span> {app.title}</span>}
+      title={<span>{company} <span className="muted">·</span> {title}</span>}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" onClick={() => void remove()} disabled={repo.readOnly}>Delete application</button></>}>
       <div className="row" style={{ marginBottom: 12 }}>
         <label className="field" style={{ marginBottom: 0 }}>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shown } from "../../capabilities/ai";
 import { navigate } from "../../app/router";
 import type { Application } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -12,6 +13,10 @@ import { DraftPanel } from "../ai/DraftPanel";
 import { useSamplePolicy } from "../ai/useSample";
 import type { AppPatch } from "./ApplicationDetail";
 
+const Beginning = ({ text }: { text: string }) =>
+  text ? <p className="muted" style={{ margin: "4px 0 0" }}>{text.length > 160 ? `${text.slice(0, 160)}…` : text}</p> : null;
+
+/** The answers are drawn as Claude reads them, beside the panel that sends them. */
 export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; guard: DraftGuard }) {
   const { repo, caps } = useApp();
   const state = useAppState();
@@ -34,7 +39,7 @@ export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p:
         <Field label="Attach answer" htmlFor="attach-answer">
           <select id="attach-answer" value={pick} onChange={(e) => setPick(e.target.value)} disabled={repo.readOnly}>
             <option value="">Choose from the bank</option>
-            {available.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
+            {available.map((a) => <option key={a.id} value={a.id}>{shown(a.title)}</option>)}
           </select>
         </Field>
         <button type="button" className="btn primary" disabled={!pick || repo.readOnly} onClick={() => { void patch((cur) => ({ answerIds: [...cur.answerIds, pick] })); setPick(""); }}>Attach</button>
@@ -51,14 +56,14 @@ export function AnswersTab({ app, patch, guard }: { app: Application; patch: (p:
           {attached.map((a) => (
             <li key={a.id}>
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <span><a href={`#/answers/${a.id}`}>{a.title}</a> <PickChip list={settings.pickLists.answerKinds} id={a.kindId} /></span>
+                <span><a href={`#/answers/${a.id}`}>{shown(a.title)}</a> <PickChip list={settings.pickLists.answerKinds} id={a.kindId} /></span>
                 <span className="row">
                   {copiedId === a.id ? <span className="muted">Copied</span> : null}
-                  <button type="button" className="btn ghost" aria-label={`Copy ${a.title}`} onClick={() => void copy(a.id, a.body)}>Copy</button>
-                  <button type="button" className="btn ghost" aria-label={`Detach ${a.title}`} disabled={repo.readOnly} onClick={() => void patch((cur) => ({ answerIds: cur.answerIds.filter((x) => x !== a.id) }))}>Detach</button>
+                  <button type="button" className="btn ghost" aria-label={`Copy ${shown(a.title)}`} onClick={() => void copy(a.id, a.body)}>Copy</button>
+                  <button type="button" className="btn ghost" aria-label={`Detach ${shown(a.title)}`} disabled={repo.readOnly} onClick={() => void patch((cur) => ({ answerIds: cur.answerIds.filter((x) => x !== a.id) }))}>Detach</button>
                 </span>
               </div>
-              {a.body ? <p className="muted" style={{ margin: "4px 0 0" }}>{a.body.length > 160 ? `${a.body.slice(0, 160)}…` : a.body}</p> : null}
+              <Beginning text={shown(a.body)} />
             </li>
           ))}
         </ul>

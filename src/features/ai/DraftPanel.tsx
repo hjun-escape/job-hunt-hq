@@ -45,7 +45,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const confirm = useConfirm();
   const toast = useToast();
   const { run } = useSaver();
-  const company = app ? (state.companies[app.companyId]?.name ?? "the company") : "the company";
+  const company = shown(app && state.companies[app.companyId]?.name) || "the company";
   const jobDescription = shown(app?.jobDescription);
   const blank: Form = {
     question: answer?.question ?? answer?.title ?? "", language: answer?.language === "ko" ? "ko" : "en", length: "medium",
@@ -129,9 +129,9 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
         <legend className="field-label">Sources from the bank</legend>
         {bank.length === 0 ? <p className="muted">The bank is empty; Claude will only use the job description and your background.</p> : bank.map((a) => (
           <label key={a.id} className="row">
-            <input type="checkbox" aria-label={`Use ${a.title}`} checked={ticked.includes(a.id)} disabled={busy}
+            <input type="checkbox" aria-label={`Use ${shown(a.title)}`} checked={ticked.includes(a.id)} disabled={busy}
               onChange={(e) => change({ ticked: e.target.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id) })} />
-            {a.title}
+            {shown(a.title)}
           </label>
         ))}
       </fieldset>
