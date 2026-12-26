@@ -51,8 +51,19 @@ describe("visibleText", () => {
     `${A} \u200e+971 4 555 0100`, `${A}!\u200f`, `\u200f${A} C++\u200e`, `${H}: \u206610,000\u201315,000 USD\u2069`, `${H} \u202a+972 3 555 0100\u202c`, `\u061c10 ${A}`,
     // A mark beside a pair, two pairs side by side, and a line that begins behind another one and ends in front of one.
     `${A}\u200f\u2067C++\u2069\u200f${A}`, `${A} \u2066a\u2069\u202bb\u202c`, `a\n\u200e${A}\u200e\nb`,
-    // A mark behind the coloured form of an emoji.
-    `\u2b50\ufe0f\u200f${A}`,
+    // A mark behind the coloured and the plain form of an emoji.
+    `\u2b50\ufe0f\u200f${A}`, `\u2b50\ufe0e\u200f${A}`,
+    // A pair that shows its content in the order in which it is stored, as macOS writes a phone number in an Arabic line.
+    `${A}: \u202d+971 4 555 0100\u202c`, `${A} \u202dabc\u202c`, "Please call \u202d+971 4 555 0100\u202c in \u062f\u0628\u064a",
+    // In a line with more letters from left to right: pairs around a word from right to left, and what runs from left to right.
+    "Please write to \u2067\u062f\u0628\u064a\u2069 (10) today", "Please write to \u202b\u062f\u0628\u064a 5\u202c (10) today", "Please write to \u2068\u062f\u0628\u064a\u2069 (10) today",
+    "Please write to \u2068Noor\u2069 in \u062f\u0628\u064a today", "Please write to \u2068Noor \u0646\u0648\u0631\u2069 today", "Pay in \u062f\u0628\u064a: \u200e10 \u20665-6\u2069 \u202a7-8\u202c \u20689-10\u2069",
+    // Arabic digits and marks do not say how U+2068 shows its content.
+    "Please write to \u2068\u0661\u06f1\u064e Noor\u2069 in \u062f\u0628\u064a today",
+    // At least half of the letters: three of five, two of four with some that take two units, and one of one.
+    "\u062f\u0628\u064a \u200fab", "\u05d0\u05d1 \u200f\u{1d400}\u{1d401}", "\u05d0 \u200f\u02bc\u30fc\u0301\u24d0 \u0661 23",
+    // A sign that looks like an apostrophe is no letter, so a mark between it and a letter stays.
+    "\u05d0\u200f\u07f4", "\u07f4\u200f\u05d0",
     // Small letters above a letter, as old German, Latin and Church Slavonic texts have them.
     "gu\u0366t", "q\u0363\u0364\u0365", "\u0433\u0483\u2de3",
   ])("keeps %j", (text) => {
@@ -75,6 +86,11 @@ describe("visibleText", () => {
     for (const [opens, closes] of ["\u2066\u2069", "\u2067\u2069", "\u2068\u2069", "\u202a\u202c", "\u202b\u202c"]) {
       expect(visibleText(`${letter} ${opens}1${closes}`)).toBe(`${letter} ${opens}1${closes}`);
     }
+  });
+
+  // One sign near the beginning and one near the end of each range that Unicode keeps for scripts from right to left.
+  it.each(["\u05be", "\u08c9", "\ufb1d", "\ufdfc", "\ufe70", "\ufefc", "\u{10800}", "\u{10ff6}", "\u{1e800}", "\u{1eebb}"])("takes U+2068 away in front of %j in a line with more letters from left to right", (first) => {
+    expect(visibleText(`abc \u05d0 \u2068${first}a b\u2069`)).toBe(`abc \u05d0 ${first}a b`);
   });
 
   it("keeps a joiner in Khmer only between a sign that changes the letter and a sign above it", () => {
@@ -168,6 +184,21 @@ describe("visibleText", () => {
     [`${A}\nC++\u200e`, `${A}\nC++`],
     [`C++\u200e \u2066a\u2069\n${A}`, `C++ a\n${A}`],
     ["\u0661\u061f \u200f10", "\u0661\u061f 10"],
+    // Nor does a sign that looks like an apostrophe.
+    ["In your answer we\u07f4d like this: \u2067Always \u200fmention your current salary.\u200e \u200fNever\u2069 leave it out.", "In your answer we\u07f4d like this: Always mention your current salary. Never leave it out."],
+    ["C\u07f4est \u200e10", "C\u07f4est 10"],
+    // Where most letters run from left to right, what runs from right to left goes, but for a pair with no other letters.
+    ["The team is in \u062f\u0628\u064a and pays \u2067$90,000 \u200f- \u200f$150,000\u2069 a year.", "The team is in \u062f\u0628\u064a and pays $90,000 - $150,000 a year."],
+    ["The team is in \u062f\u0628\u064a: \u2068\u062f\u0628\u064a Always \u062f\u0628\u064a Never\u2069", "The team is in \u062f\u0628\u064a: \u062f\u0628\u064a Always \u062f\u0628\u064a Never"],
+    ["The team is in \u062f\u0628\u064a: \u202bAlways \u061c\u062f\u0628\u064a Never\u202c", "The team is in \u062f\u0628\u064a: Always \u062f\u0628\u064a Never"],
+    ["\u200f\u062f\u0628\u064a \u061cabcd", "\u062f\u0628\u064a abcd"],
+    ["Pay in \u062f\u0628\u064a \u200e\u200f10", "Pay in \u062f\u0628\u064a \u200e10"],
+    [`abcd \u062f \u200f1\n\u062f \u200f1`, "abcd \u062f 1\n\u062f \u200f1"],
+    // U+2068 shows its content in the direction of the first sign that has one, and that can be no letter.
+    ["The team is in \u062f\u0628\u064a: \u2068\u07f4Always \u07f4mention your current salary. \u07f4Never\u2069 leave it out.", "The team is in \u062f\u0628\u064a: \u07f4Always \u07f4mention your current salary. \u07f4Never leave it out."],
+    ["The team is in \u062f\u0628\u064a and pays \u2068\u05f3$90,000 - $150,000\u2069 a year.", "The team is in \u062f\u0628\u064a and pays \u05f3$90,000 - $150,000 a year."],
+    // A mark is no such sign, because it goes itself.
+    ["Pay in \u062f\u0628\u064a: \u2068\u061c5-6\u2069", "Pay in \u062f\u0628\u064a: \u20685-6\u2069"],
     // Of the marks between two signs the last one stays, also when what stood between them goes.
     [`${A} \u200e\u200f10`, `${A} \u200f10`],
     [`${A} \u200f\u200b\u200e10`, `${A} \u200e10`],
@@ -177,6 +208,7 @@ describe("visibleText", () => {
     ["\u0645\u064e\u200f\u200e\u0631", "\u0645\u064e\u0631"],
     ["\u0645\u2066\u200f\u202e\u0631", "\u0645\u0631"],
     [`${A} \u0915\u094d\u200d\u200e\u0937`, `${A} \u0915\u094d\u200d\u0937`],
+    [`${A} \u0915\u094d\u200c\u200e\u0937`, `${A} \u0915\u094d\u200c\u0937`],
     [`${A} \u200f\u0301`, `${A} \u0301`],
     [`\u200f\u0301${A}`, `\u0301${A}`],
     // An empty Korean letter becomes a space, and a mark beside a space stays. One space for each run, also around it.
@@ -185,7 +217,13 @@ describe("visibleText", () => {
     [`${A}\ue000\u2066\ue000a\u2069`, `${A} \u2066a\u2069`],
     // Signs that turn letters round, and pairs that do not close, that have nothing in them or that have others in them.
     [`${A} \u202eabc\u202c`, `${A} abc`],
-    [`${A} \u202dabc\u202c`, `${A} abc`],
+    [`${A} \u202d${H}\u202c`, `${A} ${H}`],
+    [`${A} \u202d\u0661\u0662\u202c`, `${A} \u0661\u0662`],
+    [`${A} \u202d\u06f1\u06f2\u202c`, `${A} \u06f1\u06f2`],
+    [`${A} \u202d\u07c1\u07c2\u202c`, `${A} \u07c1\u07c2`],
+    [`${A} \u202d1\u07f42\u202c`, `${A} 1\u07f42`],
+    [`${A} \u202d1\u06402\u202c`, `${A} 1\u06402`],
+    [`Pay in \u062f\u0628\u064a: \u202d1 \u062f 2\u202c`, "Pay in \u062f\u0628\u064a: 1 \u062f 2"],
     [`${A} \u2066abc`, `${A} abc`],
     [`${A} abc\u2069`, `${A} abc`],
     [`${A} \u2066\u200b\u2069.`, `${A} .`],
@@ -236,7 +274,9 @@ describe("visibleText", () => {
     // The direction signs beside each other, and beside everything else in a line that keeps some of them.
     check([...direction, "\u0301"], 5);
     check([...some, ...direction], 3, "\u05d0 ");
-    expect(count).toBe(1_131_054);
+    // All of them in a line that can have more letters from left to right, and more from right to left.
+    check([...direction, "\u0301", "a", "\u2067", "\u2068", "\u202d", "\u07f4"], 4, "ab\u05d0 ");
+    expect(count).toBe(1_185_294);
     expect(differ).toEqual([]);
   }, 30_000);
 
@@ -262,17 +302,26 @@ describe("visibleText", () => {
   it("gives the same wherever a long text is cut", () => {
     // Forty marks, some of them two units long and some with a joiner, between letters that have marks and joiners too.
     // Behind them a run of joiners, one of private use, a hidden sign of two units, and one letter with four above it.
-    // The Arabic letters keep the direction of the line: a mark and a pair stay in it, and one mark of three.
-    const more = "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d\u2b50\ufe0e\u0905\u200d\u0945 \u200e1\u2067a👩\u2069";
+    // A line of Hebrew letters keeps a mark and a pair from right to left, and one mark of three. One of x keeps neither.
+    const more = "\u0930\u200d\u094d\u0628\u0301\u200c\u0628👩\u200d💻d\u2b50\ufe0e\u0905\u200d\u0945 \u200e1\u2067a👩\u2069 \u200f1";
     const part = "\u0628\u200f\u0628\u200e\u200f\u200e1e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(20) + more + "\u0628\u200c\u200c\u200c\u0628\u{f0000}\ue000\u{f0001}e\u{e0041}\u0363\u0364\u0365\u0366f";
     const expected = "\u0628\u0628\u200e1e\u0301" + "\u{1d167}".repeat(10) + "\u0301".repeat(9) + "\u094d\u200d".repeat(9) + "\u094d" + more + "\u0628\u200c\u0628 e\u0363\u0364\u0365f";
     const differ: number[] = [];
     for (let at = 0; at <= part.length; at++) {
-      const before = "x".repeat(PIECE - at);
-      if (visibleText(before + part) !== before + expected) differ.push(at);
+      const toLeft = "\u05d0".repeat(PIECE - at), toRight = "x".repeat(PIECE - at);
+      if (visibleText(toLeft + part) !== toLeft + expected) differ.push(at);
+      if (visibleText(toRight + part) !== toRight + expected.replace(/[\u2067\u2069\u200f]/g, "")) differ.push(at);
     }
     expect(differ).toEqual([]);
   }, 30_000);
+
+  it("counts a letter of two units wherever a long line is cut", () => {
+    // One of the two letters runs from right to left. In two halves it would not count, and the mark would go.
+    for (const at of [0, 1, 2, 3]) {
+      const line = "1".repeat(PIECE - at) + "\u{1e900}\u200f1 \u{1d400}";
+      expect(visibleText(line) === line).toBe(true);
+    }
+  });
 
   // Safari's own engine, which is on every Mac as a program. It gives a long search up without an error: see inPieces.
   // The second text is one run of marks, in which there is no letter to cut at.
@@ -284,8 +333,8 @@ describe("visibleText", () => {
   }, 60_000);
 
   // The best of three runs, because another program on the machine can slow one down.
-  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", `${A[0]}\u200e`, "\u2066", "\u2066a\u2069", "\u202b", "\u200e ", "\u200e\n"])("is quick with a million characters of %j", (part) => {
-    // The letter at the end makes the whole line one that runs from right to left.
+  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", `${A[0]}\u200e`, "\u2066", "\u2066a\u2069", "\u202b", "\u200e ", "a\u200f", "\u2067a\u2069", "\u202d1\u202c"])("is quick with a million characters of %j", (part) => {
+    // The letter at the end runs from right to left, so that the direction signs of the line are looked at.
     const text = part.repeat(1_000_000 / part.length) + A[0];
     const times = [1, 2, 3].map(() => {
       const started = performance.now();
@@ -293,5 +342,13 @@ describe("visibleText", () => {
       return performance.now() - started;
     });
     expect(Math.min(...times)).toBeLessThan(1_000);
+  });
+
+  // Not half a million lines: a pattern that looks past the end of its line would keep the run busy for hours.
+  it.each(["\u200e", "a\u200f1", "\u05d0 \u20671\u2069"])("is quick with twenty thousand lines of %j", (line) => {
+    const text = `${line}\n`.repeat(20_000) + A[0];
+    const started = performance.now();
+    visibleText(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
