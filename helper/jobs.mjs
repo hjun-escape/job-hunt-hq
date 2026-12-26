@@ -2,9 +2,10 @@
 // Which requests to make for a link to a job, and what the answers mean.
 // A person decides by this whether a job is gone. The services answer 404 for a closed job and, word for word the
 // same, for a company that left. So a job is "not-listed" only when its board answers, lists jobs and does not hold
-// this one. Every doubt is "could-not-check", with its reason.
+// this one, and when the address of its post, where it has one, answers 404. Every doubt is "could-not-check", with its
+// reason.
 
-import { boardUrl, jobUrl, readLink } from "./boards.mjs";
+import { boardUrl, isId, jobUrl, readLink } from "./boards.mjs";
 import { readPost } from "./read.mjs";
 import { readJson, TooBig } from "./web.mjs";
 
@@ -23,16 +24,19 @@ import { readJson, TooBig } from "./web.mjs";
 /** @typedef {{ data: any } | { why: "not-found" | "no-answer" | "no-time" | "too-big" }} Answer */
 /** @typedef {(url: string) => Promise<Answer>} Ask */
 /**
- * What a board lists, or only its ids. `complete` is false when the board says that it has another number of jobs.
- * @typedef {{ jobs: any[], complete: boolean }} Board
- * @typedef {{ ids: Set<string>, complete: boolean }} Listed
+ * What a board holds, or only the ids of it: "" stands for each that is no id of the service. `complete` is false when
+ * the board says that it has another number of jobs. `empty` is true when it is complete and lists none.
+ * @typedef {{ ids: Set<string>, complete: boolean, empty: boolean }} Listed
+ * @typedef {Listed & { jobs: any[] }} Board
  */
 
 /** `totalMs` is for one whole call, `requestMs` for one request from its start, `maxBytes` for one answer. */
 export const LIMITS = { totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024 };
 
 /**
- * Both functions reject only when the caller gives up. `checkedAt` is when the call began: no answer is older.
+ * `checkedAt` is when the call began: no answer is older. Both functions reject when the caller gives up, and when the
+ * helper itself is at fault: a refused address (NotAllowed) or any other error that cannot come from the network. To
+ * call that "no-answer" would hide it for ever. What the network throws is no fault: see `isOfNetwork`.
  * @param {object} options
  * @param {Web} options.web it also gives every request its turn
  * @param {() => number} options.now milliseconds since 1970
@@ -60,6 +64,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       } catch (error) {
         signal?.throwIfAborted();
         if (error instanceof TooBig) return { why: "too-big" };
+        if (!isOfNetwork(error)) throw error;
         return { why: timeUp.aborted ? "no-time" : "no-answer" };
       }
     };
@@ -101,8 +106,13 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
         once(boards, link.job.slice(0, -link.id.length), async () => idsOn(await readBoard(link, ask)));
       /** @param {JobLink} link @returns {Promise<Verdict>} */
       const check = async (link) => {
-        // Lever's list carries the text of every post, and nobody could say whether it is ever cut.
-        if (link.site !== "lever") return verdictOf(link, await boardOf(link));
+        // One board answers for all of its jobs at once. Not on Lever: there the list carries the text of every post,
+        // and nobody could say whether it is ever cut.
+        if (link.site !== "lever") {
+          const verdict = verdictOf(link, await boardOf(link));
+          if (verdict.outcome !== "not-listed" || link.site === "ashby") return verdict;
+        }
+        // Greenhouse is asked again for a job that its board does not list, so that `posting` never says it is open.
         const answer = await readByAddress(link, ask, () => boardOf(link));
         return answer.outcome === "open" ? { outcome: "open" } : answer;
       };
@@ -118,6 +128,18 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       return { checkedAt, jobs };
     },
   };
+}
+
+/**
+ * Whether an error of `web` or `readJson` comes from the network: from the request, its body or its time. Node's fetch
+ * gives a TypeError with one of these two texts for everything that goes wrong on the way. So the text decides, because
+ * a TypeError is also what most faults of a program are.
+ * @param {unknown} error
+ */
+function isOfNetwork(error) {
+  if (error instanceof DOMException) return error.name === "TimeoutError" || error.name === "AbortError";
+  if (error instanceof TypeError) return error.message === "fetch failed" || error.message === "terminated";
+  return error instanceof SyntaxError; // The body is not JSON.
 }
 
 /** @param {Why} why @returns {Unsure} */
@@ -145,8 +167,8 @@ async function readJob(link, ask) {
   if (link.site !== "ashby") return readByAddress(link, ask, async () => idsOn(await readBoard(link, ask)));
   // A post on Ashby has no address of its own. The board holds every post in full.
   const board = await readBoard(link, ask);
-  const job = "why" in board ? undefined : board.jobs.find((each) => idOf(each) === link.id);
-  return job ? postIn(link, job) : verdictOf(link, idsOn(board));
+  const job = "why" in board ? undefined : board.jobs.find((each) => idOf(link.site, each) === link.id);
+  return job ? postIn(link, job) : verdictOf(link, board);
 }
 
 /**
@@ -167,7 +189,7 @@ async function readByAddress(link, ask, askBoard) {
 
 /** @param {JobLink} link @param {any} data @returns {Verdict & { post?: Post }} */
 function postIn(link, data) {
-  const post = idOf(data) === link.id ? readPost(link.site, data, link.board.replaceAll("%20", " ")) : null;
+  const post = idOf(link.site, data) === link.id ? readPost(link.site, data, link.board.replaceAll("%20", " ")) : null;
   return post ? { outcome: "open", post } : unsure("no-answer");
 }
 
@@ -178,28 +200,35 @@ async function readBoard(link, ask) {
   const { data } = answer;
   const jobs = link.site === "lever" ? data : data?.jobs;
   if (!Array.isArray(jobs)) return unsure("no-answer");
-  // Only Greenhouse says how many jobs there are. Lever is asked for one post alone: it has already answered that
-  // the job is not there, and only has to show that the company still lists jobs.
-  const complete = link.site !== "greenhouse" || data.meta?.total === jobs.length;
-  // An empty board proves nothing: the company may have moved to another service.
-  return complete && jobs.length === 0 ? unsure("board-empty") : { jobs, complete };
+  const ids = new Set(jobs.map((job) => idOf(link.site, job)));
+  // Only Greenhouse says how many jobs there are. When it gives one of them twice, another one is missing.
+  // Lever is asked for one post alone: it has already answered that the job is not there, and only has to show that the
+  // company still lists jobs.
+  const complete = link.site !== "greenhouse" || (data.meta?.total === jobs.length && ids.size === jobs.length);
+  // Ashby also gives jobs that are open but not listed, for those who have the link.
+  const empty = complete && jobs.every((job) => job?.isListed === false);
+  return { jobs, ids, complete, empty };
 }
 
 /** @param {Board | Unsure} board @returns {Listed | Unsure} */
 function idsOn(board) {
-  return "why" in board ? board : { ids: new Set(board.jobs.map(idOf)), complete: board.complete };
+  return "why" in board ? board : { ids: board.ids, complete: board.complete, empty: board.empty };
 }
 
 /** @param {JobLink} link @param {Listed | Unsure} board @returns {Verdict} */
 function verdictOf(link, board) {
   if ("why" in board) return board;
   if (board.ids.has(link.id)) return { outcome: "open" };
-  // A list that was cut can leave out this job, and a job without an id can be this one.
+  // An empty board proves nothing: the company may have moved to another service.
+  if (board.empty) return unsure("board-empty");
+  // A list that was cut can leave out this job, and one without an id of this service can be this one.
   return board.complete && !board.ids.has("") ? { outcome: "not-listed" } : unsure("no-answer");
 }
 
-/** A job's id as `readLink` gives it, or "" when it has none. Greenhouse gives numbers. @param {any} job */
-function idOf(job) {
-  const id = job?.id;
-  return typeof id === "number" || typeof id === "string" ? String(id).toLowerCase() : "";
+/** A job's id as `readLink` gives it, or "" when it has none of this service. @param {Site} site @param {any} job */
+function idOf(site, job) {
+  const written = job?.id;
+  // Greenhouse gives numbers.
+  const id = typeof written === "number" || typeof written === "string" ? String(written).trim().toLowerCase() : "";
+  return isId(site, id) ? id : "";
 }

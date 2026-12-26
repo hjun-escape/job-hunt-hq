@@ -69,13 +69,18 @@ export function readLink(text) {
     if (boards.length !== 1 || ids.length !== 1) return { problem: "no-job" };
     [board, id] = [boards[0], ids[0]];
   }
-  if (!board || !id || !isBoard(site, board) || !RULES[site].id.test(id)) return { problem: "no-job" };
+  if (!board || !id || !isBoard(site, board) || !isId(site, id)) return { problem: "no-job" };
 
   id = id.toLowerCase();
   // Ashby and Greenhouse take a board's name in capitals or small letters. Lever does not.
   const sameBoard = site === "lever" ? board : board.toLowerCase();
   const page = `https://${home}/${board}/${site === "greenhouse" ? "jobs/" : ""}${id}`;
   return { site, board, id, job: `${site}/${sameBoard}/${id}`, page };
+}
+
+/** Whether this text is an id of that service, as it stands in its links. @param {Site} site @param {string} id */
+export function isId(site, id) {
+  return RULES[site].id.test(id);
 }
 
 /** @param {Site} site @param {string} name */

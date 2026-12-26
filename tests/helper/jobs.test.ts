@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Site } from "../../helper/boards.mjs";
 import { createJobs, LIMITS } from "../../helper/jobs.mjs";
-import { createWeb, type Web } from "../../helper/web.mjs";
+import { createWeb, NotAllowed, type Web } from "../../helper/web.mjs";
 import ashbyBoard from "./samples/ashby-board.json";
 import greenhousePost from "./samples/greenhouse-job.json";
 import leverPost from "./samples/lever-job.json";
@@ -145,6 +146,38 @@ describe("an answer that proves nothing", () => {
     expect(await bothSay(withAnswers(site, post, board), LINK[site])).toEqual({ posting: said, stillOpen: said });
   });
 
+  it.each([
+    ["ashby", "posting_1"], ["ashby", `job_${OTHER}`], ["ashby", "  "], ["ashby", 5],
+    ["greenhouse", OTHER], ["greenhouse", "gh-4012345"], ["greenhouse", 0], ["greenhouse", 1e21],
+    ["lever", "posting_1"], ["lever", 5],
+  ] as [Site, unknown][])("%s, a job whose id is %j, which is none of that service", async (site, id) => {
+    const good = { id: site === "greenhouse" ? 1 : OTHER };
+    const board = site === "lever" ? [{ id }] : { jobs: [good, { id }], ...(site === "greenhouse" && { meta: { total: 2 } }) };
+    const said = { ...unsure("no-answer"), job: expect.stringContaining(site) };
+    expect(await bothSay(withAnswers(site, 404, board), LINK[site])).toEqual({ posting: said, stillOpen: said });
+  });
+
+  it("greenhouse, the same job twice where the board says that it has two", async () => {
+    for (const same of [[{ id: 1 }, { id: 1 }], [{ id: 1 }, { id: " 1 " }], [{ id: 1 }, { id: 2 }, { id: 2 }]]) {
+      const jobs = withAnswers("greenhouse", 404, { jobs: same, meta: { total: same.length } });
+      expect(await bothSay(jobs, LINK.greenhouse)).toMatchObject({ posting: unsure("no-answer"), stillOpen: unsure("no-answer") });
+    }
+  });
+
+  it("ashby, a board on which every job is shared only by its link", async () => {
+    const board = { jobs: [{ id: OTHER, isListed: false }, { id: THIRD, isListed: false }] };
+    expect(await bothSay(withAnswers("ashby", null, board), LINK.ashby)).toMatchObject({
+      posting: unsure("board-empty"), stillOpen: unsure("board-empty"),
+    });
+    // One job that is listed is enough, and only a clear false takes one off the list.
+    for (const isListed of [true, undefined, null, "false", 0]) {
+      const some = { jobs: [...board.jobs, { id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb", isListed }] };
+      expect(await bothSay(withAnswers("ashby", null, some), LINK.ashby)).toMatchObject({
+        posting: { outcome: "not-listed" }, stillOpen: { outcome: "not-listed" },
+      });
+    }
+  });
+
   it.each([204, 206, 301, 401, 403, 410, 429, 500, 503])("status %i of a post or a board", async (status) => {
     // Every body reads like a real one: only the status speaks against it.
     const answer = (body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -169,6 +202,64 @@ describe("an answer that proves nothing", () => {
     const lever = await bothSay(jobsWith({ [POST.lever]: 404 }), LINK.lever);
     expect(lever).toMatchObject({ posting: unsure("no-answer"), stillOpen: unsure("no-answer") });
   });
+});
+
+describe("a Greenhouse job that its whole board does not list", () => {
+  const board = { jobs: [{ id: 1 }, { id: 2 }], meta: { total: 2 } };
+
+  it.each([
+    [greenhousePost, { outcome: "open" }],
+    [404, { outcome: "not-listed" }],
+    [500, unsure("no-answer")],
+    [410, unsure("no-answer")],
+    [null, unsure("no-answer")],
+    ["<html>", unsure("no-answer")],
+    [{ ...greenhousePost, id: 1 }, unsure("no-answer")],
+    [{ id: 4012345 }, unsure("no-answer")],
+  ])("is asked for by itself: %j", async (post, verdict) => {
+    const jobs = withAnswers("greenhouse", post, board);
+    expect((await jobs.stillOpen([LINK.greenhouse])).jobs).toEqual([{ ...verdict, job: "greenhouse/cloverlegal/4012345" }]);
+    expect(requests).toEqual([BOARD.greenhouse, POST.greenhouse]);
+    expect(await jobs.posting(LINK.greenhouse)).toMatchObject(verdict);
+  });
+
+  it("is not asked for when its board lists it, or when the board proves nothing", async () => {
+    for (const answer of [ALL_OPEN[BOARD.greenhouse], { ...board, meta: { total: 3 } }, { jobs: [], meta: { total: 0 } }, 404, 500, null]) {
+      await jobsWith({ [BOARD.greenhouse]: answer }).stillOpen([LINK.greenhouse]);
+    }
+    expect(requests).toEqual(Array(6).fill(BOARD.greenhouse));
+  });
+
+  it("is asked for once, however often it is named, and its board as well", async () => {
+    const other = "https://job-boards.greenhouse.io/cloverlegal/jobs/77";
+    const jobs = jobsWith({ [BOARD.greenhouse]: board, [`${BOARD.greenhouse}/77`]: 404 });
+    const read = await jobs.stillOpen([LINK.greenhouse, other, `${LINK.greenhouse}?gh_src=x`, other]);
+    expect(read.jobs.map(({ outcome }) => outcome)).toEqual(["open", "not-listed", "open", "not-listed"]);
+    expect(requests).toEqual([BOARD.greenhouse, POST.greenhouse, `${BOARD.greenhouse}/77`]);
+  });
+
+  it("says that the time is up when it ends before the post has answered", async () => {
+    const jobs = jobsWith({ [BOARD.greenhouse]: board, [POST.greenhouse]: "never" }, { limits: { totalMs: 50 } });
+    expect((await jobs.stillOpen([LINK.greenhouse])).jobs[0]).toMatchObject(unsure("no-time"));
+  });
+});
+
+it("never says open of a job in one function and not-listed in the other", async () => {
+  const id = { greenhouse: 4012345, ashby: U, lever: U };
+  for (const site of ["greenhouse", "ashby", "lever"] as const) {
+    const own = { id: id[site] };
+    const good = { id: site === "greenhouse" ? 1 : OTHER };
+    const lists: any[][] = [[], [own], [good], [good, own], [good, good], [good, { id: "x" }], [{ ...own, isListed: false }], [{ ...good, isListed: false }]];
+    const boards = site === "lever" ? lists : lists.flatMap((jobs) => [0, 1, 2].map((total) => ({ jobs, meta: { total } })));
+    const posts = site === "ashby" ? [null] : [ALL_OPEN[POST[site]], 404, 500, good, own];
+    for (const post of posts) {
+      for (const board of [...boards, 404, 500]) {
+        const { posting, stillOpen } = await bothSay(withAnswers(site, post, board), LINK[site]);
+        const said = new Set([posting.outcome, stillOpen.outcome]);
+        expect([post, board, said.has("open") && said.has("not-listed")]).toEqual([post, board, false]);
+      }
+    }
+  }
 });
 
 describe("a post that is open", () => {
@@ -220,6 +311,23 @@ describe("a post that is open", () => {
     expect((await jobs.stillOpen(Object.values(LINK))).jobs.map((job) => job.outcome)).toEqual(["open", "open", "open"]);
   });
 
+  it("knows an id with spaces around it, of the job itself and of another one", async () => {
+    const [job] = ashbyBoard.jobs;
+    const at = (id: string) => jobsWith({ [BOARD.ashby]: { jobs: [{ ...job, id }] }, [POST.lever]: { ...leverPost, id } });
+    for (const link of [LINK.ashby, LINK.lever]) {
+      expect(await bothSay(at(` ${U}\n`), link)).toMatchObject({ posting: { outcome: "open" }, stillOpen: { outcome: "open" } });
+    }
+    expect(await bothSay(at(`\t${OTHER} `), LINK.ashby)).toMatchObject({
+      posting: { outcome: "not-listed" }, stillOpen: { outcome: "not-listed" },
+    });
+  });
+
+  it("reads an Ashby job that is shared only by its link, because that link works", async () => {
+    const jobs = jobsWith({ [BOARD.ashby]: { jobs: [{ ...ashbyBoard.jobs[0], isListed: false }] } });
+    expect(await jobs.posting(LINK.ashby)).toMatchObject({ outcome: "open", post: { title: "Product Manager" } });
+    expect((await jobs.stillOpen([LINK.ashby])).jobs[0]).toHaveProperty("outcome", "open");
+  });
+
   it("finds a job on a list that is not whole", async () => {
     const jobs = jobsWith({ [BOARD.greenhouse]: { jobs: [{}, { id: 4012345 }], meta: { total: 90 } } });
     expect((await jobs.stillOpen([LINK.greenhouse])).jobs[0]).toHaveProperty("outcome", "open");
@@ -248,10 +356,12 @@ describe("many links at once", () => {
     ];
     const twoOnOneGreenhouseBoard = [LINK.greenhouse, "https://boards.greenhouse.io/CloverLegal/jobs/77"];
     const twoOpenOnLever = leverLinks(U, OTHER);
-    const { jobs } = await jobsWith(leverPosts(U, OTHER)).stillOpen([
+    const gone = { "https://boards-api.greenhouse.io/v1/boards/CloverLegal/jobs/77": 404 };
+    const { jobs } = await jobsWith({ ...leverPosts(U, OTHER), ...gone }).stillOpen([
       ...threeOnOneAshbyBoardInTwoSpellings, ...twoOnOneGreenhouseBoard, ...twoOpenOnLever, twoOpenOnLever[0],
     ]);
-    expect(count(requests)).toEqual({ "api.ashbyhq.com": 1, "boards-api.greenhouse.io": 1, "api.lever.co": 2 });
+    // Greenhouse is asked once more, for the job that its board does not list.
+    expect(count(requests)).toEqual({ "api.ashbyhq.com": 1, "boards-api.greenhouse.io": 2, "api.lever.co": 2 });
     expect(jobs.map(({ outcome }) => outcome)).toEqual([
       "open", "not-listed", "open", "open", "not-listed", "open", "open", "open",
     ]);
@@ -323,6 +433,117 @@ describe("many links at once", () => {
   it("answers no link with no job", async () => {
     expect(await jobsWith().stillOpen([])).toEqual({ checkedAt: "2026-12-25T12:00:00.000Z", jobs: [] });
   });
+});
+
+describe("the time of an answer", () => {
+  it("is the time at which the call began, however long its requests take", async () => {
+    let time = NOON;
+    const answers = webWith({ ...ALL_OPEN, [POST.greenhouse]: 404, [BOARD.greenhouse]: { jobs: [{ id: 1 }], meta: { total: 1 } } });
+    const web: Web = (url, init) => {
+      time += 60_000;
+      return answers(url, init);
+    };
+    const jobs = createJobs({ web, now: () => time, on: ON });
+    expect(await jobs.posting(LINK.greenhouse)).toHaveProperty("checkedAt", "2026-12-25T12:00:00.000Z");
+    expect(time).toBe(NOON + 120_000);
+    expect(await jobs.stillOpen(Object.values(LINK))).toHaveProperty("checkedAt", "2026-12-25T12:02:00.000Z");
+    expect(time).toBe(NOON + 360_000);
+  });
+});
+
+describe("a fault", () => {
+  /** What both functions do when the door to the network behaves like this. */
+  async function bothWith(web: Web, limits = LIMITS) {
+    const jobs = createJobs({ web, now: () => NOON, on: ON, limits });
+    const failed = (error: unknown) => ({ failed: error });
+    return Promise.all([
+      jobs.posting(LINK.lever).catch(failed),
+      jobs.stillOpen([LINK.lever, LINK.ashby]).then((read) => read.jobs[0], failed),
+    ]);
+  }
+
+  it.each([
+    new NotAllowed("The helper does not ask this address."),
+    new TypeError("Cannot read properties of undefined (reading 'status')"),
+    Object.assign(new TypeError('Value of "this" must be of type Performance'), { code: "ERR_INVALID_THIS" }),
+    new TypeError("Failed to parse URL from x", { cause: new TypeError("Invalid URL") }),
+    new RangeError("Maximum call stack size exceeded"),
+    new ReferenceError("x is not defined"),
+    new Error("fetch failed"),
+    new DOMException("x", "DataCloneError"),
+    "no error at all",
+  ].map((error) => [String(error), error]))("of the helper itself goes to the caller as it is: %s", async (_, error) => {
+    const web: Web = async () => {
+      throw error;
+    };
+    const [posting, stillOpen] = (await bothWith(web)) as { failed: unknown }[];
+    expect(posting.failed).toBe(error);
+    expect(stillOpen.failed).toBe(error);
+  });
+
+  it("in the clock of the door is one of the helper", async () => {
+    const now = () => {
+      throw new TypeError("Illegal invocation");
+    };
+    const web = createWeb({ version: "0.1.0", now, fetch: async () => Response.json(leverPost) });
+    const fault = { failed: expect.objectContaining({ message: "Illegal invocation" }) };
+    expect(await bothWith(web)).toEqual([fault, fault]);
+  });
+
+  it.each([
+    new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") }),
+    new TypeError("terminated"),
+    new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    new DOMException("This operation was aborted", "AbortError"),
+  ].map((error) => [String(error), error]))("of the network proves nothing, before an answer and within its body: %s", async (_, error) => {
+    const broken = () => new Response(new ReadableStream({ pull: (body) => body.error(error) }));
+    const webs: Web[] = [async () => Promise.reject(error), async () => broken()];
+    for (const web of webs) expect(await bothWith(web)).toMatchObject([unsure("no-answer"), unsure("no-answer")]);
+  });
+
+  describe("with Node's own fetch", () => {
+    // A server on this computer stands in for the job boards. It answers every request with these bytes.
+    const HEAD = "HTTP/1.1 200 OK\r\n";
+    const cut = `${HEAD}content-length: 100\r\n\r\n{"jobs":`;
+    it.each<[string, (socket: Socket) => unknown, string]>([
+      ["a connection that is closed", (socket) => socket.destroy(), "no-answer"],
+      ["a connection that is reset", (socket) => socket.resetAndDestroy(), "no-answer"],
+      ["an answer that is no HTTP", (socket) => socket.end("hello\r\n\r\n"), "no-answer"],
+      ["half a head", (socket) => socket.end(`${HEAD}content-le`), "no-answer"],
+      ["half a body", (socket) => socket.end(cut), "no-answer"],
+      ["a broken piece of a body", (socket) => socket.end(`${HEAD}transfer-encoding: chunked\r\n\r\nzz\r\n{}`), "no-answer"],
+      ["a body that is not packed as it says", (socket) => socket.end(`${HEAD}content-encoding: gzip\r\ncontent-length: 2\r\n\r\n{}`), "no-answer"],
+      ["a redirect", (socket) => socket.end("HTTP/1.1 302 Found\r\nlocation: /b\r\ncontent-length: 0\r\n\r\n"), "no-answer"],
+      ["silence", () => {}, "no-time"],
+      ["a body that stops", (socket) => socket.write(cut), "no-time"],
+      ["nobody there", (socket) => socket.destroy(), "no-answer"],
+    ])("takes %s for the network's", async (what, reply, why) => {
+      const sockets: Socket[] = [];
+      const server = createServer((socket) => {
+        sockets.push(socket.on("error", () => {}));
+        socket.once("data", () => reply(socket));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      if (what === "nobody there") server.close();
+      let time = 0;
+      const web = createWeb({
+        version: "0.1.0", now: () => time, wait: async (ms) => void (time += ms),
+        fetch: (_, init) => fetch(`http://127.0.0.1:${port}/`, init),
+      });
+      try {
+        const read = await bothWith(web, { ...LIMITS, totalMs: why === "no-time" ? 200 : 4_000 });
+        expect(read).toMatchObject([unsure(why), unsure(why)]);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+      }
+    });
+  });
+});
+
+it("has the limits that the design names", () => {
+  expect(LIMITS).toEqual({ totalMs: 90_000, requestMs: 40_000, maxBytes: 40 * 1024 * 1024 });
 });
 
 describe("time and size", () => {

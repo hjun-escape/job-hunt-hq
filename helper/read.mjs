@@ -136,24 +136,9 @@ function isMoment(text) {
 
 // ---- Plain text ----
 
-/** How many signs go through visibleText at once. It throws on more than four million marks in a row. */
-const PIECE = 1_000_000;
-
-/**
- * A field as `visibleText` gives it, however long it is. A piece ends before a space, where nothing is cut that belongs
- * together. Only a million signs without a space are cut in their middle, and at worst an emoji there falls apart.
- * @param {unknown} value
- */
+/** A field as `visibleText` gives it. @param {unknown} value */
 function seen(value) {
-  let rest = textOf(value);
-  let before = "";
-  while (rest.length > PIECE) {
-    const space = rest.lastIndexOf(" ", PIECE);
-    const end = space > 0 ? space : PIECE;
-    before += visibleText(rest.slice(0, end));
-    rest = rest.slice(end);
-  }
-  return visibleText(before + rest);
+  return visibleText(textOf(value));
 }
 
 /** The text of a field in one line, without what nobody can see. @param {unknown} value */
@@ -183,7 +168,7 @@ function cut(text, longest) {
 
 /** @param {unknown} value */
 function plainText(value) {
-  return tidy(withoutPictures(seen(value)));
+  return withoutPictures(seen(value));
 }
 
 /** Lines without spaces around them, and never more than one empty line in a row. @param {string} text */
@@ -197,27 +182,112 @@ function tidy(text) {
   return lines.join("\n").trimEnd();
 }
 
-/** The data of a picture ends at the next ], or before the first space when the ] is missing. */
-const PICTURE = String.raw`\[data:image/(?:\]|[^\s\]]+\]?)`;
-const PICTURES = new RegExp(String.raw`(?:(?<=\n)\n)?${PICTURE}|\n${PICTURE}(?=\n)`, "g");
+const PICTURE = "[data:image/";
+const SPACE_OR_BRACKET = /[\s[\]]/g;
+const NOT_DATA = /[^a-z\d+/=]/gi;
+
+/** No word is as long as this. Programs that part the data of a picture into lines do so after 64 signs or more. */
+const LONG_LINE = 40;
 
 /**
- * A pasted picture stands in the text as its data, hundreds of thousands of letters long. It is taken out with one
- * line break before it, except where that would make one word of two lines.
- * @param {string} text
+ * The text as `tidy` gives it, without its pictures. A pasted picture stands in it as its data, hundreds of thousands
+ * of letters long. It is taken out with one line break before it, except where that would make one word of two lines.
+ * @param {string} text one that has been through `seen`
  */
 function withoutPictures(text) {
-  return text.replace(PICTURES, "");
+  const all = tidy(text);
+  if (!all.includes(PICTURE)) return all;
+  const kept = [];
+  let at = 0;
+  for (;;) {
+    const start = all.indexOf(PICTURE, at);
+    if (start < 0) break;
+    const end = endOfPicture(all, start + PICTURE.length);
+    // \0 holds the place of a picture. `seen` leaves none in a text.
+    kept.push(all.slice(at, start), end < 0 ? PICTURE : "\0");
+    at = end < 0 ? start + PICTURE.length : end;
+  }
+  kept.push(all.slice(at));
+  return tidy(kept.join("").replace(/(?<=\n)\n\0|\n\0[\0 ]*(?=\n)|\0/g, ""));
+}
+
+/**
+ * Where a picture ends, or -1 when it has no data. That is behind its ], which can stand some lines further on as long
+ * as these lines hold nothing but data. Without a ] it is the first sign that is no data.
+ * @param {string} text
+ * @param {number} from where its data begins
+ */
+function endOfPicture(text, from) {
+  let lineEnd = placeOf(SPACE_OR_BRACKET, text, from);
+  if (text[lineEnd] === "]") return lineEnd + 1;
+  if (lineEnd === from) return -1;
+
+  // In another form than base64 the data has other signs too, and ends at the first space.
+  const base64 = /;base64,/i.exec(text.slice(from, lineEnd));
+  let end = base64 ? placeOf(NOT_DATA, text, from + base64.index + base64[0].length) : lineEnd;
+  if (end < lineEnd) return end;
+
+  // As long as no ] has come, a line of letters can also be a word of the post, such as "Requirements".
+  let sure = true;
+  while (text[lineEnd] === "\n") {
+    const start = lineEnd + 1;
+    lineEnd = placeOf(NOT_DATA, text, start);
+    if (text[lineEnd] === "]") return lineEnd + 1;
+    if (lineEnd === start) break;
+    const isWhole = lineEnd === text.length || text[lineEnd] === "\n";
+    sure &&= lineEnd - start >= LONG_LINE || (isWhole && text[lineEnd - 1] === "=");
+    if (sure) end = lineEnd;
+  }
+  return end;
+}
+
+/**
+ * Where the pattern finds something next, or the end of the text.
+ * @param {RegExp} pattern
+ * @param {string} text
+ * @param {number} from
+ */
+function placeOf(pattern, text, from) {
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.index ?? text.length;
 }
 
 // ---- HTML ----
 
-const ENTITIES = new Map(
-  Object.entries({
-    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ndash: "\u2013", mdash: "\u2014",
-    lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", bull: "\u2022", middot: "\u00b7",
-    hellip: "\u2026", trade: "\u2122", reg: "\u00ae", copy: "\u00a9", euro: "\u20ac", pound: "\u00a3",
-  }),
+/** The names that browsers also read without their semicolon: these four and those of the signs 160 to 255, in order. */
+const SHORT_NAMES = (
+  "amp lt gt quot nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 " +
+  "acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig " +
+  "Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave " +
+  "Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave " +
+  "iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+).split(" ");
+
+/** The others that we read. The last four show nothing, like shy, and are here so that `visibleText` can judge them. */
+const LONG_NAMES = Object.entries({
+  apos: "'", ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d",
+  bull: "\u2022", hellip: "\u2026", trade: "\u2122", euro: "\u20ac",
+  zwj: "\u200d", zwnj: "\u200c", lrm: "\u200e", rlm: "\u200f",
+});
+
+/** All other names of HTML that begin like a short one. They stay as they are written: &notin; is not &not and "in;". */
+const NOT_READ = (
+  "centerdot copysr divideontimes gtcc gtcir gtdot gtlPar gtquest gtrapprox gtrarr gtrdot gtreqless gtreqqless gtrless gtrsim " +
+  "ltcc ltcir ltdot lthree ltimes ltlarr ltquest ltrPar ltri ltrie ltrif notin notinE notindot notinva notinvb notinvc notni " +
+  "notniva notnivb notnivc parallel timesb timesbar timesd"
+).split(" ");
+
+/** @type {Map<string, string>} */
+const SIGNS = new Map([
+  ...SHORT_NAMES.map((name, i) => /** @type {const} */ ([name, i < 4 ? '&<>"'[i] : String.fromCharCode(160 + i - 4)])),
+  ...LONG_NAMES,
+]);
+
+/** A sign written as a number, with a name that needs its semicolon, or with one that does not. */
+const WRITTEN_SIGN = new RegExp(
+  `&(?:#(?:(\\d+)|[xX]([\\da-fA-F]+));?` +
+    `|(${[...LONG_NAMES.map(([name]) => name), ...NOT_READ].join("|")});|(${SHORT_NAMES.join("|")});?)`,
+  "g",
 );
 
 /** What browsers show for the numbers 128 to 159. A space stands where they have no sign. */
@@ -225,16 +295,29 @@ const WINDOWS_1252 =
   "\u20ac \u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152 \u017d " +
   " \u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153 \u017e\u0178";
 
-/** Reads each entity once. One we do not know stays as it is. @param {string} text */
+/** Reads each sign once, as browsers do. One that we do not know stays as it is written. @param {string} text */
 function decode(text) {
-  return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (written, decimal, hex, name) => {
-    if (name) return ENTITIES.get(name) ?? written;
+  return text.replace(WRITTEN_SIGN, (written, decimal, hex, long, short) => {
+    const name = long ?? short;
+    if (name) return SIGNS.get(name) ?? written;
     const number = decimal ? parseInt(decimal, 10) : parseInt(hex, 16);
     if (number >= 128 && number <= 159) return WINDOWS_1252[number - 128].trim();
     const isLetter = number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff);
     return isLetter ? String.fromCodePoint(number) : written;
   });
 }
+
+/** What parts two attributes, or ends the name of a tag. A no-break space does neither, though \s finds it. */
+const GAP = String.raw` \t\n\f\r`;
+
+/** The start of a tag or a comment. */
+const TAG = new RegExp(String.raw`<(!--|/?[a-z][^${GAP}/>]*|[!?/])`, "gi");
+
+/** The end of a tag, or one attribute: up to the quote of its value, or as a whole when it has none. */
+const ATTRIBUTE = new RegExp(
+  String.raw`[${GAP}/]*(?:(>)|[^${GAP}/>][^${GAP}/>=]*(?:[${GAP}]*=[${GAP}]*(?:(["'])|[^${GAP}>]*))?)`,
+  "y",
+);
 
 /** How many line breaks stand before and after each of these. All other tags stand within a line. */
 const LINE_BREAKS = new Map([
@@ -247,11 +330,18 @@ const LINE_BREAKS = new Map([
     .map((name) => /** @type {const} */ ([name, 1])),
 ]);
 
-/** What stands inside is not text. The pattern finds its end. */
-const NOT_TEXT = new Map([
-  ["script", /<\/script[\s/>]/gi],
-  ["style", /<\/style[\s/>]/gi],
-]);
+/**
+ * What a page never draws, beside `template`. No tag counts inside but the one that ends it, which the pattern finds.
+ * Styles are not looked at: words that a page hides with them stay. The tracker shows the person the same text that
+ * Claude gets, so nothing is hidden there.
+ */
+const NOT_DRAWN = new Map(
+  "script style title iframe noscript noembed noframes"
+    .split(" ")
+    .map((name) => [name, new RegExp(`</${name}[${GAP}/>]`, "gi")]),
+);
+
+const DRAWINGS = new Set(["svg", "math"]);
 
 /**
  * The text of a piece of HTML as a page shows it, with "- " before the points of a list.
@@ -279,27 +369,37 @@ export function htmlToText(html) {
     if (!lineBreaks) out.push(text);
   };
 
-  const tags = /<(!--|\/?[a-z][^\s/>]*|[!?/])/gi;
+  // How many of these are open here, because they may stand in each other. A page draws nothing of a template, and only
+  // in a drawing can a tag such as <title/> end itself.
+  let templates = 0;
+  let drawings = 0;
+
   let at = 0;
   for (;;) {
-    tags.lastIndex = at;
-    const tag = tags.exec(html);
-    line += decode(html.slice(at, tag?.index));
+    TAG.lastIndex = at;
+    const tag = TAG.exec(html);
+    if (!templates) line += decode(html.slice(at, tag?.index));
     if (!tag) break;
 
-    const end = endOfTag(tag[1], html, tags.lastIndex);
+    const end = endOfTag(tag[1], html, TAG.lastIndex);
     if (end < 0) break;
     at = end + 1;
 
     const closes = tag[1].startsWith("/");
     const name = tag[1].slice(closes ? 1 : 0).toLowerCase();
-    if (name === "br" || LINE_BREAKS.has(name)) write();
-    if (name === "br") lineBreaks += 1;
-    lineBreaks = Math.max(lineBreaks, LINE_BREAKS.get(name) ?? 0);
-    if (name === "li") point = !closes;
-    if (closes && (name === "ul" || name === "ol")) point = false;
+    const opens = !closes && !(html[end - 1] === "/" && (drawings || DRAWINGS.has(name)));
+    const step = opens ? 1 : closes ? -1 : 0;
+    if (name === "template") templates = Math.max(0, templates + step);
+    if (DRAWINGS.has(name)) drawings = Math.max(0, drawings + step);
+    if (!templates) {
+      if (name === "br" || LINE_BREAKS.has(name)) write();
+      if (name === "br") lineBreaks += 1;
+      lineBreaks = Math.max(lineBreaks, LINE_BREAKS.get(name) ?? 0);
+      if (name === "li") point = !closes;
+      if (closes && (name === "ul" || name === "ol")) point = false;
+    }
 
-    const inside = closes ? undefined : NOT_TEXT.get(name);
+    const inside = opens ? NOT_DRAWN.get(name) : undefined;
     if (inside) {
       inside.lastIndex = at;
       const close = inside.exec(html);
@@ -308,7 +408,7 @@ export function htmlToText(html) {
     }
   }
   write();
-  return tidy(withoutPictures(out.join("").replace(/ {2,}/g, " ")));
+  return withoutPictures(out.join("").replace(/ {2,}/g, " "));
 }
 
 /**
@@ -325,18 +425,16 @@ function endOfTag(tag, html, from) {
 
 /** A quote opens a value only right behind the = of an attribute, and a > in it is no end. @param {string} html @param {number} from */
 function endOfAttributes(html, from) {
-  // The end of the tag, or one attribute: up to the quote of its value, or as a whole when it has none.
-  const next = /[\s/]*(?:(>)|[^\s/>][^\s/>=]*(?:\s*=\s*(?:(["'])|[^\s>]*))?)/y;
-  next.lastIndex = from;
+  ATTRIBUTE.lastIndex = from;
   for (;;) {
-    const found = next.exec(html);
+    const found = ATTRIBUTE.exec(html);
     if (!found) return -1;
     const [, end, quote] = found;
-    if (end) return next.lastIndex - 1;
+    if (end) return ATTRIBUTE.lastIndex - 1;
     if (!quote) continue;
-    const close = html.indexOf(quote, next.lastIndex);
+    const close = html.indexOf(quote, ATTRIBUTE.lastIndex);
     if (close < 0) return -1;
-    next.lastIndex = close + 1;
+    ATTRIBUTE.lastIndex = close + 1;
   }
 }
 

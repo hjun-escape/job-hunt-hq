@@ -255,6 +255,7 @@ describe("the turns at a job board", () => {
 describe("the wait that the helper brings itself", () => {
   // Node's timer drops what is less than a millisecond and can ring up to one early. So of the delay it is asked for,
   // the whole milliseconds less one are sure to pass. Together these rows find every way to round that is too short.
+  // One that is too long would make every list of jobs slower.
   it.each([0, 0.25, 0.4, 0.5, 0.6, 0.75, 0.999, 1, 400.6])("asks for a full second when %s ms have passed", async (passed) => {
     vi.mocked(sleep).mockClear().mockResolvedValueOnce(undefined);
     let clock = 0;
@@ -265,6 +266,7 @@ describe("the wait that the helper brings itself", () => {
     const delays = vi.mocked(sleep).mock.calls.map(([delay]) => delay!);
     expect(delays).toHaveLength(1);
     expect(Math.trunc(delays[0]) - 1).toBeGreaterThanOrEqual(1000 - passed);
+    expect(delays[0]).toBeLessThanOrEqual(1000 - passed + 2);
   });
 });
 

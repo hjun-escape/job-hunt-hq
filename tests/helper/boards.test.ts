@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { boardUrl, jobUrl, readLink, type JobLink } from "../../helper/boards.mjs";
+import { boardUrl, isId, jobUrl, readLink, type JobLink } from "../../helper/boards.mjs";
 // The form filling skill and the tracker page run the same rows. A row is never changed to suit one program.
 import examples from "../job-links.json";
 
@@ -153,6 +153,25 @@ describe("readLink", () => {
     const tail = `${ASHBY}?`.padEnd(2000, "x");
     expect(readLink(` ${tail} `)).toEqual(readLink(ASHBY));
     expect(readLink(`${tail}x`)).toEqual({ problem: "not-supported" });
+  });
+});
+
+describe("isId", () => {
+  it("takes the id of every link, for its own service and for no other form", () => {
+    const links = rows.map(({ link }) => readLink(link)).filter((read): read is JobLink => !("problem" in read));
+    for (const { site, id } of links) {
+      expect([site, id, isId(site, id)]).toEqual([site, id, true]);
+      expect([id, isId(site === "greenhouse" ? "ashby" : "greenhouse", id)]).toEqual([id, false]);
+    }
+  });
+
+  it.each([
+    ["ashby", [U, U.toUpperCase()], ["", "  ", "5", "posting_1", `job_${U}`, `${U}0`, ` ${U}`, `${U}\n`, U.replaceAll("-", "")]],
+    ["lever", [U], ["", "4012345", `${U} `]],
+    ["greenhouse", ["1", "4012345", "9".repeat(15)], ["", "0", "04012345", "gh-4012345", "1e+21", "-1", "1.5", "9".repeat(16), U, "4012345\n"]],
+  ] as const)("knows the ids of %s", (site, ids, others) => {
+    expect(ids.map((id) => [id, isId(site, id)])).toEqual(ids.map((id) => [id, true]));
+    expect(others.map((id) => [id, isId(site, id)])).toEqual(others.map((id) => [id, false]));
   });
 });
 

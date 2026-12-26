@@ -1,4 +1,6 @@
 // @vitest-environment node
+// @ts-expect-error It brings no types.
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { htmlToText, oneLine, readPost } from "../../helper/read.mjs";
 import { visibleText } from "../../helper/visible.mjs";
@@ -15,6 +17,18 @@ const ashby = (...at: [unknown, unknown][]) => {
   const [first, ...more] = at.map(([location, addressCountry]) => ({ location, address: { postalAddress: { addressCountry } } }));
   return readPost("ashby", { title: "A", ...first, secondaryLocations: more }, "b");
 };
+
+/** What a page never draws. The end of all but `template` is found without a look at the tags inside. */
+const RAW = ["script", "style", "title", "iframe", "noscript", "noembed", "noframes"];
+const { document } = new JSDOM("").window;
+
+/** The words that a page made of this HTML shows, without the spaces and line breaks between them. */
+function shown(html: string) {
+  document.body.innerHTML = html;
+  for (const hidden of document.body.querySelectorAll(["template", ...RAW].join())) hidden.remove();
+  return withoutSpaces(visibleText(document.body.textContent));
+}
+const withoutSpaces = (text: string) => text.replace(/\s+/g, "");
 
 /** A text as signs that show nothing: one for each of its bytes. */
 const hide = (text: string) => [...Buffer.from(text)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join("");
@@ -314,6 +328,120 @@ describe("htmlToText", () => {
     expect(htmlToText(`&#128512;&#X41;${unknown}`)).toBe(`\u{1f600}A${unknown}`);
   });
 
+  it.each([
+    ["don&#39t &#8226 SQL", "don't \u2022 SQL"],
+    ["&#x41 &#X42&#67D &#x2022Go", "A BCD \u2022Go"],
+    ["$90&#150 110k", "$90\u2013 110k"],
+    ["Go&#xe0053&#xe0061&#xe0079 &#8203&#8203;SQL", "Go SQL"],
+    ["R&ampD, a &lt b &gt c, &quotyes&quot", `R&D, a < b > c, "yes"`],
+    ["&copyright 5&times2 &notit; &frac12day &eacutet&eacute", "\u00a9right 5\u00d72 \u00acit; \u00bdday \u00e9t\u00e9"],
+    ["&amplt;b&ampgt; &amp#39;", "&lt;b&gt; &#39;"],
+    ["a&nbspb&nbsp;&nbspc", "a b c"],
+  ])("reads the signs in %j with or without a semicolon, as a browser does", (html, text) => {
+    expect(htmlToText(html)).toBe(text);
+    expect(shown(html)).toBe(withoutSpaces(text));
+  });
+
+  it("knows the names of all signs from 160 to 255", () => {
+    const names =
+      "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para " +
+      "middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute " +
+      "Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml " +
+      "Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth " +
+      "ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+    for (const [i, name] of names.split(" ").entries()) {
+      const text = visibleText(`a${String.fromCharCode(160 + i)}b`).replace("\u00a0", " ");
+      for (const html of [`a&${name};b`, `a&${name}b`]) {
+        expect([html, htmlToText(html)]).toEqual([html, text]);
+        expect([html, shown(html)]).toEqual([html, withoutSpaces(text)]);
+      }
+    }
+    expect(names.split(" ")).toHaveLength(96);
+  });
+
+  it("reads the names of signs that show nothing, and keeps them only where they are at work", () => {
+    expect(htmlToText("Soft&shy;ware Soft&shyware x&zwnj;y&zwj;z&lrm;&rlm;")).toBe("Software Software xyz");
+    expect(htmlToText("&#x1F469;&zwj;&#x1F4BB; \u0645\u06cc&zwnj;\u062e\u0648\u0627\u0647\u0645")).toBe(
+      "\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+    );
+  });
+
+  it("leaves every other name as it is written, also one that begins like one of these", () => {
+    // Without a semicolon these eleven are no names for a browser either.
+    const open = "&ndash &mdash &lsquo &rsquo &bull &hellip &trade &euro &apos &zwj &lrm";
+    expect([htmlToText(open), shown(open)]).toEqual([open, withoutSpaces(open)]);
+    const others = "&notin; &gtrsim; &ltimes; &centerdot; &copysr; &timesbar; &parallel; &divideontimes; &unknown; &Nbsp;";
+    expect(htmlToText(others)).toBe(others);
+    expect(htmlToText("&notin &notinx;")).toBe("\u00acin \u00acinx;");
+  });
+
+  it.each(["template", ...RAW])("drops what stands in a %s, which no page draws", (tag) => {
+    const inside = `x &amp; <b title="a>b">y</b><p>z</p><br><li>q`;
+    expect(htmlToText(`a<${tag}>${inside}</${tag}>b`)).toBe("ab");
+    expect(htmlToText(`<p>a</p><${tag.toUpperCase()} class="c">${inside}</${tag} ><p>Requirements</p>`)).toBe("a\n\nRequirements");
+    expect(htmlToText(`<li><${tag}>${inside}</${tag}>a</li>`)).toBe("- a");
+    expect(htmlToText(`a</${tag}>b`)).toBe("ab");
+    // As in a browser, one that never ends hides all that follows.
+    expect(htmlToText(`a<${tag}>${inside}`)).toBe("a");
+    // The page of jsdom runs no scripts, so for that one alone a noscript holds tags like any other.
+    if (tag !== "noscript") expect(shown(`a<${tag}>${inside}</${tag}>b`)).toBe("ab");
+  });
+
+  it("ends a template where a browser ends it", () => {
+    for (const [html, text] of [
+      ["a<template>b<template>c</template>d</template>e", "ae"],
+      ["a<template><!-- </template> -->b</template>c", "ac"],
+      [`a<template><b title="</template>">b</b></template>c`, "ac"],
+      ["a<template><script></template></script>b</template>c", "ac"],
+      ["a</template>b<template>c</template></template>d", "abd"],
+      ["a<template/>b</template>c", "ac"],
+      ["a<templates>b</templates>c", "abc"],
+    ]) {
+      expect([html, htmlToText(html)]).toEqual([html, text]);
+      expect([html, shown(html)]).toEqual([html, text]);
+    }
+  });
+
+  it("ends a title only at its own end", () => {
+    const html = "a<title>b<b>c</b></titles></title\u00a0><!-- </title>d";
+    expect(htmlToText(html)).toBe("ad");
+    expect(shown(html)).toBe("ad");
+  });
+
+  it("lets a tag end itself within a drawing, and nowhere else", () => {
+    for (const tag of ["title", "style", "script", "template"]) {
+      for (const [html, text] of [
+        [`<svg><${tag}/></svg>Requirements`, "Requirements"],
+        [`<svg class="a"><svg></svg><${tag} /><path d="M0"/></svg>Requirements`, "Requirements"],
+        [`<svg><${tag}>a</${tag}></svg>Requirements`, "Requirements"],
+        [`<math><${tag}/></math>Requirements`, "Requirements"],
+        [`<svg/><${tag}/>a</${tag}>Requirements`, "Requirements"],
+        [`<svg></svg></svg><svg><${tag}/></svg>Requirements`, "Requirements"],
+        [`a<${tag}/>Requirements`, "a"],
+      ]) {
+        expect([html, htmlToText(html)]).toEqual([html, text]);
+        expect([html, shown(html)]).toEqual([html, text]);
+      }
+    }
+  });
+
+  it("parts the attributes of a tag only where a browser does", () => {
+    expect(htmlToText(`<b title=\u00a0">x</b><p>Requirements</p>`)).toBe("x\n\nRequirements");
+    for (const gap of [" ", "\t", "\n", "\f", "\r"]) {
+      expect(htmlToText(`<b${gap}title${gap}=${gap}">"${gap}>a<script>b</script${gap}>c`)).toBe("ac");
+    }
+    // Every other gap is a sign like any other.
+    for (const sign of ["\v", "\u0085", "\u00a0", "\u1680", "\u2003", "\u2028", "\u3000", "\ufeff"]) {
+      for (const html of [
+        `<b title=${sign}">x</b><p>Requirements</p>`, `<b${sign}title=">">x`, `<b title${sign}=">">x`, `<b a=1${sign}title=">">x`,
+        `<b "a"${sign}title=">">x`, `<p${sign}>x`, `<b>x</b${sign}title=">">y`, `<style>a</style${sign}>b</style>c`,
+      ]) {
+        const read = JSON.stringify(html);
+        expect([read, withoutSpaces(htmlToText(html))]).toEqual([read, shown(html)]);
+      }
+    }
+  });
+
   it("puts the lines where the page has them", () => {
     expect(htmlToText("<h2>a</h2>b\n  c<div>d</div><table><tr><td>e</td></tr><tr><td>f</td></tr></table>")).toBe("a\n\nb c\n\nd\n\ne\nf");
     expect(htmlToText("a<br><br><br><br>b<p>&nbsp;</p>\n<p></p><p>c</p>")).toBe("a\n\nb\n\nc");
@@ -346,6 +474,8 @@ describe("htmlToText", () => {
 });
 
 describe("the text of a stranger", () => {
+  const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
+
   it.each(["<", "&", "[data:image/", "<script>", "<li>", " ", "\u00a0", "&nbsp;", "\n "])(
     "is quick with a million characters of %j",
     (piece) => {
@@ -358,9 +488,13 @@ describe("the text of a stranger", () => {
   );
 
   // A pattern or a search that starts again for each of these would go over the rest of the text each time.
-  const markup = ["<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>"];
-  const unseen = ["\u200b", "👩\u200d", "👩&#x200D;", "&#8203;", "<b>\u200b", "<p>\u200b</p>"];
-  it.each([...markup, ...unseen, "\r", "[data:image/]", "\n[data:image/]\n"])(
+  const markup = [
+    "<a ", '<a ">"', "<a b=' ", "<!--", "--!", '="', "= \"' ", "a =", "<script></style>", "= ", "&#1", "&a", "</p>", "&amp", "&noti",
+    "<template>", "<template></template>", "<title>", "<title></title>", "<title></iframe>",
+  ];
+  const unseen = ["\u200b", "👩\u200d", "👩&#x200D;", "&#8203;", "<b>\u200b", "<p>\u200b</p>", "&shy"];
+  const pictures = ["[data:image/]", "\n[data:image/]\n", "[data:image/a", "[data:image/a\n", "[data:image/;base64,a\na\n", "a\n"];
+  it.each([...markup, ...unseen, "\r", ...pictures])(
     "is quick with a million characters of %j as well",
     (piece) => {
       const text = `${piece.repeat(1_000_000 / piece.length)}x`;
@@ -369,6 +503,7 @@ describe("the text of a stranger", () => {
       htmlToText(`<a ${text}`);
       htmlToText(`<!--${text}`);
       readPost("ashby", { title: "A", descriptionPlain: text }, "b");
+      readPost("ashby", { title: "A", descriptionPlain: `[data:image/png;base64,${text}` }, "b");
       expect(performance.now() - started).toBeLessThan(1_000);
     },
   );
@@ -421,7 +556,6 @@ describe("the text of a stranger", () => {
   });
 
   it("takes a run of millions of marks in every field", () => {
-    // visibleText alone gives up on so many.
     const x = `e${"\u0301".repeat(4_500_000)} f`;
     const short = `e${"\u0301".repeat(30)} f`;
     const post = readPost("greenhouse", { title: x, company_name: x, location: { name: x }, content: x }, "b");
@@ -482,13 +616,11 @@ describe("the text of a stranger", () => {
   });
 
   it("keeps the lines and tabs of a plain text, with one empty line at most", () => {
-    const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
     expect(text("\n\n a\tb \r\n\r\n \n\u00a0\r\nc\rd\n\n")).toBe("a\tb\n\nc\nd");
     expect(text("<b> &amp; 1 < 2")).toBe("<b> &amp; 1 < 2");
   });
 
   it("takes out each pasted picture and nothing around it", () => {
-    const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
     const picture = "[data:image/png;base64,iVBORw0KGgo=]";
     expect(text(`a\n${picture}\n${picture}\nb [1] c`)).toBe("a\nb [1] c");
     expect(text(`a\n\n${picture}b`)).toBe("a\nb");
@@ -498,8 +630,44 @@ describe("the text of a stranger", () => {
     expect(htmlToText(`<p>a</p>${picture}`)).toBe("a");
   });
 
+  it("takes a picture whole whose data runs over many lines", () => {
+    const line = "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4+/w38GIAXDIBKE0D";
+    const picture = `[data:image/png;base64,${`${line}\n`.repeat(1_000)}AA+/8=]`;
+    expect(text(`a\n${picture}\nRequirements\n- Go`)).toBe("a\nRequirements\n- Go");
+    expect(text(`a\r\n${picture.replaceAll("\n", " \r\n")} Requirements`)).toBe("a\nRequirements");
+    expect(htmlToText(`<p>a</p><p>${picture.replaceAll("\n", "<br>\n")}</p><p>Requirements</p>`)).toBe("a\n\nRequirements");
+    expect(text("[data:image/png;base64,AAAA\nBB\n]Requirements")).toBe("Requirements");
+  });
+
+  it("ends a picture before a line that holds anything else than data", () => {
+    const start = "a [data:image/png;base64,AAAA";
+    for (const rest of ["\n\nBBBB]", "\nGo and SQL]", "\n- Go]", "\nGo, SQL]", "\nGo\n5 years [must]", "\nGo\nSQL", "\nRequirements", "\nLevel= senior"]) {
+      expect(text(start + rest)).toBe(`a${rest}`);
+    }
+  });
+
+  it("ends a picture without its ] at the first other sign", () => {
+    for (const rest of ["\u2022 Go", ",Go", "-Go", "(Go)", "\uc11c\uc6b8", "[must]", "&", "%"]) {
+      expect(text(`a [data:image/png;base64,AAA=${rest}`)).toBe(`a ${rest}`);
+    }
+    // A line of data is longer than any word, or ends in =. The words behind it stay.
+    const data = `${"A".repeat(76)}\n`.repeat(1_000);
+    expect(text(`a\n[data:image/png;base64,${data}BBB=\nRequirements\n- Go`)).toBe("a\nRequirements\n- Go");
+    expect(text(`a\n[data:image/png;base64,${data}\nRequirements`)).toBe("a\n\nRequirements");
+    // Data in another form has other signs. It ends at the first space.
+    expect(text("a [data:image/svg+xml,%3Csvg%20a='1'%3E Go")).toBe("a  Go");
+  });
+
+  it("leaves one line break where a line held nothing but pictures", () => {
+    const picture = "[data:image/png;base64,iVBORw0KGgo=]";
+    expect(htmlToText(`<p>a<br> <b>${picture}</b><br>b</p>`)).toBe("a\nb");
+    expect(htmlToText(`<p>a<br>\n<b>${picture}</b> <br>\nb</p>`)).toBe("a\nb");
+    expect(text(`a\n ${picture}\t\nb`)).toBe("a\nb");
+    expect(text(`a\n${picture}${picture} ${picture}\nb`)).toBe("a\nb");
+    expect(text(`a\n${picture} b\n${picture}`)).toBe("a\nb");
+  });
+
   it("loses no text to a picture without its end", () => {
-    const text = (descriptionPlain: string) => readPost("ashby", { title: "A", descriptionPlain }, "b")!.text;
     expect(text("a\n[data:image/png;base64,AAA=\n\nRequirements\n- 5 years [must]\nmore")).toBe(
       "a\n\nRequirements\n- 5 years [must]\nmore",
     );
