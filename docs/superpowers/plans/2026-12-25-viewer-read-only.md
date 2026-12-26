@@ -120,3 +120,28 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 3: Implement.** One function in `backup.ts` says which of the four parts a file really leaves out, and the plan of a restore, the box, the question and the file name all ask it. A profile is blank when it equals `defaultProfile` but for its times.
 - [ ] **Step 4:** `tests/domain`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(backup): say truly what a file leaves out, and leave that alone in a restore`.
+
+### Task 5: The words around a backup are true
+
+**After Task 4, the last one.** Task 4 made the file true. Three sentences beside it are not true in every case.
+
+**Files:** Modify `src/domain/backup.ts`, `src/features/settings/BackupSection.tsx`, the lines on backups in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`, and `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| What | Expected |
+|---|---|
+| the line under the export buttons, `canEdit: false`, all four parts missing | "An export holds the records you can see and the settings. Contacts, assets, answers and the profile are hidden from you.", as today |
+| the same, while the page holds a contact and a profile with a name | "An export holds the records you can see and the settings. Assets and answers are hidden from you." |
+| the same, for the profile alone; with nothing missing | "The profile is hidden from you."; "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are." |
+| "Collection to export", `canEdit: false` | offers a hidden list as soon as the page holds a record of it |
+| the restore box, all four parts left out | "Contacts, assets, answers and the profile are not in this file, so a restore leaves yours as they are." No word about who saved it: an owner with a new tracker gets such a file too |
+| the restore box, a file that leaves out at least one list | "Replace also deletes current records of the other lists that the file does not contain." |
+| the restore box, a full file, or one without the profile only | the paragraph as today; and no empty paragraph for a full file |
+| the question before Replace, a file without contacts | names "application, company, asset, answer, interview and prep item" |
+| Replace with a partial file, one pick-list entry with another label in the tracker | the label and the order of the file, as in Merge |
+
+- [ ] **Step 2:** FAIL, but for the last two rows, which hold what is there: break the line once and see them fail.
+- [ ] **Step 3: Implement.** One function says which parts are missing in a state, and `buildBackup`, the line and the list of collections ask it.
+- [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): say what an export and a restore really hold and leave`.
