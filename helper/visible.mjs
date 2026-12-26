@@ -5,11 +5,18 @@
 
 /**
  * The twelve signs that only say in which direction the parts of a line run. With them a person can be shown "Never ...
- * Always" where Claude reads "Always ... Never". All of them go, before anything else is looked at, so a text comes out
- * the same with and without them. None is kept, because every rule for which of them may stay had ways round it or cut
- * ordinary Arabic and Hebrew sentences in two.
+ * Always" where Claude reads "Always ... Never". To take them out helps only where the text is shown after it went
+ * through visibleText: whoever is shown it as it came still reads it turned round. All twelve go, because every rule for
+ * which of them may stay had ways round it or cut ordinary Arabic and Hebrew sentences in two.
  */
-const DIRECTION = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const DIRECTION = String.raw`\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069`;
+
+/**
+ * What goes before anything else is looked at, so that a text comes out the same with and without it: the direction
+ * signs, and half of a letter. Both in one pass over the text as it came. If the direction signs went first, two halves
+ * with one between them would join into a letter that nobody has seen.
+ */
+const FIRST = new RegExp(String.raw`[${DIRECTION}\p{Cs}]`, "gu");
 
 /** Every kind of line break, some of which only some programs show as one. */
 const LINE_BREAK = /\r\n|[\r\v\f\x85\u2028\u2029]/g;
@@ -53,19 +60,21 @@ const AT_WORK = [
   // One combining Japanese voice mark (U+3099, U+309A) right behind a letter that it changes.
   String.raw`[${WITH_3099}]\u3099`,
   String.raw`[${WITH_309A}]\u309a`,
+  // One Syriac mark for an abbreviation (U+070F), in front of a Syriac letter. It draws a line over the letters.
+  String.raw`\u070f(?=(?=\p{L})\p{sc=Syrc})`,
 ].join("|");
 
 /** The place right behind a sign that is at work. */
 const BEHIND_AT_WORK = new RegExp(`(?<=${AT_WORK})`, "uy");
 
 /**
- * One sign that shows nothing: half of a letter, a character that Unicode says to show as nothing (\p{DI}), a mark
- * around a note between the lines (U+FFF9 to U+FFFB), the place of an object that is not there (U+FFFC) or a combining
- * Japanese voice mark, which many programs draw as nothing behind Chinese and Korean letters and most kana.
- * All is decided in one pass, and both halves of a letter go when something stands between them, so what is left never
- * joins into a new sign that nobody can see.
+ * One sign that shows nothing: a character that Unicode says to show as nothing (\p{DI}), a mark around a note between
+ * the lines (U+FFF9 to U+FFFB), the place of an object that is not there (U+FFFC), a combining Japanese voice mark,
+ * which many programs draw as nothing behind Chinese and Korean letters and most kana, or the Syriac mark for an
+ * abbreviation, which without a Syriac letter behind it only turns a line round, as a direction sign does.
+ * All is decided in one pass.
  */
-const UNSEEN = /(?![\u3164\uffa0])[\p{Cs}\p{DI}\u3099\u309a\ufff9-\ufffc]/gu;
+const UNSEEN = /(?![\u3164\uffa0])[\p{DI}\u070f\u3099\u309a\ufff9-\ufffc]/gu;
 
 /**
  * Signs that some programs show as a gap or a box, and others not at all: control characters except tab and line
@@ -165,8 +174,8 @@ function showGaps(text) {
  * - where a hidden sign lets a line break or not, such as a soft hyphen;
  * - the direction of a text. Behind an Arabic or Hebrew word a phone number with spaces or a range of pay is drawn
  *   turned round, and a full stop or a bracket can stand at the other end of a phrase, as in every text that is typed
- *   without such signs. The text itself keeps its order: whoever copies the number gets the right one, and a page can
- *   still draw it in order;
+ *   without such signs, where one visible dot or mark from right to left is enough to turn a number round. The text
+ *   itself keeps its order: whoever copies the number gets the right one, and a page can still draw it in order;
  * - marks above 30, and small letters above three, on one letter.
  * Not touched: a pattern of ordinary spaces, and a sign that Unicode has not given out yet. Some of those show only a
  * gap, such as U+0E00, but others are new emoji that this program does not know yet.
@@ -176,7 +185,7 @@ function showGaps(text) {
  * @returns {string}
  */
 export function visibleText(text) {
-  const lines = text.replace(DIRECTION, "").replace(LINE_BREAK, "\n");
+  const lines = text.replace(FIRST, "").replace(LINE_BREAK, "\n");
   const seen = changeSigns(lines, UNSEEN, (sign, at) => {
     BEHIND_AT_WORK.lastIndex = at + sign.length;
     return BEHIND_AT_WORK.test(lines) ? sign : "";
