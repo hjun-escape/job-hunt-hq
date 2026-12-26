@@ -145,3 +145,45 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 3: Implement.** One function says which parts are missing in a state, and `buildBackup`, the line and the list of collections ask it.
 - [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(backup): say what an export and a restore really hold and leave`.
+
+### Task 6: What Replace deletes cannot be misread
+
+**After Task 5, the last one.** The review of Task 5 read "Replace also deletes current records of the other lists that the file does not contain" as its opposite: that the lists missing in the file are the ones emptied. Three wordings, no change in what is written, kept or deleted.
+
+**Files:** Modify `src/features/settings/BackupSection.tsx`, the lines on backups in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md` if they quote a changed sentence, and `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| What | Expected |
+|---|---|
+| the restore box, a file that leaves out at least one list | "In the other lists, Replace also deletes current records that the file does not contain." in the place of today's sentence |
+| the same file: the second choice, and the title of the question | "Replace the lists in this file" and "Replace the lists in this file?" |
+| a full file, or one without the profile only | "Replace also deletes current records the file does not contain.", "Replace everything" and "Replace everything?", as today |
+| the line under the export buttons, something missing, but not the profile | "An export holds the records you can see, the settings and the profile. Assets and answers are hidden from you." |
+| the same, with the profile missing | "An export holds the records you can see and the settings. ...", as today |
+| the CSV after the chosen list is gone | its content holds the title of an application that stands in the tracker, not only its name says so |
+
+- [ ] **Step 2:** FAIL, but for the last row, which holds what is there: take the rows of the file from the list that is gone once and see it fail.
+- [ ] **Step 3: Implement.** Rename the test block "a backup saved by a viewer" to "for somebody who does not get everything".
+- [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): say what Replace deletes so that it cannot be misread`.
+
+### Task 6b: The Replace sentence names the lists
+
+**After Task 6.** Its first row was wrong: beside a choice called "Replace the lists in this file", "in the other lists" reads as the lists that are NOT in the file. This task takes the place of that row. No word may point at a group of lists by "other", "these" or "that": the sentence names them, as the question before Replace does.
+
+**Files:** Modify `src/features/settings/BackupSection.tsx`, the line on Restore in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`, and `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| A file that leaves out | Expected in the restore box |
+|---|---|
+| assets and answers | "Replace also deletes current applications, companies, contacts, interviews and prep items that the file does not contain." |
+| contacts | "Replace also deletes current applications, companies, assets, answers, interviews and prep items that the file does not contain." |
+| contacts, assets, answers and the profile | "Replace also deletes current applications, companies, interviews and prep items that the file does not contain." |
+| nothing, the profile only, or only names that the app does not know (`leftOut: ["letters"]`) | "Replace also deletes current records the file does not contain." and the choice "Replace everything", as today |
+
+- [ ] **Step 2:** FAIL for the first three rows. The last holds what is there: read the raw `leftOut` in `sparesAList` once and see it fail.
+- [ ] **Step 3: Implement.** The names come from the same list of lists as the question. Everything else in the box, both choices and the question stay word for word. The design document says that the box names the lists.
+- [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): name the lists that Replace deletes from`.

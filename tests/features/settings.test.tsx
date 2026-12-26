@@ -166,7 +166,7 @@ describe("SettingsPage", () => {
     expect((await db.doc("companies/co_imp").get()).exists).toBe(true);
   });
 
-  describe("a backup saved by a viewer", () => {
+  describe("for somebody who does not get everything", () => {
     const NOTE = "Contacts, assets, answers and the profile are not in this file, so a restore leaves yours as they are.";
     const FROM_FILE = /Settings and profile come from the file/;
     const records = { applications: {}, companies: { co_imp: buildCompany({ name: "Oakline" }, "co_imp", NOW) }, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} };
@@ -190,7 +190,7 @@ describe("SettingsPage", () => {
       return (await screen.findByText(/^file\.json: /)).parentElement!.textContent;
     };
 
-    it("has a name of its own and says what is not in it", async () => {
+    it("a backup has a name of its own and says what is not in it", async () => {
       const downloads = createFakeDownloads();
       await open("#/settings", undefined, { downloads: Promise.resolve(downloads), user: canOnlyLook() });
       fireEvent.click(await screen.findByRole("button", { name: "Download backup (JSON)" }));
@@ -200,8 +200,8 @@ describe("SettingsPage", () => {
     });
 
     it.each([
-      ["names only what is really missing", ["contacts", "profile"], ["assets", "answers"], "partial-"],
-      ["is a backup like any other when nothing is missing", ["contacts", "assets", "answers", "profile"], undefined, ""],
+      ["a backup names only what is really missing", ["contacts", "profile"], ["assets", "answers"], "partial-"],
+      ["a backup is like any other when nothing is missing", ["contacts", "assets", "answers", "profile"], undefined, ""],
     ])("%s, for somebody whose rights could not be read", async (_, got, leftOut, named) => {
       const downloads = createFakeDownloads();
       await open("#/settings", holding(got), { downloads: Promise.resolve(downloads), user: canOnlyLook() });
@@ -217,9 +217,10 @@ describe("SettingsPage", () => {
     const listToExport = () => screen.findByLabelText<HTMLSelectElement>("Collection to export");
     const offered = async () => [...(await listToExport()).options].map((option) => option.text);
     const SEEN = "An export holds the records you can see and the settings.";
+    const SEEN_AND_PROFILE = "An export holds the records you can see, the settings and the profile.";
     it.each([
       [[], `${SEEN} Contacts, assets, answers and the profile are hidden from you.`, ["Applications", "Companies", "Interviews", "Prep"]],
-      [["contacts", "profile"], `${SEEN} Assets and answers are hidden from you.`, ["Applications", "Companies", "Contacts", "Interviews", "Prep"]],
+      [["contacts", "profile"], `${SEEN_AND_PROFILE} Assets and answers are hidden from you.`, ["Applications", "Companies", "Contacts", "Interviews", "Prep"]],
       [["contacts", "assets", "answers"], `${SEEN} The profile is hidden from you.`, ["Applications", "Companies", "Contacts", "Assets", "Answers", "Interviews", "Prep"]],
       [["contacts", "assets", "answers", "profile"], "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are.", ["Applications", "Companies", "Contacts", "Assets", "Answers", "Interviews", "Prep"]],
     ])("says of a page that holds %j what an export has, and offers the lists that it has", async (got, line, lists) => {
@@ -228,9 +229,11 @@ describe("SettingsPage", () => {
       expect(screen.getByText(/^(An export|The backup) holds/).textContent).toBe(line);
     });
 
-    it("can be had of a hidden list as soon as the page holds a record of it, and of what the box shows when that is gone", async () => {
+    it("a CSV can be had of a hidden list as soon as the page holds a record of it, and of what the box shows when that is gone", async () => {
       const downloads = createFakeDownloads();
-      const db = await open("#/settings", undefined, { downloads: Promise.resolve(downloads), user: canOnlyLook() });
+      const db = await open("#/settings", async (d) => {
+        await d.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "Backend engineer", countryId: "CA", channelId: "linkedin", statusId: "applied" }, "app_1", NOW) as unknown as Record<string, unknown>);
+      }, { downloads: Promise.resolve(downloads), user: canOnlyLook() });
       expect(await offered()).not.toContain("Contacts");
       await act(() => holding(["contacts"])(db));
       expect(await offered()).toContain("Contacts");
@@ -245,9 +248,10 @@ describe("SettingsPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
       await waitFor(() => expect(downloads.saved).toHaveLength(2));
       expect(downloads.saved[1].filename).toMatch(/^job-hunt-hq-applications-/);
+      expect(downloads.saved[1].data).toContain("Backend engineer");
     });
 
-    it("tells whoever restores it that their own stay, and any other file says nothing of it", async () => {
+    it("the restore box tells whoever restores such a backup that their own stay, and says nothing of it for any other file", async () => {
       await open("#/settings");
       const said = await pick(buildBackup({ ...parts, canEdit: false }, NOW));
       expect(said).toContain(`.${NOTE}`);
@@ -265,35 +269,43 @@ describe("SettingsPage", () => {
     const BOTH_KEEP = "come from the file; pick-list entries you added since the backup are kept.";
     const MERGE = "Merge writes every record in the file over any current record with the same id.";
     const DELETES = "Replace also deletes current records the file does not contain.";
-    const DELETES_OTHERS = "Replace also deletes current records of the other lists that the file does not contain.";
+    const ALL = "Replace everything";
+    const LISTS = "Replace the lists in this file";
+    /** Chooses to replace, which must be called this, and presses Restore. Gives the question, which must be called the same. */
+    const askToReplace = async (choice: string) => {
+      const choices = within(screen.getByRole("radiogroup", { name: "Restore mode" })).getAllByRole("radio");
+      expect(choices.map((radio) => radio.closest("label")!.textContent!.trim())).toEqual(["Merge into current data", choice]);
+      fireEvent.click(choices[1]);
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      return screen.findByRole("alertdialog", { name: `${choice}?` });
+    };
     it.each([
-      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", DELETES_OTHERS, "Settings and profile", "application, company, contact, interview and prep item"],
-      [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are.", "1 companies, 1 assets, 1 answers, 0 interviews, 0 prep", DELETES_OTHERS, "Settings and profile", "application, company, asset, answer, interview and prep item"],
-      [["profile"], "The profile is not in this file, so a restore leaves yours as it is.", "1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep", DELETES, "Settings", "record"],
-      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", DELETES_OTHERS, "Settings", "application, company, interview and prep item"],
-    ])("says of a file without %j what stays, and counts nothing of it although it is there", async (leftOut, note, counted, deletes, fromFile, goes) => {
+      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, contacts, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, contact, interview and prep item"],
+      [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are.", "1 companies, 1 assets, 1 answers, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, assets, answers, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, asset, answer, interview and prep item"],
+      [["profile"], "The profile is not in this file, so a restore leaves yours as it is.", "1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep", ALL, DELETES, "Settings", "record"],
+      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, interviews and prep items that the file does not contain.", "Settings", "application, company, interview and prep item"],
+    ])("says of a file without %j what stays, and counts nothing of it although it is there", async (leftOut, note, counted, choice, deletes, fromFile, goes) => {
       await open("#/settings");
       const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
       expect(said).toContain(`file.json: 0 applications, ${counted}. Exported 2026-09-11.${note}`);
       expect(said).toContain(`${MERGE} ${deletes} ${fromFile} ${BOTH_KEEP}Restore`);
-      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
-      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-      expect((await screen.findByRole("alertdialog")).textContent).toContain(`Every current ${goes} is deleted, then the backup is written.`);
+      expect((await askToReplace(choice)).textContent).toContain(`Every current ${goes} is deleted, then the backup is written.`);
     });
 
-    it("says of a full backup what it said before", async () => {
+    it.each([
+      ["a full backup", undefined],
+      ["a file without something that the app does not know", ["letters"]],
+    ])("says of %s what it said before", async (_, leftOut) => {
       await open("#/settings");
-      const said = await pick(buildBackup({ ...parts, ...theirs }, NOW));
+      const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
       expect(said).toBe("file.json: 0 applications, 1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep. Exported 2026-09-11. Merge into current data Replace everything"
         + `${MERGE} ${DELETES} Settings and profile ${MERGE_KEEPS}Restore`);
       const paragraphs = [...screen.getByText(/^file\.json: /).parentElement!.querySelectorAll("p")];
       expect(paragraphs.map((p) => p.textContent!.split(" ")[0])).toEqual(["file.json:", "Merge"]);
-      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
-      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-      expect((await screen.findByRole("alertdialog")).textContent).toContain("Every current record is deleted, then the backup is written.");
+      expect((await askToReplace(ALL)).textContent).toContain("Every current record is deleted, then the backup is written.");
     });
 
-    it("leaves the profile and the contacts of the owner where it replaces the rest", async () => {
+    it("a restore leaves the profile and the contacts of the owner where it replaces the rest", async () => {
       const db = await open("#/settings", async (d) => {
         await d.doc("profile/main").set({ ...defaultProfile(NOW), name: "Noor Haddad" } as unknown as Record<string, unknown>);
         const settings = defaultSettings("America/Toronto", NOW);
@@ -304,9 +316,7 @@ describe("SettingsPage", () => {
       });
       // The file holds a contact all the same, with the id of the owner's.
       await pick({ ...buildBackup({ ...parts, canEdit: false }, NOW), contacts: [buildContact({ name: "Tidewater desk", relationshipId: "peer" }, "ct_1", NOW)] });
-      fireEvent.click(screen.getByRole("radio", { name: "Replace everything" }));
-      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-      const dialog = await screen.findByRole("alertdialog");
+      const dialog = await askToReplace(LISTS);
       expect(dialog.textContent).toContain("Every current application, company, interview and prep item is deleted, then the backup is written.");
       fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "REPLACE" } });
       fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
