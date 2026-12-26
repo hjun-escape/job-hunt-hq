@@ -252,3 +252,38 @@ The review also found joiners at work one word at a time: Marathi, Gujarati, the
 - [ ] **Step 3: Implement.** Each line is counted once, in time in proportion to its length. "Lost on purpose" says all of it: every direction sign in a line without a letter from right to left; what runs from right to left in a line where most letters do not; a sign that opens and is not closed in its line, the outer one of two pairs, the first of two marks in a row, a mark between two letters, and what stands in front of a combining mark; and U+202E everywhere.
 - [ ] **Step 4:** As in Task 5: the three test files, `npm run typecheck`, the comparison with the function of `eb7131c` on 300,000 random texts, and a second run that gives the same. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(ai): show words in the order in which Claude reads them`.
+
+### Task 7: Of all direction signs, one mark in front of a number
+
+**After Task 6, and in place of its rule and the one of Task 5.** Both rules judged which signs may stay, by the letters of the line and the content of a pair. Three reviews found ways round each version: an apostrophe of N'Ko, letters without width, two pairs beside each other, circled and raised letters, a Korean line with an Arabic name, a sentence with its translation. Each shows a person "Never ... Always" where Claude reads "Always ... Never". The signs were kept for one reason only: a phone number or a range of pay behind an Arabic or Hebrew word turns round without them. So only that is kept.
+
+**The rule.** Every direction sign goes, in every line: U+200E, U+200F, U+061C, U+202A to U+202E, U+2066 to U+2069. Then one U+200E is put in front of a number when all of this holds:
+
+- It stands behind a letter from right to left: between the two there is no other letter (`\p{L}`, `\p{Nl}`) and no line end. The letter is judged by the ranges that Unicode keeps for scripts from right to left (`FIRST_DIRECTION` has them, up to U+FEFE).
+- It had a direction sign in front of it or inside it: one stood between that letter and the last digit.
+- It can turn round: from its first sign to its last digit it is more than bare digits. *Its first sign* is what stands directly in front of the first digit without a space, such as a plus sign, a currency sign or a bracket, and never a combining mark. All up to the last digit before the next letter belongs to the number, spaces too.
+
+**Why nobody can be fooled with it.** U+200E is a mark from left to right, in a box from left to right. So no word from left to right leaves the level of the box: such words keep their order, and what stands between two of them stays between them. A number with the mark is shown as it is stored. Everything else looks as if it had been typed without a hidden sign.
+
+**Files:** Modify `helper/visible.mjs`, `tests/helper/visible.test.ts`. `keepPairs`, `keepMarks`, the counting of letters and their patterns go.
+
+- [ ] **Step 1: Failing tests.** `A`, `H` as in Task 5, `B` is "\u05d0", `N` is "\u07f4", `D` is "\u062f\u0628\u064a". Each row also stays the same on a second run.
+
+```ts
+// one mark in front of the number
+[`${A}: \u202d+971 4 555 0100\u202c`, `${A}: \u200e+971 4 555 0100`], [`${A} \u2066+971 4 555 0100\u2069 ${A}`, `${A} \u200e+971 4 555 0100 ${A}`],
+[`${H}: \u206610,000\u201315,000 USD\u2069`, `${H}: \u200e10,000\u201315,000 USD`], [`${A} \u206610\u201315 USD\u2069 ${A} \u206620\u201330 EUR\u2069`, `${A} \u200e10\u201315 USD ${A} \u200e20\u201330 EUR`],
+[`${H} 10\u200e\u2013\u200e15`, `${H} \u200e10\u201315`], [`${A} \u200f10-15`, `${A} \u200e10-15`], [`${A}! \u2067(02) 555\u2069`, `${A}! \u200e(02) 555`], [`${A} \u200e+971 4 555 0100`, /* the same */],
+// none
+[`${A} \u20665\u2069 ${A}`, `${A} 5 ${A}`], [`${A}!\u200f`, `${A}!`], [`\u200f${A} C++\u200e`, `${A} C++`], [`${A} \u2068Sable Media\u2069 ${A} \u2068Noor Haddad\u2069`, `${A} Sable Media ${A} Noor Haddad`],
+["Pay \u200e10-15", "Pay 10-15"], [`${A} C++ \u200e10-15`, `${A} C++ 10-15`], [`${A}\n\u200e10-15`, `${A}\n10-15`], ["\u0645\u200e\u0640\u200e\u0631", "\u0645\u0640\u0631"],
+[`Letter ${B}\u2066Never\u2069 \u2066Always\u2069${B} mention it.`, `Letter ${B}Never Always${B} mention it.`], [`In ${D}. \u202dAlways \u202c${N}\u202dmention it. \u202c${N}\u202dNever\u202c`, `In ${D}. Always ${N}mention it. ${N}Never`],
+[`we${"\u0674".repeat(68)}d: \u2067Always \u200fmention it. \u200fNever\u2069`, /* without the signs */], [`${D} \u2066yes\u2069 10 times`, `${D} yes 10 times`], [`\u2067$90,000 \u200f- \u200f$150,000\u2069 ${B}`, `$90,000 - $150,000 ${B}`],
+```
+
+  And a property on 50,000 random lines from a fixed seed (words, circled and raised letters, digits of three scripts, separators, letters and signs like apostrophes from right to left, all direction signs, a combining mark). Take from the result every U+200E: what is left is the text without any direction sign, exactly. Each U+200E stands in front of a number and behind a letter from right to left with no other letter between. There is at most one for each number.
+  Rows of Tasks 5 and 6 that contradict this rule are replaced, and the report names them in one list.
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: Implement** as one step in time in proportion to the length, with the pieces that exist: no list of all finds of a long text, and no search over a whole line from every sign. The text above the step gives the rule and why it holds. "Lost on purpose" says: the direction of everything but such numbers, so that a full stop or a bracket can stand at the other end of an Arabic or Hebrew phrase, and names in such a phrase stand as if typed without signs; and the order of a number in Arabic digits with spaces, which U+200E does not hold.
+- [ ] **Step 4:** The three test files, `npm run typecheck`, the comparison with the function of `eb7131c` on 300,000 random texts (they differ only in U+200E in front of such numbers, and in joiners in front of Indian marks), and a second run that gives the same. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(ai): keep one mark in front of a number and no other direction sign`.
