@@ -62,7 +62,8 @@ export function adoptDocument(before: object | null, now: object): void {
     const known = [before, ...sent].map((doc) => listOf(doc, name));
     adoptRows(known.find((list) => contents(list) === contents(rows)) ?? known[0], rows);
   }
-  // Storage shows the saves in their order, so the ones before this one are done with.
+  // Storage shows the saves in their order, so the ones before this one are done with. The answer to a read can be ahead of
+  // that order. A row shown later in an older save then gets a new key until the newest one shows.
   const at = sent.findIndex((doc) => Object.keys(now).every((name) => contents(listOf(doc, name)) === contents(listOf(now, name))));
   if (at >= 0) sent = sent.slice(0, at + 2);
 }

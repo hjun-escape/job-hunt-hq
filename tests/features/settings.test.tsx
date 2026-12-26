@@ -9,6 +9,7 @@ import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { Settings } from "../../src/domain/types";
+import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
@@ -653,5 +654,54 @@ describe("SettingsPage", () => {
     expect(rename.value).toBe("Applied");
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
     expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses.find((x) => x.id === "saved")?.label).toBe("Saved");
+  });
+
+  describe("while the page shows only the old copy of the browser", () => {
+    const FAIR = { id: "job-fair", label: "Job fair" }, PATH = "settings/main";
+    async function late() {
+      const db = createFakeDb(), page = deafDb(db, [PATH]), settings = defaultSettings("America/Toronto", NOW);
+      page.copy(PATH, settings);
+      await db.doc(PATH).set({ ...settings, pickLists: { ...settings.pickLists, channels: [...settings.pickLists.channels, FAIR] } } as unknown as Record<string, unknown>);
+      window.location.hash = "#/settings";
+      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(page.db) }} />);
+      await screen.findByRole("heading", { name: "Settings" });
+      return { page, stored: () => db._dump()[PATH] as unknown as Settings };
+    }
+
+    it("a change keeps an entry that another window has added, and says so when the settings cannot be read, with the text back in its box", async () => {
+      const { page, stored } = await late(), before = stored();
+      const box = screen.getByLabelText<HTMLInputElement>("Follow-up cadence (days)");
+      const leave = () => act(async () => { fireEvent.change(box, { target: { value: "9" } }); fireEvent.blur(box); });
+      page.fail("cache");
+      await leave();
+      expect(await screen.findByText("The settings could not be read just now, so nothing was changed. Try again.")).toBeTruthy();
+      expect([stored(), box.value]).toEqual([before, "9"]);
+      await leave();
+      await waitFor(() => expect([stored().followUpCadenceDays, stored().pickLists.channels.at(-1)]).toEqual([9, FAIR]));
+    });
+
+    it("so does a change of a list", async () => {
+      const { stored } = await late();
+      const box = screen.getByLabelText<HTMLInputElement>("Label saved");
+      await act(async () => { fireEvent.change(box, { target: { value: "Interested" } }); fireEvent.blur(box); });
+      await waitFor(() => expect([stored().pickLists.statuses.find(({ id }) => id === "saved")?.label, stored().pickLists.channels.at(-1)]).toEqual(["Interested", FAIR]));
+      expect(box.value).toBe("Interested");
+    });
+
+    it("a new or a changed label is refused when the storage holds it already, with the text back in its box", async () => {
+      const { stored } = await late(), before = stored(), told = 'An entry labelled "job FAIR" already exists in this list.';
+      const [entry, rename] = ["New entry", "Label referral"];
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+      for (const label of [entry, rename]) {
+        await act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value: " job FAIR " } }); });
+        await act(async () => { if (label === entry) fireEvent.click(screen.getByRole("button", { name: "Add" })); else fireEvent.blur(screen.getByLabelText(label)); });
+        expect([label, stored(), screen.getByLabelText<HTMLInputElement>(label).value.trim()]).toEqual([label, before, "job FAIR"]);
+      }
+      expect(screen.getAllByText(told)).toHaveLength(2);
+      expect(screen.queryByText("Saved")).toBeNull();
+      // The label an entry has already is its own, also when it is only written another way.
+      await act(async () => { fireEvent.change(screen.getByLabelText(rename), { target: { value: "REFERRAL" } }); fireEvent.blur(screen.getByLabelText(rename)); });
+      await waitFor(() => expect(stored().pickLists.channels.find(({ id }) => id === "referral")?.label).toBe("REFERRAL"));
+    });
   });
 });

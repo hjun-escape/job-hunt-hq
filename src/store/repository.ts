@@ -1,12 +1,15 @@
 import { describeDbError, errorCode, isTransient } from "../capabilities/errors";
 import type { DbLike } from "../capabilities/types";
+import { defaultProfile } from "../domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep, type NewAnswer, type NewApplication, type NewAsset, type NewCompany, type NewContact, type NewInterview, type NewPrep } from "../domain/factories";
 import { ID_PREFIX, newId, nowIso } from "../domain/ids";
+import { sameJson } from "../domain/json";
+import { migrateSettings } from "../domain/migrate";
 import { appendActivity, applyStatusChange, findStatus } from "../domain/status";
 import type { ActivityEntry, Answer, Application, AssetDoc, CollectionName, Company, Contact, EntityMap, Interview, PrepItem, Profile, Settings } from "../domain/types";
-import { sendRows } from "./rowKeys";
+import { adoptDocument, sendRows } from "./rowKeys";
 import type { Store, StoreState } from "./store";
-import { PROFILE_PATH, SETTINGS_PATH } from "./sync";
+import { completeProfile, hasContent, hasSchema, PROFILE_PATH, SETTINGS_PATH } from "./sync";
 
 export class RepoError extends Error {
   constructor(public readonly code: string, message: string) {
@@ -16,6 +19,19 @@ export class RepoError extends Error {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** How long a change waits for a read. The changes after it wait too, so one that never answers must not hold them for ever. */
+const READ_LIMIT_MS = 10_000;
+
+/** What `answer` gives, or null when that takes longer than this. */
+async function within<T>(ms: number, answer: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([answer, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** JSON has no `undefined`; a full `set` must not carry such keys, so drop them recursively. */
 export function stripUndefined<T>(value: T): T {
@@ -58,6 +74,12 @@ export class Repository {
     return s;
   }
 
+  private requireProfile(): Profile {
+    const p = this.store.getState().profile;
+    if (!p) throw new RepoError("not_ready", "Profile is not loaded yet.");
+    return p;
+  }
+
   private async guard<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
@@ -83,6 +105,27 @@ export class Repository {
     const result = prior.then(fn, fn);
     this.writeChains.set(path, result.catch(() => undefined));
     return result;
+  }
+
+  /** What the storage itself holds here. An answer from the browser's own copy is none: it can be old. */
+  private async readStored(path: string, what: string): Promise<DocumentSnapshot> {
+    const db = this.requireDb();
+    const answer = await within(READ_LIMIT_MS, this.guard(() => db.doc(path).get()).catch(() => null));
+    this.requireDb(); // the tracker can have become read-only meanwhile
+    if (!answer || answer.metadata.fromCache) throw new RepoError("not_ready", `The ${what} could not be read just now, so nothing was changed. Try again.`);
+    return answer;
+  }
+
+  /** The settings or the profile that a change is put on: what the storage holds, and not what the page shows, which can be the
+   * old copy of the browser or lack what another window has just saved. `comeIn` makes of it what the page makes when it
+   * arrives, or nothing when the storage has none. It is the page's own object where that holds the same. When the page hears
+   * of something during the read, that can be newer than the answer, so it reads again, three times at most. */
+  private async latest<T extends Settings | Profile>(path: string, what: string, page: () => T, comeIn: (answer: DocumentSnapshot) => T | null): Promise<T> {
+    for (let reads = 1; ; reads++) {
+      const before = page(); // nothing is read before the page has any
+      const held = comeIn(await this.readStored(path, what)), shown = page();
+      if (shown === before || reads === 3) return held && !sameJson(held, shown) ? held : shown;
+    }
   }
 
   private async write<K extends CollectionName>(collection: K, doc: EntityMap[K]): Promise<EntityMap[K]> {
@@ -145,12 +188,11 @@ export class Repository {
     });
   }
 
-  /** Read-modify-write the settings singleton inside its own write chain. See modifyProfile. */
+  /** Read-modify-write the settings singleton inside its own write chain: `fn` sees what the storage holds. See modifyProfile. */
   async modifySettings(fn: (current: Settings) => Partial<Settings>): Promise<Settings> {
     const db = this.requireDb();
     return this.serialize(SETTINGS_PATH, async () => {
-      const current = this.store.getState().settings;
-      if (!current) throw new RepoError("not_ready", "Settings are not loaded yet.");
+      const current = await this.latest(SETTINGS_PATH, "settings", () => this.requireSettings(), (answer) => (hasSchema(answer) ? migrateSettings(answer.data() as unknown as Settings) : null));
       const next = stripUndefined({ ...current, ...fn(current), updatedAt: this.now() });
       await this.guard(() => db.doc(SETTINGS_PATH).set(next as unknown as Record<string, unknown>));
       this.store.setState({ settings: next });
@@ -160,27 +202,31 @@ export class Repository {
 
   async saveProfile(profile: Profile): Promise<void> {
     const db = this.requireDb();
-    await this.serialize(PROFILE_PATH, () => this.writeProfile(db, profile));
+    await this.serialize(PROFILE_PATH, () => this.writeProfile(db, this.store.getState().profile, profile));
   }
 
-  private async writeProfile(db: DbLike, profile: Profile): Promise<Profile> {
+  /** `replaced`: what the storage goes back to when this is refused. */
+  private async writeProfile(db: DbLike, replaced: Profile | null, profile: Profile): Promise<Profile> {
     const next = stripUndefined({ ...profile, updatedAt: this.now() });
-    sendRows(this.store.getState().profile, profile, next);
+    sendRows(replaced, profile, next);
     await this.guard(() => db.doc(PROFILE_PATH).set(next as unknown as Record<string, unknown>));
     this.store.setState({ profile: next });
     return next;
   }
 
   /** Read-modify-write the singleton inside its own write chain -- like `modify`, but for the
-   * one-per-app profile/settings documents. `fn` sees the document as it is at write time, so two
-   * un-awaited calls (each patching a different field) both land instead of the second clobbering
-   * the first with a copy of the document read before either write settled. */
+   * one-per-app profile/settings documents. They are stored whole, so `fn` sees the document as the
+   * storage holds it at write time: what another window has saved in its other fields stays, also when
+   * the page has not heard of it, and two un-awaited calls (each patching a different field) both land.
+   * In the same field the last one wins, and so it does for a save that comes between the reading and
+   * the writing. */
   async modifyProfile(fn: (current: Profile) => Partial<Profile>): Promise<Profile> {
     const db = this.requireDb();
     return this.serialize(PROFILE_PATH, async () => {
-      const current = this.store.getState().profile;
-      if (!current) throw new RepoError("not_ready", "Profile is not loaded yet.");
-      return this.writeProfile(db, { ...current, ...fn(current) });
+      const current = await this.latest(PROFILE_PATH, "profile", () => this.requireProfile(), (answer) => (hasContent(answer) ? completeProfile(defaultProfile(this.now()), answer.data()) : null));
+      const shown = this.requireProfile();
+      if (current !== shown) adoptDocument(shown, current); // the rows of the page's own object are known, and so are the saves that are still on their way
+      return this.writeProfile(db, current, { ...current, ...fn(current) });
     });
   }
 
