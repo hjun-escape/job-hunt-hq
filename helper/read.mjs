@@ -25,6 +25,11 @@ import { visibleText } from "./visible.mjs";
 /** `text` is made only for a post. It is most of what a board sends. */
 /** @typedef {{ title: unknown, company?: unknown, postedAt: unknown, closesAt?: unknown, page?: unknown, text: () => string }} Fields */
 /** One place as a board gives it. @typedef {{ name: unknown, country?: unknown }} Place */
+/**
+ * What `oneLine` made of each short text of a list. Jobs share their places, and one board can name the same place
+ * a million times.
+ * @typedef {Map<string, string>} Known
+ */
 
 const LONGEST_LINE = 300;
 const LONGEST_COUNTRY = 100;
@@ -34,6 +39,11 @@ const MOST_PLACES = 50;
 const MOST_LISTED = 1_000;
 /** A list of jobs is read up to here. A big board has several thousand. One made to hang the helper can have millions. */
 const MOST_JOBS = 50_000;
+/**
+ * And up to this many different lines: titles, places and countries. A big board has some ten thousand. To clean one
+ * takes a while even when it is short, and a list made for it can have millions.
+ */
+const MOST_LINES = 100_000;
 const LONGEST_ADDRESS = 2_000;
 
 /** What each board calls its fields, seen in real answers. @type {Record<Site, (job: any) => Fields>} */
@@ -65,18 +75,18 @@ const FIELDS = {
   }),
 };
 
-/** Where each board names a job's places. The job's own one comes first. @type {Record<Site, (job: any) => Place[]>} */
+/** Where each board names a job's places. The job's own one comes first. @type {Record<Site, (job: any, known: Known) => Place[]>} */
 const PLACES = {
   greenhouse: (job) => [{ name: job.location?.name }],
-  ashby: (job) =>
+  ashby: (job, known) =>
     [job, ...listOf(job.secondaryLocations).slice(0, MOST_LISTED)].map((place) => ({
       name: place?.location,
-      country: countryLine(place?.address?.postalAddress?.addressCountry) || place?.address?.addressCountry,
+      country: countryLine(place?.address?.postalAddress?.addressCountry, known) || place?.address?.addressCountry,
     })),
-  lever: (job) => {
+  lever: (job, known) => {
     const listed = listOf(job.categories?.allLocations).slice(0, MOST_LISTED);
     // The list holds the job's own place once more. Without an own place the first one listed takes its part.
-    const [own, ...others] = [job.categories?.location, ...listed].map(shortLine).filter(Boolean);
+    const [own, ...others] = [job.categories?.location, ...listed].map((name) => shortLine(name, known)).filter(Boolean);
     // The one country that Lever names is that of the job's own place.
     return [{ name: own, country: job.country }, ...others.filter((name) => name !== own).map((name) => ({ name }))];
   },
@@ -87,14 +97,15 @@ const PLACES = {
  * by its country. Two places are the same only when name and country are.
  * @param {Site} site
  * @param {any} job as the board gives it
+ * @param {Known} [known]
  * @returns {{ places: string[], countries: (string | null)[] }}
  */
-function placesOf(site, job) {
+function placesOf(site, job, known = new Map()) {
   /** @type {Map<string, { place: string, country: string | null }>} */
   const found = new Map();
-  for (const { name, country: said } of PLACES[site](job)) {
-    const country = countryLine(said) || null;
-    const place = shortLine(name) || country;
+  for (const { name, country: said } of PLACES[site](job, known)) {
+    const country = countryLine(said, known) || null;
+    const place = shortLine(name, known) || country;
     if (place) found.set(`${place}\n${country ?? ""}`, { place, country });
     if (found.size === MOST_PLACES) break;
   }
@@ -175,20 +186,23 @@ export function readList(site, data) {
     })
     .sort((a, b) => b.time - a.time);
 
+  /** @type {Known} */
+  const known = new Map();
   let company = "";
   /** @type {Map<string, ListedJob>} */
   const jobs = new Map();
   for (const { job, fields, postedAt } of newestFirst) {
-    company ||= shortLine(fields.company);
+    if (known.size > MOST_LINES) break;
+    company ||= shortLine(fields.company, known);
     const id = idOf(site, job);
-    const title = shortLine(fields.title);
+    const title = shortLine(fields.title, known);
     if (!id || !title || jobs.has(id)) continue;
     const closesAt = momentOf(fields.closesAt);
     const ownPage = ownPageOf(fields.page);
     jobs.set(id, {
       id,
       title,
-      ...placesOf(site, job),
+      ...placesOf(site, job, known),
       ...(postedAt && { postedAt }),
       ...(closesAt && { closesAt }),
       ...(ownPage && { ownPage }),
@@ -254,14 +268,28 @@ export function oneLine(value) {
   return seen(value).split(/\s+/).join(" ").trim();
 }
 
-/** @param {unknown} value */
-function shortLine(value) {
-  return startOfLine(oneLine(value), LONGEST_LINE);
+/**
+ * As `oneLine`, but a text that is known costs next to nothing. A long one is never known: to look up many very long
+ * ones of the same length would take longer than to clean them.
+ * @param {unknown} value
+ * @param {Known} [known]
+ */
+function knownLine(value, known) {
+  const text = textOf(value);
+  if (!known || text.length > LONGEST_LINE) return oneLine(text);
+  let line = known.get(text);
+  if (line === undefined) known.set(text, (line = oneLine(text)));
+  return line;
 }
 
-/** @param {unknown} value */
-function countryLine(value) {
-  return startOfLine(oneLine(value), LONGEST_COUNTRY);
+/** @param {unknown} value @param {Known} [known] */
+function shortLine(value, known) {
+  return startOfLine(knownLine(value, known), LONGEST_LINE);
+}
+
+/** @param {unknown} value @param {Known} [known] */
+function countryLine(value, known) {
+  return startOfLine(knownLine(value, known), LONGEST_COUNTRY);
 }
 
 /** A line that is not cut needs no second look, and a list has thousands of them. @param {string} line @param {number} longest */

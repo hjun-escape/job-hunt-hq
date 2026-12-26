@@ -431,16 +431,57 @@ describe("readList", () => {
     expect([whole.count, whole.complete, whole.jobs.length]).toEqual([50_000, true, 50_000]);
   });
 
-  it.each([
-    ["jobs with nothing in them", {}], ["nulls", null], ["short titles", { id: 1, title: "a" }],
-    ["dates", { id: 1, title: "a", first_published: NEW, application_deadline: NEW }],
-    ["hidden signs", { id: 1, title: "\u200b".repeat(300), company_name: "\u200b".repeat(300), location: { name: "\u200b".repeat(300) } }],
-    ["pages", { id: 1, title: "a", absolute_url: `https://cloverlegal.example/${"\u{1f600}".repeat(400)}` }],
-  ])("is quick with 5 MB of %s", (_, job) => {
-    const jobs = Array.from({ length: 5_000_000 / JSON.stringify(job).length }, (_, i) => job && ("id" in job ? { ...job, id: i + 1 } : { ...job }));
-    const started = performance.now();
-    readList("greenhouse", answer("greenhouse", jobs));
-    expect(performance.now() - started).toBeLessThan(1_000);
+  it("cuts a country shorter than a place, also where both are the same words", () => {
+    const words = "x".repeat(200);
+    const at = { location: words, address: { postalAddress: { addressCountry: words } } };
+    const read = { title: words, places: [words], countries: [words.slice(0, 100)] };
+    expect(readList("ashby", { jobs: [1, 2].map((n) => ({ id: uuid(n), title: words, ...at })) })!.jobs).toMatchObject([read, read]);
+  });
+
+  it("reads a list up to 100,000 different lines, the newest jobs first, and does not call it whole", () => {
+    /** The nth job has this many places that no other job has. */
+    const jobs = (count: number, places: number) => Array.from({ length: count }, (_, n) => ({
+      id: uuid(n), text: `Job ${n}`, createdAt: n, categories: { allLocations: Array.from({ length: places }, (_, i) => `Town ${n}, ${i}`) },
+    }));
+    const list = readList("lever", jobs(3_000, 49))!;
+    expect([list.count, list.complete, list.jobs[0].title]).toEqual([3_000, false, "Job 2999"]);
+    expect(list.jobs.length).toBeGreaterThanOrEqual(2_000);
+    expect(list.jobs.length).toBeLessThan(2_010);
+    expect(list.jobs.at(-1)!.places).toHaveLength(49);
+    expect(readList("lever", jobs(50_000, 1))).toMatchObject({ count: 50_000, complete: true });
+  });
+
+  const times = <T,>(count: number, make: (i: number) => T) => Array.from({ length: count }, (_, i) => make(i));
+  const onLever = (n: number, places: string[]) => ({ id: uuid(n), text: "A", categories: { location: places[0], allLocations: places } });
+  const onAshby = (n: number, places: unknown[]) => ({ id: uuid(n), title: "A", location: "A", secondaryLocations: places });
+  const inKorea = (location: string) => ({ location, address: { postalAddress: { addressCountry: "한국" } } });
+  const hidden = "\u200b".repeat(290);
+
+  // The rule is about 100 ms, because the helper answers nobody meanwhile. The best of three runs counts, and the limit
+  // leaves room for a slower computer.
+  it.each<[string, "ashby" | "greenhouse" | "lever", (n: number) => unknown]>([
+    ["jobs with nothing in them", "greenhouse", () => ({})],
+    ["nulls", "greenhouse", () => null],
+    ["short titles", "greenhouse", (n) => ({ id: n, title: "a" })],
+    ["dates", "greenhouse", (n) => ({ id: n, title: "a", first_published: NEW, application_deadline: NEW })],
+    ["hidden signs", "greenhouse", (n) => ({ id: n, title: `${hidden}a${n}`, company_name: hidden, location: { name: `${hidden}b${n}` } })],
+    ["pages", "greenhouse", (n) => ({ id: n, title: "a", absolute_url: `https://cloverlegal.example/${"\u{1f600}".repeat(400)}` })],
+    ["Lever jobs, each with 1,000 times the same place", "lever", (n) => onLever(n, times(1_000, () => "a"))],
+    ["Lever jobs, all with the same 50 places", "lever", (n) => onLever(n, times(50, (i) => `p${i}`))],
+    ["Lever jobs, all with the same 1,000 places", "lever", (n) => onLever(n, times(1_000, (i) => `p${i}`))],
+    ["Lever jobs, each with 50 places of its own", "lever", (n) => onLever(n, times(50, (i) => `서울${n * 50 + i}`))],
+    ["Ashby jobs, all with the same 50 places", "ashby", (n) => onAshby(n, times(50, (i) => inKorea(`서울${i}`)))],
+    ["Ashby jobs, each with 1,000 places without a name", "ashby", (n) => onAshby(n, times(1_000, () => 0))],
+  ])("is quick with 5 MB of %s", (_, site, job) => {
+    const jobs: string[] = [];
+    for (let bytes = 0; bytes < 5_000_000; bytes += Buffer.byteLength(jobs.at(-1)!) + 1) jobs.push(JSON.stringify(job(jobs.length + 1)));
+    const runs = times(3, () => {
+      const data = answer(site, JSON.parse(`[${jobs}]`));
+      const started = performance.now();
+      readList(site, data);
+      return performance.now() - started;
+    });
+    expect(Math.min(...runs)).toBeLessThan(300);
   });
 });
 
