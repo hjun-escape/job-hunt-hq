@@ -145,3 +145,25 @@ The page did not stop it either. `Repository.readOnly` asks only whether storage
 - [ ] **Step 3: Implement.** One function says which parts are missing in a state, and `buildBackup`, the line and the list of collections ask it.
 - [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(backup): say what an export and a restore really hold and leave`.
+
+### Task 6: What Replace deletes cannot be misread
+
+**After Task 5, the last one.** The review of Task 5 read "Replace also deletes current records of the other lists that the file does not contain" as its opposite: that the lists missing in the file are the ones emptied. Three wordings, no change in what is written, kept or deleted.
+
+**Files:** Modify `src/features/settings/BackupSection.tsx`, the lines on backups in `docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md` if they quote a changed sentence, and `tests/features/settings.test.tsx`.
+
+- [ ] **Step 1: Failing tests**
+
+| What | Expected |
+|---|---|
+| the restore box, a file that leaves out at least one list | "In the other lists, Replace also deletes current records that the file does not contain." in the place of today's sentence |
+| the same file: the second choice, and the title of the question | "Replace the lists in this file" and "Replace the lists in this file?" |
+| a full file, or one without the profile only | "Replace also deletes current records the file does not contain.", "Replace everything" and "Replace everything?", as today |
+| the line under the export buttons, something missing, but not the profile | "An export holds the records you can see, the settings and the profile. Assets and answers are hidden from you." |
+| the same, with the profile missing | "An export holds the records you can see and the settings. ...", as today |
+| the CSV after the chosen list is gone | its content holds the title of an application that stands in the tracker, not only its name says so |
+
+- [ ] **Step 2:** FAIL, but for the last row, which holds what is there: take the rows of the file from the list that is gone once and see it fail.
+- [ ] **Step 3: Implement.** Rename the test block "a backup saved by a viewer" to "for somebody who does not get everything".
+- [ ] **Step 4:** `tests/domain/backup.test.ts`, `tests/features/settings.test.tsx`, `tests/app/viewer.test.tsx`, `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(backup): say what Replace deletes so that it cannot be misread`.
