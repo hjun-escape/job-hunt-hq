@@ -131,6 +131,11 @@ export function useUnsentChoice(name: string, text: string, options: { id: strin
   return [openChoice(id, options, none), set];
 }
 
+/** For a box for something new, when `locked` says that nothing can be changed: what is typed in it stays in reach of
+ * Tab and can be copied, and an empty one is switched off. A read-only box still hears Enter, so what that does has
+ * to ask too. */
+export const lockedBox = (locked: boolean, text: string) => ({ disabled: locked && text === "", readOnly: locked && text !== "" });
+
 /** Whether this key press is an Enter that ends the typing. One that only finishes a syllable of Korean, or
  * a word of Chinese or Japanese, belongs to the input method, and the browser may report it twice. */
 export const isEnter = (e: KeyboardEvent): boolean => e.key === "Enter" && !e.nativeEvent.isComposing;

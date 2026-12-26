@@ -6,7 +6,7 @@ import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { absentCapabilities, type Capabilities } from "../../src/capabilities/types";
 import { buildBackup } from "../../src/domain/backup";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany } from "../../src/domain/factories";
+import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { Settings } from "../../src/domain/types";
 import { heldDb } from "../store/gatedDb";
@@ -164,6 +164,168 @@ describe("SettingsPage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
     await waitFor(async () => expect((await db.doc("companies/co_old").get()).exists).toBe(false));
     expect((await db.doc("companies/co_imp").get()).exists).toBe(true);
+  });
+
+  describe("for somebody who does not get everything", () => {
+    const NOTE = "Contacts, assets, answers and the profile are not in this file, so a restore leaves yours as they are.";
+    const FROM_FILE = /Settings and profile come from the file/;
+    const records = { applications: {}, companies: { co_imp: buildCompany({ name: "Oakline" }, "co_imp", NOW) }, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} };
+    const parts = { settings: defaultSettings("America/Toronto", NOW), profile: defaultProfile(NOW), ...records };
+    const theirs = {
+      profile: { ...defaultProfile(NOW), name: "Noor Haddad" },
+      contacts: { ct_1: buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) },
+      assets: { as_1: buildAsset({ kindId: "resume", name: "Backend resume" }, "as_1", NOW) },
+      answers: { an_1: buildAnswer({ kindId: "answer", title: "Why us", body: "Because." }, "an_1", NOW) },
+    };
+    const canOnlyLook = () => Promise.resolve({ canEdit: async () => false });
+    /** Puts these of the four into the tracker, from where the page gets them. */
+    const holding = (got: string[]) => async (d: ReturnType<typeof createFakeDb>) => {
+      for (const part of got) {
+        if (part === "profile") await d.doc("profile/main").set(theirs.profile as unknown as Record<string, unknown>);
+        else for (const doc of Object.values(theirs[part as "contacts"])) await d.doc(`${part}/${doc.id}`).set(doc as unknown as Record<string, unknown>);
+      }
+    };
+    const pick = async (backup: object) => {
+      fireEvent.change(screen.getByLabelText("Restore from backup"), { target: { files: [new File([JSON.stringify(backup)], "file.json", { type: "application/json" })] } });
+      return (await screen.findByText(/^file\.json: /)).parentElement!.textContent;
+    };
+
+    it("a backup has a name of its own and says what is not in it", async () => {
+      const downloads = createFakeDownloads();
+      await open("#/settings", undefined, { downloads: Promise.resolve(downloads), user: canOnlyLook() });
+      fireEvent.click(await screen.findByRole("button", { name: "Download backup (JSON)" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(1));
+      expect(downloads.saved[0].filename).toMatch(/^job-hunt-hq-partial-backup-\d{4}-\d{2}-\d{2}\.json$/);
+      expect(JSON.parse(downloads.saved[0].data)).toMatchObject({ leftOut: ["contacts", "assets", "answers", "profile"], contacts: [], assets: [], answers: [] });
+    });
+
+    it.each([
+      ["a backup names only what is really missing", ["contacts", "profile"], ["assets", "answers"], "partial-"],
+      ["a backup is like any other when nothing is missing", ["contacts", "assets", "answers", "profile"], undefined, ""],
+    ])("%s, for somebody whose rights could not be read", async (_, got, leftOut, named) => {
+      const downloads = createFakeDownloads();
+      await open("#/settings", holding(got), { downloads: Promise.resolve(downloads), user: canOnlyLook() });
+      fireEvent.click(await screen.findByRole("button", { name: "Download backup (JSON)" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(1));
+      expect(downloads.saved[0].filename).toMatch(new RegExp(`^job-hunt-hq-${named}backup-\\d{4}-\\d{2}-\\d{2}\\.json$`));
+      const saved = JSON.parse(downloads.saved[0].data);
+      expect(saved.leftOut).toEqual(leftOut);
+      expect(saved.profile.name).toBe("Noor Haddad");
+      expect([saved.contacts, saved.assets, saved.answers].map((list) => list.length)).toEqual(["contacts", "assets", "answers"].map((part) => (got.includes(part) ? 1 : 0)));
+    });
+
+    const listToExport = () => screen.findByLabelText<HTMLSelectElement>("Collection to export");
+    const offered = async () => [...(await listToExport()).options].map((option) => option.text);
+    const SEEN = "An export holds the records you can see and the settings.";
+    const SEEN_AND_PROFILE = "An export holds the records you can see, the settings and the profile.";
+    it.each([
+      [[], `${SEEN} Contacts, assets, answers and the profile are hidden from you.`, ["Applications", "Companies", "Interviews", "Prep"]],
+      [["contacts", "profile"], `${SEEN_AND_PROFILE} Assets and answers are hidden from you.`, ["Applications", "Companies", "Contacts", "Interviews", "Prep"]],
+      [["contacts", "assets", "answers"], `${SEEN} The profile is hidden from you.`, ["Applications", "Companies", "Contacts", "Assets", "Answers", "Interviews", "Prep"]],
+      [["contacts", "assets", "answers", "profile"], "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are.", ["Applications", "Companies", "Contacts", "Assets", "Answers", "Interviews", "Prep"]],
+    ])("says of a page that holds %j what an export has, and offers the lists that it has", async (got, line, lists) => {
+      await open("#/settings", holding(got), { downloads: Promise.resolve(createFakeDownloads()), user: canOnlyLook() });
+      expect(await offered()).toEqual(lists);
+      expect(screen.getByText(/^(An export|The backup) holds/).textContent).toBe(line);
+    });
+
+    it("a CSV can be had of a hidden list as soon as the page holds a record of it, and of what the box shows when that is gone", async () => {
+      const downloads = createFakeDownloads();
+      const db = await open("#/settings", async (d) => {
+        await d.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "Backend engineer", countryId: "CA", channelId: "linkedin", statusId: "applied" }, "app_1", NOW) as unknown as Record<string, unknown>);
+      }, { downloads: Promise.resolve(downloads), user: canOnlyLook() });
+      expect(await offered()).not.toContain("Contacts");
+      await act(() => holding(["contacts"])(db));
+      expect(await offered()).toContain("Contacts");
+      fireEvent.change(await listToExport(), { target: { value: "contacts" } });
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(1));
+      expect(downloads.saved[0].filename).toMatch(/^job-hunt-hq-contacts-/);
+      expect(downloads.saved[0].data).toContain("Noor Haddad");
+      await act(() => db.doc("contacts/ct_1").delete());
+      expect(await offered()).not.toContain("Contacts");
+      expect((await listToExport()).value).toBe("applications");
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      await waitFor(() => expect(downloads.saved).toHaveLength(2));
+      expect(downloads.saved[1].filename).toMatch(/^job-hunt-hq-applications-/);
+      expect(downloads.saved[1].data).toContain("Backend engineer");
+    });
+
+    it("the restore box tells whoever restores such a backup that their own stay, and says nothing of it for any other file", async () => {
+      await open("#/settings");
+      const said = await pick(buildBackup({ ...parts, canEdit: false }, NOW));
+      expect(said).toContain(`.${NOTE}`);
+      // An owner with a new tracker whose rights could not be read gets such a file too.
+      expect(said).not.toContain("viewer");
+      expect(said).not.toMatch(FROM_FILE);
+      for (const other of [buildBackup(parts, NOW), { ...buildBackup(parts, NOW), leftOut: ["letters"] }]) {
+        const saidNow = await pick(other);
+        expect(saidNow).not.toContain("not in this file");
+        expect(saidNow).toMatch(FROM_FILE);
+      }
+    });
+
+    const MERGE_KEEPS = "come from the file; in merge mode, pick-list entries you added since the backup are kept.";
+    const BOTH_KEEP = "come from the file; pick-list entries you added since the backup are kept.";
+    const MERGE = "Merge writes every record in the file over any current record with the same id.";
+    const DELETES = "Replace also deletes current records the file does not contain.";
+    const ALL = "Replace everything";
+    const LISTS = "Replace the lists in this file";
+    /** Chooses to replace, which must be called this, and presses Restore. Gives the question, which must be called the same. */
+    const askToReplace = async (choice: string) => {
+      const choices = within(screen.getByRole("radiogroup", { name: "Restore mode" })).getAllByRole("radio");
+      expect(choices.map((radio) => radio.closest("label")!.textContent!.trim())).toEqual(["Merge into current data", choice]);
+      fireEvent.click(choices[1]);
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      return screen.findByRole("alertdialog", { name: `${choice}?` });
+    };
+    it.each([
+      [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are.", "1 companies, 1 contacts, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, contacts, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, contact, interview and prep item"],
+      [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are.", "1 companies, 1 assets, 1 answers, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, assets, answers, interviews and prep items that the file does not contain.", "Settings and profile", "application, company, asset, answer, interview and prep item"],
+      [["profile"], "The profile is not in this file, so a restore leaves yours as it is.", "1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep", ALL, DELETES, "Settings", "record"],
+      [["contacts", "assets", "answers", "profile"], NOTE, "1 companies, 0 interviews, 0 prep", LISTS, "Replace also deletes current applications, companies, interviews and prep items that the file does not contain.", "Settings", "application, company, interview and prep item"],
+    ])("says of a file without %j what stays, and counts nothing of it although it is there", async (leftOut, note, counted, choice, deletes, fromFile, goes) => {
+      await open("#/settings");
+      const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
+      expect(said).toContain(`file.json: 0 applications, ${counted}. Exported 2026-09-11.${note}`);
+      expect(said).toContain(`${MERGE} ${deletes} ${fromFile} ${BOTH_KEEP}Restore`);
+      expect((await askToReplace(choice)).textContent).toContain(`Every current ${goes} is deleted, then the backup is written.`);
+    });
+
+    it.each([
+      ["a full backup", undefined],
+      ["a file without something that the app does not know", ["letters"]],
+    ])("says of %s what it said before", async (_, leftOut) => {
+      await open("#/settings");
+      const said = await pick({ ...buildBackup({ ...parts, ...theirs }, NOW), leftOut });
+      expect(said).toBe("file.json: 0 applications, 1 companies, 1 contacts, 1 assets, 1 answers, 0 interviews, 0 prep. Exported 2026-09-11. Merge into current data Replace everything"
+        + `${MERGE} ${DELETES} Settings and profile ${MERGE_KEEPS}Restore`);
+      const paragraphs = [...screen.getByText(/^file\.json: /).parentElement!.querySelectorAll("p")];
+      expect(paragraphs.map((p) => p.textContent!.split(" ")[0])).toEqual(["file.json:", "Merge"]);
+      expect((await askToReplace(ALL)).textContent).toContain("Every current record is deleted, then the backup is written.");
+    });
+
+    it("a restore leaves the profile and the contacts of the owner where it replaces the rest", async () => {
+      const db = await open("#/settings", async (d) => {
+        await d.doc("profile/main").set({ ...defaultProfile(NOW), name: "Noor Haddad" } as unknown as Record<string, unknown>);
+        const settings = defaultSettings("America/Toronto", NOW);
+        settings.pickLists.contactRelationships.push({ id: "mentor", label: "Mentor" });
+        await d.doc("settings/main").set(settings as unknown as Record<string, unknown>);
+        await d.doc("contacts/ct_1").set(buildContact({ name: "Noor Haddad", relationshipId: "mentor" }, "ct_1", NOW) as unknown as Record<string, unknown>);
+        await d.doc("companies/co_old").set(buildCompany({ name: "Fernway" }, "co_old", NOW) as unknown as Record<string, unknown>);
+      });
+      // The file holds a contact all the same, with the id of the owner's.
+      await pick({ ...buildBackup({ ...parts, canEdit: false }, NOW), contacts: [buildContact({ name: "Tidewater desk", relationshipId: "peer" }, "ct_1", NOW)] });
+      const dialog = await askToReplace(LISTS);
+      expect(dialog.textContent).toContain("Every current application, company, interview and prep item is deleted, then the backup is written.");
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "REPLACE" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+      await waitFor(async () => expect((await db.doc("companies/co_imp").get()).exists).toBe(true));
+      expect((await db.doc("companies/co_old").get()).exists).toBe(false);
+      expect((await db.doc("profile/main").get()).data()?.name).toBe("Noor Haddad");
+      expect((await db.doc("contacts/ct_1").get()).data()).toMatchObject({ name: "Noor Haddad", relationshipId: "mentor" });
+      expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.contactRelationships.map((r) => r.id)).toContain("mentor");
+    });
   });
 
   it("counts settings, profile and record writes -- not just document creates -- in the quota toast", async () => {

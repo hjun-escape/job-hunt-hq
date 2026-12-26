@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { funnel, funnelBy, openStages, type FunnelGrouping, type FunnelStage } from "../../domain/funnel";
+import { HIDDEN } from "../../domain/hidden";
 import type { Application, AssetDoc, Settings } from "../../domain/types";
 
 type Grouping = "all" | FunnelGrouping;
@@ -24,12 +25,12 @@ function Bars({ stages }: { stages: FunnelStage[] }) {
   );
 }
 
-export function FunnelChart({ apps, settings, assets }: { apps: Application[]; settings: Settings; assets: Record<string, AssetDoc> }) {
+export function FunnelChart({ apps, settings, assets, canEdit }: { apps: Application[]; settings: Settings; assets: Record<string, AssetDoc>; canEdit: boolean }) {
   const [grouping, setGrouping] = useState<Grouping>("all");
   const stages = openStages(settings);
   const groupLabel = (key: string) => grouping === "channel"
     ? (settings.pickLists.channels.find((c) => c.id === key)?.label ?? key)
-    : (key ? (assets[key]?.name ?? "Deleted resume") : "No resume linked");
+    : (key ? (assets[key]?.name ?? (canEdit ? "Deleted resume" : HIDDEN)) : "No resume linked");
   return (
     <section className="section" aria-labelledby="funnel-title">
       <div className="row" style={{ justifyContent: "space-between" }}>

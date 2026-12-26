@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildBackup, planRestore, validateBackup } from "../../src/domain/backup";
+import { buildBackup, leftOutOf, leftOutSays, missingIn, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../src/domain/backup";
 import { SCHEMA_VERSION, defaultPickLists, defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildApplication, buildCompany } from "../../src/domain/factories";
-import type { Application, RecordSets, Settings } from "../../src/domain/types";
+import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
+import type { Application, PickLists, Profile, RecordSets, Settings } from "../../src/domain/types";
 
 const NOW = "2026-09-14T00:00:00.000Z";
 const empty = (): RecordSets => ({ applications: {}, companies: {}, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} });
@@ -215,5 +215,183 @@ describe("backup", () => {
     expect(v.ok).toBe(false);
     if (v.ok) return;
     expect(v.problems).toContain("settings.fxRates is missing or has the wrong type.");
+  });
+});
+
+describe("the backup of somebody who does not get everything", () => {
+  const PARTS = ["contacts", "assets", "answers", "profile"] as const;
+  const MODES = ["merge", "replace"] as const;
+  const byViewer = () => buildBackup({ ...state(), canEdit: false }, NOW);
+  /** The owner's tracker, which has all that a viewer never gets, and one company more. */
+  const owner = () => ({
+    ...empty(), settings: defaultSettings("America/Toronto", NOW), profile: { ...defaultProfile(NOW), name: "Noor Haddad" },
+    companies: { co_9: buildCompany({ name: "Oakline" }, "co_9", NOW) },
+    contacts: { ct_1: buildContact({ name: "Noor Haddad", relationshipId: "recruiter" }, "ct_1", NOW) },
+    assets: { as_1: buildAsset({ kindId: "resume", name: "Backend resume" }, "as_1", NOW) },
+    answers: { an_1: buildAnswer({ kindId: "answer", title: "Why us", body: "Because." }, "an_1", NOW) },
+  });
+  /** What the same person would hold of the four, had they got them. */
+  const filled = () => ({
+    profile: { ...defaultProfile(NOW), name: "Noor H." },
+    contacts: { ct_1: buildContact({ name: "Noor H.", relationshipId: "recruiter" }, "ct_1", NOW), ct_2: buildContact({ name: "Sable Media desk", relationshipId: "peer" }, "ct_2", NOW) },
+    assets: { as_2: buildAsset({ kindId: "resume", name: "Data resume" }, "as_2", NOW) },
+    answers: { an_2: buildAnswer({ kindId: "answer", title: "Why now", body: "Because." }, "an_2", NOW) },
+  });
+  const nameOf = (s: RestoreStep) => (s.kind === "delete" ? `delete ${s.collection}/${s.id}` : s.kind === "write" ? `write ${s.collection}/${s.doc.id}` : s.kind);
+  const plan = (backup: Backup, mode: RestoreMode) => planRestore(backup, owner(), mode, { now: NOW }).map(nameOf);
+  const settingsOf = (steps: RestoreStep[]) => {
+    if (steps[0].kind !== "settings") throw new Error("expected a settings step first");
+    return steps[0].settings;
+  };
+
+  it("says what is not in it, and is the same in all else", () => {
+    const { leftOut, ...rest } = byViewer();
+    expect(leftOut).toEqual(["contacts", "assets", "answers", "profile"]);
+    expect(rest).toEqual(buildBackup(state(), NOW));
+    expect(validateBackup(JSON.parse(JSON.stringify(byViewer())))).toEqual({ ok: true, backup: byViewer() });
+  });
+
+  it("names only what is really missing, and a restore into an empty tracker brings the rest back", () => {
+    const { contacts, profile } = filled();
+    const backup = buildBackup({ ...state(), contacts, profile, canEdit: false }, NOW);
+    expect(backup.leftOut).toEqual(["assets", "answers"]);
+    expect(backup.contacts).toEqual(Object.values(contacts));
+    expect(backup.profile).toEqual(profile);
+    const read = validateBackup(JSON.parse(JSON.stringify(backup)));
+    if (!read.ok) throw new Error(read.problems.join(" "));
+    for (const mode of MODES) {
+      const steps = planRestore(read.backup, empty(), mode, { now: NOW });
+      expect(steps.map(nameOf), mode).toEqual(["settings", "profile", "write companies/co_1", "write contacts/ct_1", "write contacts/ct_2", "write applications/app_1"]);
+      expect(steps, mode).toContainEqual({ kind: "profile", profile });
+      expect(steps, mode).toContainEqual({ kind: "write", collection: "contacts", doc: contacts.ct_1 });
+    }
+  });
+
+  it.each(PARTS)("does not name %s when only that is there", (part) => {
+    const holds = { ...state(), [part]: filled()[part], canEdit: false };
+    const others = PARTS.filter((other) => other !== part);
+    expect(buildBackup(holds, NOW).leftOut).toEqual(others);
+    expect(missingIn(holds)).toEqual(others);
+  });
+
+  it("names nothing when all four are there, and is then the backup of an editor", () => {
+    const backup = buildBackup({ ...state(), ...filled(), canEdit: false }, NOW);
+    expect(backup).not.toHaveProperty("leftOut");
+    expect(backup).toEqual(buildBackup({ ...state(), ...filled() }, NOW));
+  });
+
+  it("takes a profile for blank whenever it was saved and in whatever order its fields come, and no other", () => {
+    const named = (profile: Profile) => buildBackup({ ...state(), profile, canEdit: false }, NOW).leftOut?.includes("profile");
+    const blank = defaultProfile("2026-12-01T10:00:00.000Z");
+    const turned = Object.fromEntries(Object.entries({ ...blank, workAuth: Object.fromEntries(Object.entries(blank.workAuth).reverse()) }).reverse()) as unknown as Profile;
+    expect([blank, turned, { ...blank, noticePeriod: undefined }].map(named)).toEqual([true, true, true]);
+    const written: Profile[] = [
+      { ...blank, sensitiveNote: "In the safe." }, { ...blank, noticePeriod: "Two weeks" }, { ...blank, selfId: { pronouns: "they" } },
+      { ...blank, phones: [{ label: "", value: "" }] }, { ...blank, salaryExpectations: { CA: { currency: "CAD" } } },
+      { ...blank, workAuth: { ...blank.workAuth, CA: { ...blank.workAuth.CA, needsSponsorship: false } } },
+    ];
+    expect(written.map(named)).toEqual(written.map(() => false));
+  });
+
+  it("is not that of an editor, whose file names nothing", () => {
+    expect(buildBackup({ ...state(), canEdit: true }, NOW)).not.toHaveProperty("leftOut");
+    expect(buildBackup(state(), NOW)).not.toHaveProperty("leftOut");
+    expect([missingIn({ ...state(), canEdit: true }), missingIn(state())]).toEqual([[], []]);
+  });
+
+  it("leaves the owner's profile, contacts, assets and answers alone in a merge and in a replace", () => {
+    expect(plan(byViewer(), "merge")).toEqual(["settings", "write companies/co_1", "write applications/app_1"]);
+    expect(plan(byViewer(), "replace")).toEqual(["settings", "delete companies/co_9", "write companies/co_1", "write applications/app_1"]);
+    // The same file without the word about it is that of somebody who had none.
+    const { leftOut: _, ...whole } = byViewer();
+    expect(plan(whole, "replace")).toEqual(["settings", "profile", "delete companies/co_9", "delete contacts/ct_1", "delete assets/as_1", "delete answers/an_1", "write companies/co_1", "write applications/app_1"]);
+  });
+
+  it.each(MODES)("leaves alone what it names, also where the file holds it anyway, in a %s", (mode) => {
+    const whole = buildBackup({ ...state(), ...filled() }, NOW);
+    const about = (part: string) => (step: string) => step === part || step.includes(` ${part}/`);
+    for (const part of PARTS) {
+      expect(plan(whole, mode).some(about(part)), part).toBe(true);
+      expect(plan({ ...whole, leftOut: [part] }, mode), part).toEqual(plan(whole, mode).filter((step) => !about(part)(step)));
+    }
+    expect(plan({ ...whole, leftOut: [...PARTS] }, mode)).toEqual(plan(byViewer(), mode));
+  });
+
+  it("keeps the entries of both pick lists in a replace, so that no record it leaves alone names one that is gone", () => {
+    const more = (lists: PickLists, name: keyof PickLists, id: string) => ({ ...lists, [name]: [...lists[name], { id, label: id }] });
+    const file = state();
+    file.settings.pickLists = more(file.settings.pickLists, "channels", "newsletter");
+    const here = owner();
+    here.settings.pickLists = ([["contactRelationships", "mentor"], ["assetKinds", "case-study"], ["answerKinds", "pitch"], ["countries", "NL"]] as const)
+      .reduce((lists, [name, id]) => more(lists, name, id), here.settings.pickLists);
+    here.contacts.ct_1.relationshipId = "mentor";
+    here.assets.as_1.kindId = "case-study";
+    here.answers.an_1.kindId = "pitch";
+    here.profile.addresses = [{ countryId: "NL", lines: "Utrecht" }];
+    const settingsAfter = (backup: Backup, mode: RestoreMode) => settingsOf(planRestore(backup, here, mode, { now: NOW }));
+    const ids = (settings: Settings, name: keyof PickLists) => settings.pickLists[name].map((e) => e.id);
+
+    const partial = buildBackup({ ...file, canEdit: false }, NOW);
+    const after = settingsAfter(partial, "replace");
+    expect(ids(after, "contactRelationships")).toContain("mentor");
+    expect(ids(after, "assetKinds")).toContain("case-study");
+    expect(ids(after, "answerKinds")).toContain("pitch");
+    expect(ids(after, "countries")).toContain("NL");
+    expect(ids(after, "channels")).toContain("newsletter");
+    const whole = buildBackup(file, NOW);
+    for (const part of PARTS) expect(settingsAfter({ ...whole, leftOut: [part] }, "replace"), part).toEqual(settingsAfter(whole, "merge"));
+    // A file that leaves nothing out brings its own lists, as before.
+    expect(settingsAfter(whole, "replace").pickLists).toEqual(file.settings.pickLists);
+  });
+
+  it("brings the label and the order of its own entries in a replace, as in a merge", () => {
+    const file = state();
+    file.settings.pickLists.channels = [{ id: "newsletter", label: "Newsletter" }, { id: "linkedin", label: "LinkedIn jobs" }];
+    const here = owner();
+    here.settings.pickLists.channels = [{ id: "linkedin", label: "LinkedIn" }, { id: "fair", label: "Job fair" }, { id: "newsletter", label: "Weekly letter" }];
+    for (const leftOut of [[...PARTS], ...PARTS.map((part) => [part])]) {
+      for (const mode of MODES) {
+        const after = settingsOf(planRestore({ ...buildBackup(file, NOW), leftOut }, here, mode, { now: NOW }));
+        expect(after.pickLists.channels, `${leftOut} ${mode}`).toEqual([{ id: "newsletter", label: "Newsletter" }, { id: "linkedin", label: "LinkedIn jobs" }, { id: "fair", label: "Job fair" }]);
+      }
+    }
+  });
+
+  it("changes nothing with what it does not know", () => {
+    const whole = buildBackup({ ...state(), ...filled() }, NOW);
+    whole.settings.pickLists.channels.push({ id: "newsletter", label: "Newsletter" });
+    const odd = ["letters", "settings", "companies", "applications", "toString", "Contacts", "", 0, 7, null, ["contacts"], { contacts: true }] as unknown as string[];
+    const steps = (leftOut: string[] | undefined, mode: RestoreMode) => {
+      const read = validateBackup(JSON.parse(JSON.stringify({ ...whole, leftOut })));
+      if (!read.ok) throw new Error(read.problems.join(" "));
+      return planRestore(read.backup, owner(), mode, { now: NOW });
+    };
+    for (const mode of MODES) {
+      expect(steps(odd, mode), mode).toEqual(steps(undefined, mode));
+      expect(steps([], mode), mode).toEqual(steps(undefined, mode));
+      expect(steps([...odd, "contacts"], mode), mode).toEqual(steps(["contacts"], mode));
+    }
+    expect(leftOutSays({ ...whole, leftOut: odd })).toBeNull();
+  });
+
+  it("is refused when it does not say it with a list", () => {
+    expect(validateBackup({ ...byViewer(), leftOut: "profile" })).toEqual({ ok: false, problems: ["leftOut must be an array."] });
+  });
+
+  it("tells each part once and in one order", () => {
+    expect(leftOutOf({ ...byViewer(), leftOut: ["profile", "answers", "letters", "contacts", "answers"] })).toEqual(["contacts", "answers", "profile"]);
+    expect(leftOutOf(buildBackup(state(), NOW))).toEqual([]);
+  });
+
+  it.each([
+    [["contacts", "assets", "answers", "profile"], "Contacts, assets, answers and the profile are not in this file, so a restore leaves yours as they are."],
+    [["contacts", "assets", "answers"], "Contacts, assets and answers are not in this file, so a restore leaves yours as they are."],
+    [["assets", "answers"], "Assets and answers are not in this file, so a restore leaves yours as they are."],
+    [["answers", "profile"], "Answers and the profile are not in this file, so a restore leaves yours as they are."],
+    [["contacts"], "Contacts are not in this file, so a restore leaves yours as they are."],
+    [["profile"], "The profile is not in this file, so a restore leaves yours as it is."],
+    [[], null],
+  ])("says of %j what a restore leaves alone", (leftOut, says) => {
+    expect(leftOutSays({ ...buildBackup(state(), NOW), leftOut })).toBe(says);
   });
 });

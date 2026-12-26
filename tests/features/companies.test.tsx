@@ -195,14 +195,12 @@ describe("Companies", () => {
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(broken) }} />);
     await screen.findByRole("alert"); // the read-only banner
     const dialog = await screen.findByRole("dialog");
-    expect((within(dialog).getByLabelText("Canada sponsorship") as HTMLSelectElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Canada note") as HTMLInputElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Source label") as HTMLInputElement).disabled).toBe(true);
-    expect((within(dialog).getByRole("button", { name: "Add source" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(dialog).getByRole("button", { name: "Remove source Blind" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Website") as HTMLInputElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Notes") as HTMLTextAreaElement).disabled).toBe(true);
-    expect((within(dialog).getByLabelText("Office cities") as HTMLInputElement).disabled).toBe(true);
+    for (const label of ["Canada sponsorship", "Source label", "Office cities"]) expect(within(dialog).getByLabelText<HTMLInputElement>(label).disabled, label).toBe(true);
+    for (const name of ["Add source", "Remove source Blind"]) expect(within(dialog).getByRole<HTMLButtonElement>("button", { name }).disabled, name).toBe(true);
+    // Their text can be longer than the box, so they stay within reach of the keyboard.
+    for (const label of ["Canada note", "Name", "Website", "Notes"]) {
+      const { disabled, readOnly } = within(dialog).getByLabelText<HTMLInputElement>(label);
+      expect([disabled, readOnly], label).toEqual([false, true]);
+    }
   });
 });

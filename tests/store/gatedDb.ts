@@ -41,3 +41,15 @@ export function heldDb(db: DB, atOnce = false): { db: DB; release: (ok?: boolean
   const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
   return { db: wrapped, release: async (ok = true) => { await settle(); waiting.shift()?.(ok); await settle(); } };
 }
+
+/** Wraps a fake db whose storage is there until `fail()`: then every list is lost for good, as when the platform
+ * takes back the access to it. */
+export function failingDb(db: DB): { db: DB; fail: () => void } {
+  const lost: ((e: DbError) => void)[] = [];
+  const collection = (path: string): CollectionReference => {
+    const real = db.collection(path);
+    return { ...real, onSnapshot: (next, error) => { if (error) lost.push(error); return real.onSnapshot(next, error); } };
+  };
+  // The app subscribes once more to each before it gives up, and that one is lost too.
+  return { db: { doc: db.doc, collection }, fail: () => { for (let i = 0; i < lost.length; i++) lost[i]({ code: "revoked", message: "" }); } };
+}

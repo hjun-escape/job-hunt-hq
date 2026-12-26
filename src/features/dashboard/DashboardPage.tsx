@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { DateTime } from "luxon";
 import { dueThisWeek, followUpFlags, overdue, upcomingInterviews } from "../../domain/agenda";
+import { CONTACTS_HIDDEN } from "../../domain/hidden";
 import { formatSlot } from "../../domain/interviews";
 import { useAppState, useSettings } from "../../store/context";
 import { PickChip } from "../../ui/Chip";
@@ -65,7 +66,7 @@ export function DashboardPage() {
         </section>
         <section className="section" aria-labelledby="followups-title">
           <h2 id="followups-title">Follow-ups</h2>
-          {flags.length === 0 ? <p className="muted">No one is waiting on you.</p> : (
+          {flags.length === 0 ? <p className="muted">{state.canEdit ? "No one is waiting on you." : CONTACTS_HIDDEN}</p> : (
             <ul className="agenda">
               {flags.map(({ contact, followUp }) => (
                 <li key={contact.id} className="agenda-item">
@@ -78,7 +79,7 @@ export function DashboardPage() {
           )}
         </section>
       </div>
-      <FunnelChart apps={apps} settings={settings} assets={state.assets} />
+      <FunnelChart apps={apps} settings={settings} assets={state.assets} canEdit={state.canEdit} />
     </section>
   );
 }

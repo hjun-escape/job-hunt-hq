@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { WhyReadOnly } from "./WhyReadOnly";
 
 interface DrawerProps {
   open: boolean;
@@ -44,7 +45,7 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
           <div className="drawer-title">{title}</div>
           <button type="button" className="btn ghost" onMouseDown={keepCursor} onClick={() => void attempt()} aria-label="Close">✕</button>
         </header>
-        <div className="drawer-body">{children}</div>
+        <div className="drawer-body"><WhyReadOnly inDrawer />{children}</div>
         {footer ? <footer className="drawer-foot">{footer}</footer> : null}
       </aside>
     </div>

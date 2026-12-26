@@ -1,3 +1,4 @@
+import { shown } from "../../capabilities/ai";
 import { priorityScore, suggestedTier } from "../../domain/scoring";
 import type { Tier } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -41,29 +42,30 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
     );
   }
 
-  const company = state.companies[app.companyId];
+  // As Claude reads them in "Draft with Claude". They can come from a posting or an import.
+  const [company, title] = [shown(state.companies[app.companyId]?.name) || "?", shown(app.title)];
   const patch = (p: AppPatch) => run(() => (typeof p === "function" ? repo.modify("applications", id, p) : repo.update("applications", id, p)));
   const score = priorityScore(app, settings.priorityWeights);
   const remove = async () => {
-    const ok = await confirm({ title: `Delete ${app.title} at ${company?.name ?? "?"}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
+    const ok = await confirm({ title: `Delete ${title} at ${company}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("applications", id)))) onClose();
   };
 
   return (
     <Drawer open wide onClose={onClose}
       closeGuard={guard.mayLeave}
-      title={<span>{company?.name ?? "?"} <span className="muted">·</span> {app.title}</span>}
+      title={<span>{company} <span className="muted">·</span> {title}</span>}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" onClick={() => void remove()} disabled={repo.readOnly}>Delete application</button></>}>
       <div className="row" style={{ marginBottom: 12 }}>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Status</span>
-          <select aria-label="Application status" value={app.statusId} onChange={(e) => void run(() => repo.changeStatus(id, e.target.value))}>
+          <select aria-label="Application status" value={app.statusId} disabled={repo.readOnly} onChange={(e) => void run(() => repo.changeStatus(id, e.target.value))}>
             {settings.pickLists.statuses.filter((s) => !s.archived || s.id === app.statusId).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </label>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Tier</span>
-          <select aria-label="Application tier" value={app.tier ?? ""} onChange={(e) => void patch({ tier: (e.target.value || null) as Tier | null })}>
+          <select aria-label="Application tier" value={app.tier ?? ""} disabled={repo.readOnly} onChange={(e) => void patch({ tier: (e.target.value || null) as Tier | null })}>
             <option value="">—</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
           </select>
         </label>

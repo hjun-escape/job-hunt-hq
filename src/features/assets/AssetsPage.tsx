@@ -8,7 +8,7 @@ import { Chip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
+import { isEnter, lockedBox, useUnsent, useUnsentChoice } from "../../ui/useUnsent";
 import { useSort } from "../../ui/useSort";
 import { AssetEditor } from "./AssetEditor";
 
@@ -34,7 +34,7 @@ export function AssetsPage({ parts }: PageProps) {
     { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
   ];
   const create = () => {
-    if (!newName.trim() || !newKind) return;
+    if (repo.readOnly || !newName.trim() || !newKind) return;
     sendNewName((name) => run(async () => {
       const a = await repo.createAsset({ kindId: newKind, name: name.trim() });
       navigate(`/assets/${a.id}`);
@@ -49,7 +49,7 @@ export function AssetsPage({ parts }: PageProps) {
         <label className="field"><span className="field-label">New asset kind</span>
           <select value={newKind} onChange={(e) => setNewKind(e.target.value)}>{openKinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
         </label>
-        <label className="field"><span className="field-label">New asset name</span><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Backend resume, Korean 이력서, …" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
+        <label className="field"><span className="field-label">New asset name</span><input value={newName} {...lockedBox(repo.readOnly, newName)} onChange={(e) => setNewName(e.target.value)} placeholder="Backend resume, Korean 이력서, …" onKeyDown={(e) => { if (isEnter(e)) create(); }} /></label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add asset</button>
       </div>
       {all.length === 0 ? <p className="empty">No assets yet. Add a resume version to get started; upload its PDF from the editor.</p> : null}

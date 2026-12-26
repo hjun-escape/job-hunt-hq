@@ -1,6 +1,7 @@
 {
   "db": {
     "rules": [
+      { "path": "", "read": "view", "write": "admin" },
       { "path": "contacts", "read": "admin", "write": "admin" },
       { "path": "assets", "read": "admin", "write": "admin" },
       { "path": "answers", "read": "admin", "write": "admin" },

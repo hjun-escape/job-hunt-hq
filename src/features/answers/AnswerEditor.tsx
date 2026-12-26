@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shown } from "../../capabilities/ai";
 import { answerUsage } from "../../domain/answers";
 import type { Answer } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
@@ -34,6 +35,8 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   const guard = useDraftGuard();
   const answer = state.answers[id];
   if (!answer) return <Drawer open title="Answer not found" onClose={onClose}><p className="muted">This answer no longer exists.</p></Drawer>;
+  // As Claude reads it in "Tailor with Claude". It can come from a form or an import.
+  const title = shown(answer.title);
   const used = answerUsage(id, Object.values(state.applications));
   const ro = repo.readOnly;
   const pl = settings.pickLists;
@@ -46,11 +49,11 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   };
   const remove = async () => {
     if (used.length) return;
-    const ok = await confirm({ title: `Delete "${answer.title}"?`, message: "This cannot be undone.", confirmLabel: "Delete" });
+    const ok = await confirm({ title: `Delete "${title}"?`, message: "This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("answers", id)))) onClose();
   };
   return (
-    <Drawer open wide title={answer.title} onClose={onClose}
+    <Drawer open wide title={title} onClose={onClose}
       closeGuard={guard.mayLeave}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={used.length > 0 || ro} title={used.length ? "Detach it from applications first" : undefined} onClick={() => void remove()}>Delete answer</button></>}>
       <div className="grid-2">
@@ -72,7 +75,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
           {copied ? <span className="muted">Copied</span> : null}
         </div>
       </div>
-      {preview ? <div className="section"><Markdown text={answer.body} /></div> : (
+      {preview ? <div className="section"><Markdown text={shown(answer.body)} /></div> : (
         <TextArea label="Body" rows={14} value={answer.body} onCommit={(v) => patch({ body: v })} placeholder="Markdown works: **bold**, - bullets, [links](https://…)" disabled={ro} />
       )}
       {tailoring || hasDraft ? <DraftPanel sample={sampleCap} answer={answer} onClose={() => setTailoring(false)} guard={guard} /> : null}

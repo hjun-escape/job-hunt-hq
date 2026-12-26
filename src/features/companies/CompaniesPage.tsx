@@ -8,7 +8,7 @@ import { Chip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
 import type { Column, SortDir } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
-import { isEnter, useUnsent } from "../../ui/useUnsent";
+import { isEnter, lockedBox, useUnsent } from "../../ui/useUnsent";
 import { CompanyEditor } from "./CompanyEditor";
 
 export function CompaniesPage({ parts }: PageProps) {
@@ -49,7 +49,7 @@ export function CompaniesPage({ parts }: PageProps) {
     else { setSortKey(key); setSortDir("asc"); }
   };
   const create = () => {
-    if (!newName.trim()) return;
+    if (repo.readOnly || !newName.trim()) return;
     sendNewName((name) => run(async () => {
       const c = await repo.createCompany({ name: name.trim() });
       navigate(`/companies/${c.id}`);
@@ -66,13 +66,13 @@ export function CompaniesPage({ parts }: PageProps) {
         </label>
         <label className="field">
           <span className="field-label">New company</span>
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} />
+          <input value={newName} {...lockedBox(repo.readOnly, newName)} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} />
         </label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add company</button>
       </div>
       <Table rows={rows} columns={columns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
         onRowClick={(c) => navigate(`/companies/${c.id}`)} selectedId={parts[0]}
-        emptyText="No companies yet. Add one above, or create an application and its company is created for you." />
+        emptyText={repo.readOnly ? "No companies yet." : "No companies yet. Add one above, or create an application and its company is created for you."} />
       {parts[0] ? <CompanyEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/companies")} /> : null}
     </section>
   );

@@ -38,13 +38,17 @@ export class Repository {
     private readonly now: () => string = nowIso,
   ) {}
 
-  /** No database in this view, or the sync layer switched the store to read-only after a terminal error. */
+  /** Nothing can be changed here: no database in this view, storage that failed, or somebody who may only look.
+   * Ask this before offering a change. The store's own `readOnly` is about storage alone. */
   get readOnly(): boolean {
-    return this.db === null || this.store.getState().readOnly;
+    const { readOnly, canEdit } = this.store.getState();
+    return this.db === null || readOnly || !canEdit;
   }
 
   private requireDb(): DbLike {
-    if (!this.db || this.store.getState().readOnly) throw new RepoError("read_only", describeDbError({ code: "read_only", message: "" }));
+    const { readOnly, canEdit } = this.store.getState();
+    if (!this.db || readOnly) throw new RepoError("read_only", describeDbError({ code: "read_only", message: "" }));
+    if (!canEdit) throw new RepoError("read_only", "Only the owner and Editors of this tracker can change it.");
     return this.db;
   }
 

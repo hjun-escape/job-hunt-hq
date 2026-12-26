@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { TextField, TagInput, RatingField, TriStateField, NumberField, UrlField } from "../../src/ui/fields";
+import { TextArea, TextField, TagInput, RatingField, TriStateField, NumberField, UrlField } from "../../src/ui/fields";
 
 describe("TextField", () => {
   it("commits on blur only when changed, and on Enter", () => {
@@ -137,6 +137,78 @@ describe("TriStateField", () => {
   });
 });
 
+describe.each([["TextField", TextField], ["UrlField", UrlField], ["TextArea", TextArea]])("%s that is switched off", (_name, Box) => {
+  const TEXT = "https://example.com/a/long/address/that/goes/on/below/the/last/visible/row";
+  const show = (disabled: boolean) => {
+    const onCommit = vi.fn();
+    const field = (off: boolean) => <Box label="Source" value={TEXT} onCommit={onCommit} placeholder="Paste it here" disabled={off} />;
+    const { rerender } = render(field(disabled));
+    return { box: screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>("Source"), onCommit, switchOff: () => rerender(field(true)) };
+  };
+
+  it("is read-only, so that Tab reaches it", () => {
+    const { box } = show(true);
+    expect([box.readOnly, box.disabled, box.tabIndex]).toEqual([true, false, 0]);
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    box.select();
+    expect(box.value.slice(box.selectionStart!, box.selectionEnd!)).toBe(TEXT);
+  });
+
+  it("takes no change, and keeps none", () => {
+    const { box, onCommit } = show(true);
+    box.focus();
+    fireEvent.change(box, { target: { value: "Tidewater" } });
+    expect(box.value).toBe(TEXT);
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.blur(box);
+    expect(box.value).toBe(TEXT);
+    expect(screen.queryByText("Not saved yet.")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("asks for nothing in an empty box, where the words would look like its text", () => {
+    expect(show(true).box.placeholder).toBe("");
+  });
+
+  it("is an ordinary box while it is switched on", () => {
+    const { box, onCommit } = show(false);
+    expect([box.readOnly, box.disabled, box.placeholder]).toEqual([false, false, "Paste it here"]);
+    fireEvent.change(box, { target: { value: "Tidewater" } });
+    fireEvent.blur(box);
+    expect(onCommit.mock.calls).toEqual([["Tidewater"]]);
+  });
+
+  it("says that a text was not saved when it is switched off in the middle of it, and leaves it there to be copied", () => {
+    const { box, onCommit, switchOff } = show(false);
+    fireEvent.change(box, { target: { value: "Tidewater" } });
+    switchOff();
+    fireEvent.blur(box);
+    expect(box.value).toBe("Tidewater");
+    expect(screen.getByText("Not saved yet.")).toBeTruthy();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("TagInput that is switched off", () => {
+  it("keeps a tag that was being typed in reach, to be copied, and adds it no more", () => {
+    const onChange = vi.fn();
+    const field = (off: boolean) => <TagInput label="Tags" value={["a"]} onChange={onChange} disabled={off} />;
+    const { rerender } = render(field(false));
+    const box = screen.getByLabelText<HTMLInputElement>("Tags");
+    fireEvent.change(box, { target: { value: "Tidewater" } });
+    rerender(field(true));
+    expect([box.readOnly, box.disabled, box.tabIndex, box.value]).toEqual([true, false, 0, "Tidewater"]);
+    for (const key of ["Enter", ",", "Backspace"]) fireEvent.keyDown(box, { key });
+    fireEvent.blur(box);
+    expect(box.value).toBe("Tidewater");
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(field(false));
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("disabled fields", () => {
   it("RatingField, TagInput and TriStateField ignore input while disabled", () => {
     const onRating = vi.fn(); const onTags = vi.fn(); const onTri = vi.fn();
@@ -149,6 +221,7 @@ describe("disabled fields", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
     const tagInput = screen.getByLabelText("Tags") as HTMLInputElement;
     expect(tagInput.disabled).toBe(true);
+    expect(tagInput.placeholder).toBe("");
     expect((screen.getByLabelText("Sponsorship needed") as HTMLSelectElement).disabled).toBe(true);
     expect(onRating).not.toHaveBeenCalled();
     expect(onTags).not.toHaveBeenCalled();

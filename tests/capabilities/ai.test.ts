@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { visibleText } from "../../helper/visible.mjs";
-import { buildDraftPrompt, buildRequirementsPrompt, classifySampleError, describeSampleError, parseRequirements, profileSummary, sampleErrorOf, MAX_JD_CHARS } from "../../src/capabilities/ai";
+import { buildDraftPrompt, buildRequirementsPrompt, classifySampleError, cutNote, describeSampleError, parseRequirements, profileSummary, sampleErrorOf, MAX_JD_CHARS } from "../../src/capabilities/ai";
 import { defaultProfile } from "../../src/domain/defaults";
 
 describe("ai prompts", () => {
@@ -23,6 +23,14 @@ describe("ai prompts", () => {
     const p = buildDraftPrompt({ question: "q", company: "c", role: "r", jobDescription: "x".repeat(MAX_JD_CHARS + 500), sources: [], language: "en", length: "medium" });
     expect(p).toContain("[truncated]");
     expect(p.length).toBeLessThan(MAX_JD_CHARS + 2000);
+  });
+
+  it("says so for each job description that is cut, and for no other", () => {
+    for (const [length, note] of [[0, undefined], [6_000, undefined], [6_001, "Claude reads the first 6,000 characters of the job description."]] as const) {
+      const post = "x".repeat(length);
+      expect(cutNote(post)).toBe(note);
+      expect(buildRequirementsPrompt(post).includes("[truncated]")).toBe(!!note);
+    }
   });
 
   it("gives signs that nobody can see no share of the room that a text has", () => {

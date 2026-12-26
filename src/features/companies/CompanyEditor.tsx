@@ -1,3 +1,4 @@
+import { CONTACTS_HIDDEN } from "../../domain/hidden";
 import type { Company, SponsorshipPolicy } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
@@ -5,7 +6,7 @@ import { Drawer } from "../../ui/Drawer";
 import { Field, TagInput, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
-import { useUnsentHere } from "../../ui/useUnsent";
+import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
 
 const isSafeUrl = (u: string) => /^https?:\/\//i.test(u);
 
@@ -54,7 +55,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <>
           <SaveIndicator status={status} />
           <button type="button" className="btn danger" disabled={linked.length > 0 || contacts.length > 0 || repo.readOnly}
-            title={deleteBlockedBy ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
+            title={deleteBlockedBy && !ro ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
             Delete company
           </button>
         </>
@@ -102,8 +103,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         </ul>
       ) : null}
       <div className="row">
-        <input placeholder="Label" aria-label="Source label" value={newSource.label} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
-        <input placeholder="https://" aria-label="Source URL" value={newSource.url} disabled={ro} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
+        <input placeholder="Label" aria-label="Source label" value={newSource.label} {...lockedBox(ro, newSource.label)} onChange={(e) => setNewSource((now) => ({ ...now, label: e.target.value }))} />
+        <input placeholder="https://" aria-label="Source URL" value={newSource.url} {...lockedBox(ro, newSource.url)} onChange={(e) => setNewSource((now) => ({ ...now, url: e.target.value }))} />
         <button type="button" className="btn" disabled={ro} onClick={() => {
           if (!newSource.url.trim()) return;
           sendSource(({ label, url }) => modify((cur) => ({ sources: [...cur.sources, { label: label.trim(), url: url.trim() }] })));
@@ -117,8 +118,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <ul>{linked.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{a.title}</a></li>)}</ul>
       )}
 
-      <h3>Contacts ({contacts.length})</h3>
-      {contacts.length === 0 ? <p className="muted">No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</p> : (
+      <h3>Contacts{state.canEdit ? ` (${contacts.length})` : null}</h3>
+      {!state.canEdit ? <p className="muted">{CONTACTS_HIDDEN}</p> : contacts.length === 0 ? <p className="muted">No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</p> : (
         <ul>{contacts.map((c) => <li key={c.id}><a href={`#/contacts/${c.id}`}>{c.name}</a> <span className="muted">· {settings.pickLists.contactRelationships.find((r) => r.id === c.relationshipId)?.label ?? c.relationshipId}</span></li>)}</ul>
       )}
     </Drawer>

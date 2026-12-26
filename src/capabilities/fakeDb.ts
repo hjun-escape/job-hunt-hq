@@ -6,9 +6,14 @@ type Listener = () => void;
 interface Filter { field: string; op: string; value: unknown }
 interface Order { field: string; dir: "asc" | "desc" }
 
+/** One of the `db` rules in capabilities.json: the lowest level that may read and write at `path` and below. */
+export interface DbRule { path: string; read?: string; write?: string }
+
 export interface FakeDbOptions {
   persistKey?: string;
   storage?: Pick<Storage, "getItem" | "setItem">;
+  /** Gives the db as somebody gets it who can only look at the tracker. Without rules nothing is held back. */
+  rules?: DbRule[];
 }
 
 export interface FakeDb extends DB {
@@ -19,6 +24,16 @@ export interface FakeDb extends DB {
 
 function dbError(code: DbErrorCode, message: string): DbError {
   return { code, message };
+}
+
+/** What a viewer (level `interact`) may do at a path. The deepest rule that fits decides, and what it leaves out comes
+ * from the next one above. Rules for `{self}` are not judged: the tracker has none. */
+export function viewerMay(rules: DbRule[], path: string): { read: boolean; write: boolean } {
+  // All of them are the start of one path, so the longer one is the deeper one.
+  const fitting = rules.filter((rule) => rule.path === "" || `${path}/`.startsWith(`${rule.path}/`)).sort((a, b) => a.path.length - b.path.length);
+  const least: Required<DbRule> = Object.assign({ read: "view", write: "interact" }, ...fitting);
+  const meets = (level: string) => level === "view" || level === "interact";
+  return { read: meets(least.read), write: meets(least.read) && meets(least.write) };
 }
 
 const SEGMENT = /^[A-Za-z0-9_\-.~:@+]+$/;
@@ -91,6 +106,10 @@ export function createFakeDb(opts: FakeDbOptions = {}): FakeDb {
   const collListeners = new Map<string, Set<Listener>>();
   const snapCache = new Map<string, { version: number; snap: DocumentSnapshot }>();
   const metadata: SnapshotMetadata = { fromCache: false, hasPendingWrites: false };
+  const may = (path: string) => (opts.rules ? viewerMay(opts.rules, path) : { read: true, write: true });
+  const assertMayWrite = (path: string) => {
+    if (!may(path).write) throw dbError("invalid_argument", `the rules let a viewer write nothing at ${path}`);
+  };
 
   if (opts.persistKey && storage) {
     try {
@@ -143,7 +162,7 @@ export function createFakeDb(opts: FakeDbOptions = {}): FakeDb {
     if (cached && cached.version === currentVersion) {
       return cached.snap;
     }
-    const body = docs.get(path);
+    const body = may(path).read ? docs.get(path) : undefined;
     const frozen = body === undefined ? undefined : deepFreeze(clone(body));
     const snap = { id: lastOf(path), exists: body !== undefined, data: () => frozen, metadata };
     snapCache.set(path, { version: currentVersion, snap });
@@ -159,12 +178,14 @@ export function createFakeDb(opts: FakeDbOptions = {}): FakeDb {
         return snapshotOf(path);
       },
       async set(data) {
+        assertMayWrite(path);
         if (!isPlainObject(data)) throw dbError("invalid_argument", "document body must be a plain object");
         docs.set(path, clone(data));
         bump(path);
         notify(path);
       },
       async update(data) {
+        assertMayWrite(path);
         const current = docs.get(path);
         if (current === undefined) throw dbError("invalid_argument", `update requires an existing document: ${path}`);
         if (!isPlainObject(data)) throw dbError("invalid_argument", "patch must be a plain object");
@@ -173,12 +194,14 @@ export function createFakeDb(opts: FakeDbOptions = {}): FakeDb {
         notify(path);
       },
       async delete() {
+        assertMayWrite(path);
         if (docs.delete(path)) {
           bump(path);
           notify(path);
         }
       },
       async acquire({ holder, ttlMs, data }) {
+        assertMayWrite(path);
         const now = Date.now();
         const ttl = Math.min(600000, Math.max(1000, ttlMs || 30000));
         const current = leases.get(path);
@@ -208,7 +231,7 @@ export function createFakeDb(opts: FakeDbOptions = {}): FakeDb {
 
   function runQuery(coll: string, filters: Filter[], order?: Order, max?: number): DocumentSnapshot[] {
     let rows: { path: string; body: Body }[] = [];
-    for (const [path, body] of docs) if (parentOf(path) === coll) rows.push({ path, body });
+    for (const [path, body] of docs) if (parentOf(path) === coll && may(path).read) rows.push({ path, body });
     rows = rows.filter((r) => filters.every((f) => matches(r.body, f)));
     if (order) {
       rows.sort((a, b) => {
