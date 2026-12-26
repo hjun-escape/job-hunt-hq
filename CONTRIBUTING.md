@@ -56,6 +56,15 @@ If the page also carries news, promos or anything else that changes often, link 
 
 People who installed the Claude Code plugin get a change to `plugin/` only when `version` in `plugin/.claude-plugin/plugin.json` changes. Raise it in the same pull request.
 
+## Changing the helper
+
+The [helper](helper/README.md) is a small program for the Claude app. Its code is in `helper/`, and it holds the plugin's lookup scripts too, so a change to those is also a change to the helper.
+
+- `npm run helper:build` writes the file to install, `dist/job-hunt-hq-helper-<version>.mcpb`, and the same files as a folder, `dist/helper/`. The same sources give the same bytes.
+- `npm run helper:try -- posting <link>` asks the built helper one thing. It asks the real site. Without a tool's name it lists what you can ask.
+- Raise `version` in `helper/manifest.json` with every change that is released. The release is tagged `helper-v<version>` and holds the built file.
+- Raise `site-static/helper.json` only after that file can be downloaded. The next dataset build publishes it, and older helpers then say that there is a newer version.
+
 ## What not to edit by hand
 
 The sponsorship tables are generated from government data. Never edit them by hand, and don't add numbers to a profile. If a match looks wrong, fix the `entities` entry on the profile.

@@ -10,7 +10,7 @@ import { buildEntityMap, ownerForCa, ownerForUs } from "../../pipeline/match/ent
 import { buildReport } from "../../pipeline/match/report";
 import { caEmployerId, normalizeName, usEmployerId } from "../../pipeline/normalize/names";
 import { CAVEATS, LICENCES, STATCAN_NOTICE } from "../../pipeline/publish/copy";
-import { summaryCsvs, writeSite, type SiteModel, type WrittenFile } from "../../pipeline/publish/write";
+import { helperFile, summaryCsvs, writeSite, type SiteModel, type WrittenFile } from "../../pipeline/publish/write";
 import { profileJsonSchema, ProfileSchema, type Profile } from "../../pipeline/schema/profile";
 import {
   CompanyFile,
@@ -1018,6 +1018,17 @@ describe("decision 9: copy, landing page and docs", () => {
     const page = readFileSync(path.join(ROOT, "site-static", "index.html"));
     expect(readFileSync(path.join(out, "index.html")).equals(page)).toBe(true);
   });
+  it("publishes the newest version of the helper as site-static/helper.json holds it", () => {
+    const held = JSON.parse(readFileSync(path.join(ROOT, "site-static", "helper.json"), "utf8"));
+    expect(readJson("data/v1/helper.json")).toEqual(held);
+    expect(helperFile('{"version":"1.20.3","note":"not published"}')).toEqual({ version: "1.20.3" });
+  });
+  it.each(['{"version":"1.0"}', '{"version":"v1.0.0"}', '{"version":"1.0.0-beta"}', '{"version":1}', "{}", "[]", "null", "{"])(
+    "refuses a helper.json that holds %s, and names the file",
+    (text) => {
+      expect(() => helperFile(text)).toThrow(/site-static\/helper\.json/);
+    },
+  );
   it("makes the landing page standalone, with the links and licence lines", () => {
     const page = readFileSync(path.join(ROOT, "site-static", "index.html"), "utf8");
     expect(page).toMatch(/<meta charset="utf-8">/i);

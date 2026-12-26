@@ -141,6 +141,10 @@ export const Report = z.object({
 });
 export type Report = z.infer<typeof Report>;
 
+/** The newest released version of the helper. A helper takes no other form: see `newest` in helper/company.mjs. */
+export const HelperFile = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) });
+export type HelperFile = z.infer<typeof HelperFile>;
+
 const YearSelectionSchema: z.ZodType<YearSelection> = z.object({
   complete: z.array(count),
   partial: z.object({ year: count, through: z.union([z.literal(1), z.literal(2), z.literal(3)]) }).optional(),

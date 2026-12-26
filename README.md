@@ -89,6 +89,7 @@ This repository also builds a public company dataset: which US and Canadian empl
 | `reverse/<us or ca>/<role>.json` | The top 50 sponsors of one role in each place, for the latest complete year (LCA for the US, LMIA for Canada), ranked by filings (US) or positions (Canada). |
 | `report.json` | The largest sponsors without a profile, and possible matches for existing profiles. |
 | `schema/profile.json` | The JSON Schema of a profile file. |
+| `helper.json` | The newest released version of the [helper](helper/README.md), a small program for the Claude app. |
 
 The shard is the first letter of the name after `normalizeName` (in `pipeline/normalize/names.ts`): accents removed, upper-cased, punctuation dropped and a leading "THE" removed. A name that then starts with anything other than A to Z, such as a digit or a non-Latin letter, is in `index/0.json`.
 

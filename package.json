@@ -16,7 +16,9 @@
     "dataset:validate": "tsx pipeline/cli/validate.ts",
     "dataset:find": "tsx pipeline/cli/find.ts",
     "dataset:build": "tsx pipeline/cli/build.ts",
-    "dataset:recheck": "tsx pipeline/cli/recheck.ts"
+    "dataset:recheck": "tsx pipeline/cli/recheck.ts",
+    "helper:build": "node scripts/build-helper.mjs",
+    "helper:try": "node scripts/try-helper.mjs"
   },
   "dependencies": {
     "luxon": "^3.5.0",

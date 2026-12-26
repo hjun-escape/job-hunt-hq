@@ -14,6 +14,7 @@ import { profileJsonSchema, type Profile } from "../schema/profile";
 import {
   CompanyFile,
   EmployerFile,
+  HelperFile,
   IndexEntry,
   Meta,
   Report,
@@ -51,6 +52,7 @@ const REVERSE_TOP = 50;
 /** Role ids become reverse file names, so they must be plain lower-case slugs. */
 const FILE_SAFE = /^[a-z0-9][a-z0-9-]*$/;
 const LANDING_PAGE = new URL("../../site-static/index.html", import.meta.url);
+const HELPER_FILE = new URL("../../site-static/helper.json", import.meta.url);
 const CSV_HEADER = "id,name,region,filings,headline";
 /** The only keys a published breakdown cell may carry: counts and pay, never the sub-counts of a total. */
 const CELL_KEYS = new Set(["role", "place", "filings", "workers", "pay", "lmias", "positions"]);
@@ -346,6 +348,18 @@ export function summaryCsvs(model: SiteModel): Record<string, string> {
 // ---- The site -----------------------------------------------------------------------------------------
 
 /**
+ * The newest released version of the helper for the Claude app, from the text of site-static/helper.json. Every helper
+ * reads it with its lookups and passes over a version of another form without a word, so such a one is refused here.
+ */
+export function helperFile(text: string): HelperFile {
+  try {
+    return HelperFile.parse(JSON.parse(text));
+  } catch (cause) {
+    throw new Error('site-static/helper.json must hold a version such as {"version":"1.0.0"}', { cause });
+  }
+}
+
+/**
  * Writes the site under `outDir` and lists what it wrote, sorted by path. A killed run's leftovers are
  * recovered first (see recover), then the model is checked (ids, the privacy gate, the text scan). Every
  * file is then written into a fresh staging directory inside
@@ -360,10 +374,11 @@ export async function writeSite(outDir: string, model: SiteModel): Promise<Writt
   checkModel(model);
   checkText(model);
   const landing = await readFile(LANDING_PAGE);
+  const helper = helperFile(await readFile(HELPER_FILE, "utf8"));
   await mkdir(outDir, { recursive: true });
   const stage = await mkdtemp(path.join(outDir, STAGING_PREFIX));
   try {
-    const written = await writeTree(stage, model, landing);
+    const written = await writeTree(stage, model, landing, helper);
     await swapIn(outDir, stage);
     return written;
   } finally {
@@ -437,7 +452,7 @@ async function swapIn(outDir: string, stage: string): Promise<void> {
 }
 
 /** Writes every file under `root` at its published path; meta.json goes last. */
-async function writeTree(root: string, model: SiteModel, landing: Buffer): Promise<WrittenFile[]> {
+async function writeTree(root: string, model: SiteModel, landing: Buffer, helper: HelperFile): Promise<WrittenFile[]> {
   const written: WrittenFile[] = [];
   const seen = new Set<string>();
   const made = new Set<string>();
@@ -459,6 +474,7 @@ async function writeTree(root: string, model: SiteModel, landing: Buffer): Promi
   await emit("index.html", landing);
   await json(`${V1}/report.json`, Report.parse(model.report));
   await json(`${V1}/schema/profile.json`, profileJsonSchema());
+  await json(`${V1}/helper.json`, helper);
 
   const entries = indexEntries(model);
   const shards = new Map<string, IndexEntry[]>(SHARDS.map((s) => [s, []]));

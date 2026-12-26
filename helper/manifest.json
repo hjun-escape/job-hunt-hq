@@ -1,0 +1,85 @@
+{
+  "manifest_version": "0.3",
+  "name": "job-hunt-hq-helper",
+  "display_name": "Job Hunt HQ Helper",
+  "version": "0.1.0",
+  "description": "Looks up employers and public job posts for the Job Hunt HQ tracker.",
+  "long_description": "The helper looks things up that the Job Hunt HQ tracker page cannot reach itself. It reads public job posts on Greenhouse, Ashby and Lever, says which jobs are still listed, lists the open jobs of a company, and looks up employers in our public data about US and Canadian sponsorship filings. It cannot send an application, and it changes nothing in your tracker.\n\nBefore you install it:\n\n- It runs with the same access to your computer as you have. Claude does not fence it in.\n- It works in the Claude app on this computer, and not in a web browser.\n- It cannot tell which page is asking. Any page that names it may use the lookups without a question.\n- Whoever you let edit your tracker can change the page itself, and so use the helper as you.\n- We do not promise that a tracker with the helper can be shared by a link that anyone can open.\n- Claude in your other sessions can see its tools too. What Claude asks through them, and the answers, reach Claude.\n- It connects only to hjun-escape.github.io, boards-api.greenhouse.io, api.ashbyhq.com and api.lever.co. Each can see the internet address of your computer and what is asked for. It starts at most one request a second at each job board, and each running copy counts by itself.\n- It saves only copies of our public data, in the folder /tmp. The documentation says how to remove them.",
+  "author": {
+    "name": "hjun-escape"
+  },
+  "documentation": "https://github.com/hjun-escape/job-hunt-hq/blob/master/helper/README.md",
+  "support": "https://github.com/hjun-escape/job-hunt-hq/issues",
+  "license": "MIT",
+  "privacy_policies": [
+    "https://github.com/hjun-escape/job-hunt-hq/blob/master/helper/README.md"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ],
+    "runtimes": {
+      "node": ">=20.3.0"
+    }
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server.mjs"
+      ],
+      "env": {
+        "JHH_GREENHOUSE": "${user_config.greenhouse}",
+        "JHH_ASHBY": "${user_config.ashby}",
+        "JHH_LEVER": "${user_config.lever}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "status",
+      "description": "Says which version of the Job Hunt HQ helper is installed, the newest one if a lookup has read it, and which lookups it offers. Contacts no site."
+    },
+    {
+      "name": "company",
+      "description": "Looks up an employer in the public Job Hunt HQ data about US and Canadian sponsorship filings. A name gives matching employers. An id from such a match gives the record with its sources. Downloads data files from hjun-escape.github.io. The name itself is not sent."
+    },
+    {
+      "name": "posting",
+      "description": "Reads one public job post on Greenhouse, Ashby or Lever from its link: title, places, closing date if there is one, and the text. The text is copied from the web and nobody has checked it. Contacts that job board, and hjun-escape.github.io for the number of the newest version."
+    },
+    {
+      "name": "still_open",
+      "description": "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job."
+    },
+    {
+      "name": "board_jobs",
+      "description": "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. The text of the answer only counts them: the jobs themselves are in its data (structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. could-not-check says nothing about the company."
+    }
+  ],
+  "user_config": {
+    "greenhouse": {
+      "type": "boolean",
+      "title": "Read posts on Greenhouse",
+      "description": "Turn this off and the helper asks Greenhouse nothing.",
+      "required": false,
+      "default": true
+    },
+    "ashby": {
+      "type": "boolean",
+      "title": "Read posts on Ashby",
+      "description": "Turn this off and the helper asks Ashby nothing.",
+      "required": false,
+      "default": true
+    },
+    "lever": {
+      "type": "boolean",
+      "title": "Read posts on Lever",
+      "description": "Turn this off and the helper asks Lever nothing.",
+      "required": false,
+      "default": true
+    }
+  }
+}
