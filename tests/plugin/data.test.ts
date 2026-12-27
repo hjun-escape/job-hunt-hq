@@ -388,6 +388,38 @@ describe("index", () => {
     expect(index).toMatchObject({ savedAt: T0, stale: true });
     expect(index.entries).toHaveLength(27);
   });
+
+  /** What a file holds in a later version of the dataset. */
+  const later = (id: string) => ({ ...entry(id), name: `Fernway ${id}` });
+  const renewed = () => shards(Object.fromEntries(SHARDS.map((s) => [s, () => json([later(s)])])));
+
+  it("asks for all 27 files again once the copies are a day old, and gives the new entries", async () => {
+    await store(shards()).index();
+    const fetch = renewed();
+
+    time = T0 + 24 * HOUR - 1;
+    await expect(store(fetch).index()).resolves.toEqual({ entries: SHARDS.map(entry), savedAt: T0, stale: false });
+    expect(fetch).not.toHaveBeenCalled();
+
+    time = T0 + 25 * HOUR;
+    const index = { entries: SHARDS.map(later), savedAt: time, stale: false };
+    await expect(store(fetch).index()).resolves.toEqual(index);
+    expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(SHARDS.map((s) => `${BASE}index/${s}.json`));
+    // They were saved too, so the next search asks for nothing.
+    await expect(store(offline()).index()).resolves.toEqual(index);
+  });
+
+  it("asks only for the file whose copy is a day old", async () => {
+    await store(shards()).get("index/Q.json");
+    time = T0 + HOUR;
+    await store(shards()).index();
+
+    time = T0 + 24 * HOUR;
+    const fetch = renewed();
+    const entries = SHARDS.map((s) => (s === "Q" ? later(s) : entry(s)));
+    await expect(store(fetch).index()).resolves.toEqual({ entries, savedAt: T0 + HOUR, stale: false });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${BASE}index/Q.json`]);
+  });
 });
 
 describe("a caller who gives up", () => {
