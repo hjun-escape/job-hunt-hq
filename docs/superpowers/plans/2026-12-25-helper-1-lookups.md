@@ -251,7 +251,8 @@ it("builds the job boards' addresses", () => {
 export const HOSTS      // the four of the Global Constraints
 /** A fetch that reaches only HOSTS. Usable wherever fetch is, also as `fetch` for the company lookup. */
 export function createWeb({ fetch, version, now, wait })
-// (url: string, init?: { signal?: AbortSignal, timeoutMs?: number }) => Promise<Response>
+// (url: string, init?: { signal?: AbortSignal, timeoutMs?: number, isFollowUp?: boolean }) => Promise<Response>
+// isFollowUp: the second question about a job. At a job board it goes ahead of the first questions that still wait.
 // signal also covers the wait for its turn. timeoutMs starts when the request leaves, and covers the body too.
 // now(): milliseconds of a clock that only runs forward, `() => performance.now()` and never Date.now. wait(ms, signal): resolves after ms, rejects when the signal aborts.
 export async function readJson(response, maxBytes)         // the parsed body; throws TooBig past maxBytes
@@ -834,7 +835,7 @@ The answers, each as `structuredContent` and as the same JSON in one text block,
 | Tool | Arguments, nothing else allowed | Answer |
 |---|---|---|
 | `status` | none | `{ outcome: "ok", version, newest?: { version, readAt }, tools: string[], boards: { ashby, greenhouse, lever } }` |
-| `company` | `name` (1 to 200 characters) or `id` (up to 253), exactly one | `{ outcome: "found", candidates: [{ id, name, also, countries, match }], more, ...source }`, or `{ outcome: "found", company, caveats, payNote?, years, ...source }`, or `{ outcome: "none", note, ...source }` for a name only, or `{ outcome: "could-not-check", why: "no-answer" \| "helper-too-old" \| "no-file" }`. `source` is `{ builtAt, savedAt, stale, sources }` |
+| `company` | `name` (1 to 200 characters) or `id` (up to 253), exactly one | `{ outcome: "found", candidates: [{ id, name, also, countries, match }], more, ...source }`, or `{ outcome: "found", company, caveats, payNote?, years, ...source }`, or `{ outcome: "none", note, ...source }` for a name only, or `{ outcome: "could-not-check", why: "no-answer" \| "helper-too-old" \| "no-file" }`. `source` is `{ builtAt, savedAt?, stale, sources }`, with `savedAt` only when `stale` is true: any page that asks could read from it when the person looked up this employer |
 | `posting` | `link` (up to 2,000 characters) | as in Task 5 |
 | `still_open` | `links`, 1 to 40 of them | `{ outcome: "checked", checkedAt, jobs }` |
 | `board_jobs` | `boards`, 1 to 10 of `{ site, board }`, nothing else | `{ outcome: "checked", checkedAt, boards }`, see Task 5b |
@@ -1167,19 +1168,42 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
 - [ ] **Step 5: The two limits in milliseconds that are left,** in `tests/helper/visible.test.ts` and `protocol.test.ts`, measure how the time grows, as those of Task 5d do.
 - [ ] **Step 6:** `tests/helper`, `tests/plugin`, `tests/pipeline` and `npm run typecheck` pass. **Commit** `fix(helper): drop a copy that cannot be used, and keep the time limit on every Node`, then `test(helper): hold the names, the numbers and the files of the built helper`.
 
+### Task 7c: What the review of the whole branch left
+
+Small points. No answer of a tool changes its form.
+
+**Files:** Modify `plugin/skills/company-lookup/scripts/data.mjs`, `helper/tools.mjs` (a comment), `helper/read.mjs` (a comment), `helper/README.md`, `helper/manifest.json`, `tests/helper/fake-web.mjs`, and tests in `tests/plugin/data.test.ts`, `tests/helper/web.test.ts` or `company.test.ts`, `read.test.ts`, `built.test.ts`.
+
+- [ ] **Step 1: A file of our site is saved only when the lookup can use it, failing tests first.** Today a wrong answer that has the rough form of its file replaces the good copy and makes every lookup fail for a day. For each row: a good copy of 25 hours is there, the site gives the wrong answer once, the good copy is still used (`stale: true`), and the next call asks again.
+  - `meta.json`: `schemaVersion` is a number. When it is 1, `caveats` holds the four texts `general`, `lca`, `perm` and `lmia`, `roles` is an object of texts, and `years` holds for each of the three programs a list `complete` of numbers with at least one. With any other number nothing else is asked for, so that "the data format has changed" is still said.
+  - `companies/<id>.json` and `employers/<country>/<part>.json`: each record has a text `name` and an object `sponsorship`, and `pathFor` of its id gives the path that was asked for. In a file of employers each key is the id of its record. So the file of another company is refused.
+  - `helper.json`: `version` is three numbers. `newest` in `company.mjs` then needs no check of its own.
+  - Every sample in `tests/plugin/samples` and every file that `pipeline/publish/write.ts` makes in its tests is still taken.
+- [ ] **Step 2: Tests that notice a break.**
+  - The listener of `withLimit` keeps the joined signal alive, and not only the limit: in the program with `--expose-gc`, hold nothing but a `WeakRef` to `withLimit(caller.signal, AbortSignal.timeout(20_000))`, clean the memory a few times, and `deref()` is still there. With `() => {}` as the listener this must fail.
+  - `<math><template><mi></math>b` and `<svg><style><desc></style>b` are both "b".
+  - The README's five commands under "Check the file" name the script of `package.json`, the tag `helper-v<version>` and the file name that `buildHelper` gives.
+- [ ] **Step 3: A test program that hangs ends too.** `fake-web.mjs` starts its limit in a `Worker` that ends the process with SIGKILL, because a timer in the same thread never rings in an endless loop. Where the test runs the program with `--permission`, allow the worker there. Test: a program whose thread is blocked for ten seconds is gone after `FAKE_WEB_LIFE_MS=1000`, within three seconds. An ordinary program still ends by itself, without waiting for the worker.
+- [ ] **Step 4: Words.**
+  - `tools.mjs`, on `log`: one note at most for a call and the look for the newest version behind it together.
+  - `read.mjs`, beside `BLOCKS`: a `template` behind a drawing that was never closed is still shown when an inline tag or a table cell ended the drawing, or when an earlier tag did not stand in order. No real post has shown one.
+  - README, "Install", step 1: "To check the file before you open it, see [Check the file](#check-the-file)."
+  - The manifest's `long_description`, after "without a question.": "Such a page can also find out whether you looked up an employer, and sometimes when."
+- [ ] **Step 5:** `tests/helper`, `tests/plugin`, `tests/pipeline` and `npm run typecheck` pass. **Commit** `fix(plugin): save a file only when the lookup can use it`, then `test(helper): notice a lost time limit and end a program that hangs`.
+
 ### Task 8: In the Claude app, with the maintainer
 
 Needs the maintainer at the computer for about ten minutes. Before it: the whole-branch review is done and its findings are fixed.
 
 - [ ] **Step 1:** Make a private check page as an artifact, with `mcp` declared for the server `host:Job_Hunt_HQ_Helper` and its five tools. It asks `status` by itself when it opens, has one button for each lookup, and keeps a list on the page of what it asked, when, how long it took and what came back. Its source stays in `.superpowers/sdd/` of the main checkout, which git ignores. The same folder in a worktree is not ignored.
-- [ ] **Step 2:** Copy the built file to the Downloads folder, because Finder does not show the hidden folder it is built in. The maintainer installs it and reads the install screen. Note what it shows, and whether the three switches are in the settings.
+- [ ] **Step 2:** Run `npm run helper:build` and note `shasum -a 256` of the file beside the commit it was built from, because `dist/` is not in git and an older build has the same name. Copy the file to the Downloads folder, because Finder does not show the hidden folder it is built in. The maintainer installs it and reads the install screen. Note what it shows, and whether the three switches are in the settings.
 - [ ] **Step 3:** Press one button until it is answered, then close the page and open it again. Only this second opening counts, because the app needs up to a minute to connect a new helper. Settle the open points and write each down as seen or not seen:
   - does `status` go out by itself when the page opens beside a session, and does the app ask anything;
   - does the page reach the helper when it is opened **from the Artifacts list with no session open**. Close the page beside the session first: last time the press came from that one;
   - do the lookups work inside the app, where Node runs in another way than in a terminal: `posting`, `still_open` with five links, `company` by name, `board_jobs` with ten boards: its time and size;
   - does a switch that is turned off reach the helper without a restart of the app.
 - [ ] **Step 4:** The maintainer removes the helper with only the written steps. Check that the extension's folder and `/tmp/job-hunt-hq-<user number>` are gone, and that the copies were there before. Delete the check page.
-- [ ] **Step 5:** Write the results into the design ("What the test showed", and the sentence in "What the person sees" that depends on the first point). Commit `docs: note what helper 1 showed in the app`.
+- [ ] **Step 5:** Write the results into the design ("What the test showed", the sentence in "What the person sees" that depends on the first point, its status line and its install text) and into the sentence of `helper/README.md` on where we have seen it work. The README is packed into the file, so build it again after that. Commit `docs: note what helper 1 showed in the app`.
 - [ ] **Step 6:** Scan the branch for personal data and real employer names. Then ask the maintainer whether to push and open a pull request.
 
 ## After this plan

@@ -1,6 +1,6 @@
 # Local helper and buttons: design
 
-Status: approved by the maintainer on 2026-12-25. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Nothing here is built. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
+Status: approved by the maintainer on 2026-12-25. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Helper 1, the five lookups, is built. The tracker's half of it and helper 2 are not. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
 
 ## Intent
 
@@ -226,9 +226,9 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
 - It can look up public pages and open a Claude session for jobs you chose. It cannot send an application.
-- It works in the Claude app on the computer where it is installed. We have seen it work with the tracker open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
+- It works in the Claude app on the computer where it is installed. A test version answered a private test page that was open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
 - We do not promise that a tracker with the helper can be shared by a link that anyone can open.
-- It cannot tell which page is calling. Any page that names it may use the lookups without a question.
+- It cannot tell which page is calling. Any page that names it may use the lookups without a question. Such a page can also find out whether you looked up an employer, and sometimes when.
 - Claude in your other sessions can see its tools too. The one that starts a session is marked so that Claude Code asks every time before it uses it. An ordinary chat may not ask. Either way a start only opens a session that waits for you.
 - If you tick "Don't ask again", the app stops asking for that button, probably also after the page or the helper changes. We found no place to undo it.
 - People you share the tracker with may be able to change its links. Check the address before you start.
