@@ -202,11 +202,19 @@ describe("get", () => {
 describe("an answer of the wrong form", () => {
   const COMPANY = { profile: { id: "oakline.example", name: "Oakline" }, legalNames: [], sponsorship: { trends: {} } };
   const EMPLOYER = { id: "us-6c9c431df6", name: "OAKLINE LLC", countries: ["US"], sponsorship: { trends: {} } };
-  /** A right answer at each path. */
+  const RANKED = {
+    country: "US",
+    role: "designer",
+    year: 2025,
+    places: { "US-TX": [{ id: EMPLOYER.id, name: EMPLOYER.name, n: 5 }], "US-WA": [{ id: "oakline.example", name: "Oakline", n: 3 }] },
+  };
+  /** A right answer at each path. Of the last one the store knows only that it is an object. */
   const RIGHT: [string, unknown][] = [
     ["companies/oakline.example.json", COMPANY],
     ["employers/us/6c9.json", { [EMPLOYER.id]: EMPLOYER }],
+    ["reverse/us/designer.json", RANKED],
     ["helper.json", { version: "1.20.3" }],
+    ["report.json", { v: 1 }],
   ];
   const NO_OBJECTS = [[], [{ v: 1 }], "Sign in", "", 5, true, null];
 
@@ -276,6 +284,22 @@ describe("an answer of the wrong form", () => {
     ["that is not the key of its record", { "us-6c90000000": EMPLOYER }],
   ])("is neither given nor saved as a file of employers with an id %s", async (_, wrong) => {
     await isRefused((from) => from.get("employers/us/6c9.json"), wrong, listed(id, "us-6c90000000"));
+  });
+
+  const [FIRST] = RANKED.places["US-TX"];
+  it.each(
+    [
+      ...[{}, { error: "x" }, RANKED.places],
+      ...[undefined, null, "CA", "us", "", 5, ["US"]].map((country) => ({ ...RANKED, country })),
+      ...[undefined, null, "nurse", "Designer", "", 5, ["designer"]].map((role) => ({ ...RANKED, role })),
+      ...[undefined, ...NO_OBJECTS].map((places) => ({ ...RANKED, places })),
+      ...[
+        ...[null, {}, { 0: FIRST }, "x", "", 5],
+        ...[null, "x", {}, { ...FIRST, id: undefined }, { ...FIRST, name: 5 }, { ...FIRST, n: undefined }, { ...FIRST, n: "5" }].map((one) => [FIRST, one]),
+      ].map((list) => ({ ...RANKED, places: { ...RANKED.places, "US-WA": list } })),
+    ].map((wrong) => [wrong]),
+  )("is neither given nor saved as the ranked lists of another role or country, or when a place has no such list: %j", async (wrong) => {
+    await isRefused((from) => from.get("reverse/us/designer.json"), wrong, RANKED);
   });
 
   it.each(["", "1.0", "v1.0.0", "rm 1.0.0", "1.0.0-beta", "1.0.0\n", 1, ["1.0.0"], undefined].map((version) => [version]))(

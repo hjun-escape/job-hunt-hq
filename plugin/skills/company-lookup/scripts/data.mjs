@@ -82,6 +82,18 @@ function isPathOf(path, id) {
 const isRecordAt = (path, company, sponsorship) =>
   isCompany(company) && isPathOf(path, company.id) && isObject(sponsorship);
 
+/** Whether these are the ranked lists asked for at this path, each under its place. @param {string} path @param {any} data */
+function isRankingAt(path, data) {
+  const [, country, role] = path.split(/[/.]/);
+  const isRanked = (/** @type {any} */ one) => isCompany(one) && typeof one.n === "number";
+  return (
+    data.country === country.toUpperCase() &&
+    data.role === role &&
+    isObject(data.places) &&
+    Object.values(data.places).every((list) => Array.isArray(list) && list.every(isRanked))
+  );
+}
+
 /**
  * Whether this can be the content of a file. Only what the lookup reads and every such file holds counts, so a new field
  * is no reason to refuse one.
@@ -94,6 +106,7 @@ function isContentOf(path, data) {
   // The newest version of the helper for the Claude app, which reads this file with the same store.
   if (path === "helper.json") return isText(data.version) && /^\d+\.\d+\.\d+$/.test(data.version);
   if (path.startsWith("companies/")) return isRecordAt(path, data.profile, data.sponsorship);
+  if (path.startsWith("reverse/")) return isRankingAt(path, data);
   if (!path.startsWith("employers/")) return true;
   // Several employers under their ids. A file is made only when there is one.
   const employers = Object.entries(data);
