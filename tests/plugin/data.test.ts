@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readdirSync, readFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -199,13 +200,13 @@ describe("get", () => {
 });
 
 describe("an answer of the wrong form", () => {
-  const COMPANY = { profile: { id: "oakline.example", name: "Oakline" }, legalNames: [] };
-  const EMPLOYER = { id: "us-6c9c431df6", name: "OAKLINE LLC", countries: ["US"] };
+  const COMPANY = { profile: { id: "oakline.example", name: "Oakline" }, legalNames: [], sponsorship: { trends: {} } };
+  const EMPLOYER = { id: "us-6c9c431df6", name: "OAKLINE LLC", countries: ["US"], sponsorship: { trends: {} } };
   /** A right answer at each path. */
   const RIGHT: [string, unknown][] = [
     ["companies/oakline.example.json", COMPANY],
     ["employers/us/6c9.json", { [EMPLOYER.id]: EMPLOYER }],
-    ["helper.json", { v: 1 }],
+    ["helper.json", { version: "1.20.3" }],
   ];
   const NO_OBJECTS = [[], [{ v: 1 }], "Sign in", "", 5, true, null];
 
@@ -217,6 +218,8 @@ describe("an answer of the wrong form", () => {
     await expect(get(store(serve(right)))).resolves.toMatchObject({ data: right, savedAt: T0, stale: false });
     time = T0 + 25 * HOUR;
     await expect(get(store(serve(wrong)))).resolves.toMatchObject({ data: right, savedAt: T0, stale: true });
+    // It has not taken the place of the good copy, so the next one asks again here too.
+    await expect(get(store(serve(right)))).resolves.toMatchObject({ data: right, savedAt: time, stale: false });
     // A version of this store that believed everything has saved such an answer.
     const [saved] = await files(dir);
     await writeFile(saved, JSON.stringify({ savedAt: time, data: wrong }));
@@ -231,36 +234,82 @@ describe("an answer of the wrong form", () => {
     }
   });
 
-  const NO_COMPANIES = [{}, { error: "x" }, { profile: null }, { profile: {} }, { profile: { id: "oakline.example" } }];
-  const WRONG_NAMES = [{ name: "Oakline" }, { id: 5, name: "Oakline" }, { id: "oakline.example", name: ["Oakline"] }];
-  it.each([...NO_COMPANIES, ...WRONG_NAMES.map((profile) => ({ profile })), COMPANY.profile].map((wrong) => [wrong]))(
-    "is neither given nor saved as a company without an id and a name: %j",
-    async (wrong) => {
-      await isRefused((from) => from.get("companies/oakline.example.json"), wrong, COMPANY);
+  const NO_SPONSORSHIPS = [undefined, null, [], "x", 5];
+  it.each(
+    [
+      ...[{}, { error: "x" }, COMPANY.profile, { sponsorship: COMPANY.sponsorship }],
+      ...[null, {}, { id: "oakline.example" }, { name: "Oakline" }].map((profile) => ({ ...COMPANY, profile })),
+      ...[{ id: 5 }, { name: ["Oakline"] }].map((part) => ({ ...COMPANY, profile: { ...COMPANY.profile, ...part } })),
+      ...NO_SPONSORSHIPS.map((sponsorship) => ({ ...COMPANY, sponsorship })),
+    ].map((wrong) => [wrong]),
+  )("is neither given nor saved as a company without an id, a name and its sponsorship: %j", async (wrong) => {
+    await isRefused((from) => from.get("companies/oakline.example.json"), wrong, COMPANY);
+  });
+
+  it.each(["fernway.example", "Oakline.example", "oakline.example.json", "us-6c9c431df6", "..", ""])(
+    "is neither given nor saved when it is the file of another company: %j",
+    async (id) => {
+      await isRefused((from) => from.get("companies/oakline.example.json"), { ...COMPANY, profile: { id, name: "Fernway" } }, COMPANY);
     },
   );
 
   const { id } = EMPLOYER;
-  it.each([
-    [{}],
-    [{ error: "x" }],
-    [{ [id]: null }],
-    [{ [id]: {} }],
-    [{ [id]: { id } }],
-    [{ [id]: { id, name: 5 } }],
-    [{ [id]: { name: "OAKLINE LLC" } }],
-    [{ [id]: EMPLOYER, "us-6c90000000": "x" }],
-    [EMPLOYER],
-  ])("is neither given nor saved as a file of employers when one has no id and name, or none is there: %j", async (wrong) => {
+  it.each(
+    [
+      ...[{}, { error: "x" }, EMPLOYER, { [id]: EMPLOYER, "us-6c90000000": "x" }],
+      ...[null, {}, { id }].map((employer) => ({ [id]: employer })),
+      ...[{ id: undefined }, { name: undefined }, { name: 5 }].map((part) => ({ [id]: { ...EMPLOYER, ...part } })),
+      ...NO_SPONSORSHIPS.map((sponsorship) => ({ [id]: { ...EMPLOYER, sponsorship } })),
+    ].map((wrong) => [wrong]),
+  )("is neither given nor saved as a file of employers when one has no id, name and sponsorship, or none is there: %j", async (wrong) => {
     await isRefused((from) => from.get("employers/us/6c9.json"), wrong, { [id]: EMPLOYER });
   });
 
-  it.each([...NO_OBJECTS, {}, { v: 1 }, { schemaVersion: "1" }, { schemaVersion: null }, { schemaVersion: [1] }].map((wrong) => [wrong]))(
-    "is neither given nor saved as meta.json when it does not say its version: %j",
-    async (wrong) => {
-      await isRefused((from) => from.meta(), wrong, { schemaVersion: 1 });
+  /** The records under their own ids. */
+  const listed = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { ...EMPLOYER, id }]));
+  it.each([
+    ["of another file", listed("us-6c8c431df6")],
+    ["of another country", listed("ca-6c9c431df6")],
+    ["of a company", listed("oakline.example")],
+    ["of no known form", listed("us-6c9")],
+    ["of another file beside a right one", listed(id, "us-6c8c431df6")],
+    ["that is not the key of its record", { "us-6c90000000": EMPLOYER }],
+  ])("is neither given nor saved as a file of employers with an id %s", async (_, wrong) => {
+    await isRefused((from) => from.get("employers/us/6c9.json"), wrong, listed(id, "us-6c90000000"));
+  });
+
+  it.each(["", "1.0", "v1.0.0", "rm 1.0.0", "1.0.0-beta", "1.0.0\n", 1, ["1.0.0"], undefined].map((version) => [version]))(
+    "is neither given nor saved as helper.json when its version is not three numbers: %j",
+    async (version) => {
+      await isRefused((from) => from.get("helper.json"), { version }, { version: "1.20.3" });
     },
   );
+
+  const META = {
+    schemaVersion: 1,
+    caveats: { general: "a", lca: "b", perm: "c", lmia: "d" },
+    roles: { designer: "Designer" },
+    places: { "US-TX": "Texas" },
+    years: { lca: { complete: [2025, 2026] }, perm: { complete: [2026] }, lmia: { complete: [2025], partial: { year: 2026, through: 2 } } },
+  };
+  const { caveats, years } = META;
+  const PROGRAMS = ["lca", "perm", "lmia"];
+  const NO_TEXTS = [undefined, null, [], "x", { designer: 5 }, { designer: null }];
+  it.each(
+    [
+      ...[...NO_OBJECTS, {}, { v: 1 }, ...["1", null, [1], undefined].map((schemaVersion) => ({ ...META, schemaVersion }))],
+      ...[{ schemaVersion: 1 }, ...NO_OBJECTS.map((caveats) => ({ ...META, caveats }))],
+      ...["general", ...PROGRAMS].flatMap((name) => [undefined, 5].map((text) => ({ ...META, caveats: { ...caveats, [name]: text } }))),
+      ...NO_TEXTS.flatMap((texts) => [{ ...META, roles: texts }, { ...META, places: texts }]),
+      ...[undefined, null, {}].map((years) => ({ ...META, years })),
+      ...PROGRAMS.map((name) => ({ ...META, years: { ...years, [name]: undefined } })),
+      ...PROGRAMS.flatMap((name) =>
+        [undefined, [], 2026, ["2026"], [2025, null]].map((complete) => ({ ...META, years: { ...years, [name]: { complete } } })),
+      ),
+    ].map((wrong) => [wrong]),
+  )("is neither given nor saved as meta.json when it has not what every lookup reads: %j", async (wrong) => {
+    await isRefused((from) => from.meta(), wrong, META);
+  });
 
   const LISTED = entry("us-6c9c431df6");
   /** The entry with one part changed, or taken out. */
@@ -295,10 +344,37 @@ describe("an answer of the wrong form", () => {
   });
 });
 
+describe("a right answer", () => {
+  const sample = (name: string) => JSON.parse(readFileSync(new URL(`./samples/${name}`, import.meta.url), "utf8"));
+  /** The path of each sample on the site. The one with several employers holds a part of several files. */
+  const PATHS: Record<string, string | null> = {
+    "citadel.json": null,
+    "cohere.json": "companies/cohere.com.json",
+    "databricks.json": "companies/databricks.com.json",
+    "index.json": "index/D.json",
+    "meta.json": "meta.json",
+    "swe-ca.json": "reverse/ca/software-engineer.json",
+    "swe-us.json": "reverse/us/software-engineer.json",
+  };
+
+  it("is taken: every sample from the real site", async () => {
+    expect(readdirSync(new URL("./samples/", import.meta.url)).sort()).toEqual(Object.keys(PATHS));
+    const published = Object.entries(PATHS).flatMap(([name, path]): [string, unknown][] =>
+      path ? [[path, sample(name)]] : Object.entries(sample(name)).map(([id, employer]) => [pathFor(id), { [id]: employer }]),
+    );
+    expect(published).toHaveLength(9);
+    for (const [path, right] of published) {
+      const from = store(serve(right));
+      const file = { data: right, url: BASE + path, savedAt: T0, stale: false };
+      await expect(path === "meta.json" ? from.meta() : from.get(path), path).resolves.toEqual(file);
+    }
+  });
+});
+
 describe("meta", () => {
-  it("gives meta.json as get does, also one of a newer form", async () => {
-    const fetch = serve({ schemaVersion: 2 });
-    const file = { data: { schemaVersion: 2 }, url: `${BASE}meta.json`, savedAt: T0, stale: false };
+  it.each([[2], [0], [1.5]])("gives meta.json as get does, also one of another form with nothing else that we know: %j", async (schemaVersion) => {
+    const fetch = serve({ schemaVersion });
+    const file = { data: { schemaVersion }, url: `${BASE}meta.json`, savedAt: T0, stale: false };
     await expect(store(fetch).meta()).resolves.toEqual(file);
     await expect(store(offline()).meta()).resolves.toEqual(file);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${BASE}meta.json`]);
@@ -460,7 +536,7 @@ describe("a caller who gives up", () => {
   });
 
   it("while a file is asked for gets no old copy of it", async () => {
-    await store(serve({ v: 1 })).get("helper.json");
+    await store(serve({ version: "1.20.3" })).get("helper.json");
     time = T0 + 25 * HOUR;
     const caller = new AbortController();
     const fetch = async () => {

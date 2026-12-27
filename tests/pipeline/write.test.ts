@@ -23,6 +23,7 @@ import {
 } from "../../pipeline/schema/published";
 import type { SourceFile } from "../../pipeline/sources";
 import type { CaApproval, UsFiling } from "../../pipeline/types";
+import { createStore } from "../../plugin/skills/company-lookup/scripts/data.mjs";
 
 // Lets a test make one chosen rename inside writeSite fail, to exercise the rollback.
 const renameHook = vi.hoisted(() => ({ fail: null as null | ((from: string, to: string) => boolean) }));
@@ -615,6 +616,16 @@ describe("decision 7: JSON format, file list and determinism", () => {
       const buf = readFileSync(path.join(out, w.path));
       expect(w.bytes).toBe(buf.length);
       expect(w.gzipBytes).toBe(gzipSync(buf, { level: 9 }).length);
+    }
+  });
+  it("writes no file that the company lookup would refuse", async () => {
+    const baseUrl = "https://data.test/v1/";
+    const fetch = async (url: string) => new Response(file(`data/v1/${url.slice(baseUrl.length)}`));
+    const store = createStore({ baseUrl, dir: tempDir(), fetch, now: () => 0 });
+    for (const rel of jsonFiles()) {
+      const name = rel.slice("data/v1/".length);
+      const read = name === "meta.json" ? store.meta() : store.get(name);
+      await expect(read, rel).resolves.toMatchObject({ data: readJson(rel), stale: false });
     }
   });
   it("produces byte-identical trees from the same model", async () => {

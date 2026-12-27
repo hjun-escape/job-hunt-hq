@@ -191,9 +191,7 @@ export function createCompany({ lookup, data, web, now, dir }) {
       const nobody = async () => Response.error(); // A site that does not answer: only a saved copy counts.
       try {
         const { data: file, savedAt } = await store(usedFolder, nobody).get("helper.json");
-        const version = file?.version;
-        if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) return undefined;
-        return { version, readAt: new Date(savedAt).toISOString() };
+        return { version: file.version, readAt: new Date(savedAt).toISOString() };
       } catch (error) {
         noteFaultIn(error, note);
         return undefined;

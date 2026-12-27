@@ -22,6 +22,7 @@ const analyst = read("samples/greenhouse-job.json");
 const engineer = read("samples/lever-job.json");
 const secondEngineer = { ...engineer, id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" };
 const employers = read("../plugin/samples/index.json");
+const { "us-6c9c431df6": citadel } = read("../plugin/samples/citadel.json");
 
 const ANSWERS = new Map([
   [GREENHOUSE, { jobs: [analyst], meta: { total: 1 } }],
@@ -32,7 +33,7 @@ const ANSWERS = new Map([
   ...[engineer, secondEngineer].map((job) => [`${LEVER}/${job.id}`, job]),
   [`${DATASET}meta.json`, read("../plugin/samples/meta.json")],
   [`${DATASET}companies/databricks.com.json`, read("../plugin/samples/databricks.json")],
-  [`${DATASET}employers/us/6c9.json`, read("../plugin/samples/citadel.json")],
+  [`${DATASET}employers/us/6c9.json`, { [citadel.id]: citadel }],
   [`${DATASET}helper.json`, { version: "0.2.0" }],
   ...[..."0ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((letter) => [
     `${DATASET}index/${letter}.json`,

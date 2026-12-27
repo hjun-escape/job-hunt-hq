@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 const FRESH_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 20_000;
 const INDEX_SHARDS = ["0", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const PROGRAMS = ["lca", "perm", "lmia"];
 const EMPLOYER_ID = /^(us|ca)-[0-9a-f]{10}$/;
 const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
 
@@ -49,6 +50,10 @@ export function pathFor(id) {
 const isText = (/** @type {unknown} */ value) => typeof value === "string";
 const isTexts = (/** @type {unknown} */ value) => Array.isArray(value) && value.every(isText);
 const isObject = (/** @type {unknown} */ value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether it holds a text under each of its keys. @param {any} value */
+const isLabels = (value) => isObject(value) && Object.values(value).every(isText);
+/** @param {any} value */
+const isYears = (value) => Array.isArray(value) && value.length > 0 && value.every((year) => typeof year === "number");
 /** No record is without these two. @param {any} data */
 const isCompany = (data) => isText(data?.id) && isText(data?.name);
 /** Whether it holds what a search reads of an entry of the index. @param {any} data */
@@ -59,24 +64,57 @@ const isListed = (data) =>
   (data.also === undefined || isTexts(data.also)) &&
   (data.p === undefined || isText(data.p));
 
+/** Whether the file at this path is the one that describes the id. @param {string} path @param {string} id */
+function isPathOf(path, id) {
+  try {
+    return pathFor(id) === path;
+  } catch {
+    return false; // It is no id at all.
+  }
+}
+
 /**
- * Whether this can be the content of a file. Only what every such file holds counts, so a new field is no reason to
- * refuse one.
+ * Whether the lookup can use a record, and has asked for it at this path.
+ * @param {string} path
+ * @param {any} company holds its id and its name
+ * @param {unknown} sponsorship
+ */
+const isRecordAt = (path, company, sponsorship) =>
+  isCompany(company) && isPathOf(path, company.id) && isObject(sponsorship);
+
+/**
+ * Whether this can be the content of a file. Only what the lookup reads and every such file holds counts, so a new field
+ * is no reason to refuse one.
  * @param {string} path
  * @param {any} data
  */
 function isContentOf(path, data) {
   if (path.startsWith("index/")) return Array.isArray(data) && data.every(isListed);
   if (!isObject(data)) return false;
-  if (path.startsWith("companies/")) return isCompany(data.profile);
+  // The newest version of the helper for the Claude app, which reads this file with the same store.
+  if (path === "helper.json") return isText(data.version) && /^\d+\.\d+\.\d+$/.test(data.version);
+  if (path.startsWith("companies/")) return isRecordAt(path, data.profile, data.sponsorship);
   if (!path.startsWith("employers/")) return true;
   // Several employers under their ids. A file is made only when there is one.
-  const employers = Object.values(data);
-  return employers.length > 0 && employers.every(isCompany);
+  const employers = Object.entries(data);
+  return employers.length > 0 && employers.every(([id, one]) => id === one?.id && isRecordAt(path, one, one.sponsorship));
 }
 
-/** Without its version nobody could tell a new form of meta.json from a wrong answer. @param {any} data */
-const isMeta = (data) => typeof data?.schemaVersion === "number";
+/**
+ * Whether this can be meta.json, which every lookup reads. Without its version nobody could tell a new form from a wrong
+ * answer. With another one than ours it is a new form, and nothing more is known of it.
+ * @param {any} data
+ */
+function isMeta(data) {
+  if (typeof data?.schemaVersion !== "number") return false;
+  if (data.schemaVersion !== 1) return true;
+  return (
+    ["general", ...PROGRAMS].every((name) => isText(data.caveats?.[name])) &&
+    isLabels(data.roles) &&
+    isLabels(data.places) &&
+    PROGRAMS.every((program) => isYears(data.years?.[program]?.complete))
+  );
+}
 
 /** Where copies are kept. The temporary folder can be shared, so each user gets their own. */
 export function defaultDir() {

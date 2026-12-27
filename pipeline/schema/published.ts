@@ -141,7 +141,7 @@ export const Report = z.object({
 });
 export type Report = z.infer<typeof Report>;
 
-/** The newest released version of the helper. A helper takes no other form: see `newest` in helper/company.mjs. */
+/** The newest released version of the helper. A helper takes no other form: see `isContentOf` in the lookup's data.mjs. */
 export const HelperFile = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) });
 export type HelperFile = z.infer<typeof HelperFile>;
 

@@ -392,14 +392,19 @@ describe("both", () => {
     }
   });
 
-  it("keep the good copy when an answer has not the form of its file", async () => {
+  it.each<[string, Files]>([
+    ["has not the form of its file", { "companies/databricks.com.json": { error: "x" }, "index/D.json": [{ error: "x" }] }],
+    ["has only the version of the data", { "meta.json": { schemaVersion: 1 } }],
+    ["is the file of another company", { "companies/databricks.com.json": sample("cohere.json"), "index/D.json": null }],
+  ])("keep the good copy when an answer %s", async (_, wrong) => {
     const dir = join(tmp, "one");
     await says(companyWith({}, { dir }));
-    clock += 48 * HOUR;
-    const wrong = { "companies/databricks.com.json": { error: "x" }, "index/D.json": [{ error: "x" }] };
-    const old = [{ outcome: "found", stale: true }, { outcome: "found", stale: true }];
+    clock += 25 * HOUR;
+    const old = [{ outcome: "found", stale: true }, { outcome: "found", stale: true, company: { id: "databricks.com" } }];
     expect(await says(companyWith(wrong, { dir }))).toMatchObject(old);
     expect(await says(companyWith(REFUSED_CONNECTIONS, { dir }))).toMatchObject(old);
+    // The next ones ask again, on the same day.
+    expect(await says(companyWith({}, { dir }))).toMatchObject([{ outcome: "found", stale: false }, { outcome: "found", stale: false }]);
     expect(await says(companyWith(wrong))).toEqual([unsure("no-answer"), unsure("no-answer")]);
   });
 
@@ -563,8 +568,9 @@ describe("a fault of the helper itself", () => {
     expect(logged).toEqual([expect.stringMatching(/^company failed: RangeError at /)]);
   });
 
-  it("is what a data file reads as that has the right form and lacks its parts", async () => {
-    await expect(companyWith({ "meta.json": { schemaVersion: 1 } }).byName("databricks")).rejects.toThrow(TypeError);
+  it("is what a data file reads as that has the right form and is wrong further inside", async () => {
+    const wrong = { ...sample("databricks.json"), sponsorship: { lca: "x", trends: {} } };
+    await expect(companyWith({ "companies/databricks.com.json": wrong }).byId("databricks.com")).rejects.toThrow(TypeError);
   });
 
   it("is not what a broken connection or a caller who gave up is, with old copies and without", async () => {
@@ -672,7 +678,21 @@ describe("the newest version", () => {
     expect(await company.newest()).toBeUndefined();
   });
 
-  it.each([[404], [500], [null]])("is asked for at most once an hour when the answer is %j", async (answer) => {
+  it("is still known when the site later answers with something else", async () => {
+    const dir = join(tmp, "one");
+    await companyWith({}, { dir }).refreshNewest();
+    const newest = { version: "0.2.0", readAt: new Date(clock).toISOString() };
+    clock += 25 * HOUR;
+    const next = companyWith({ "helper.json": { version: "1.0" } }, { dir });
+    await next.refreshNewest();
+    expect(await next.newest()).toEqual(newest);
+    // The next helper asks again, on the same day.
+    const third = companyWith({ "helper.json": { version: "0.3.0" } }, { dir });
+    await third.refreshNewest();
+    expect(await third.newest()).toEqual({ version: "0.3.0", readAt: new Date(clock).toISOString() });
+  });
+
+  it.each([[404], [500], [null], [{ version: "1.0" }]])("is asked for at most once an hour when the answer is %j", async (answer) => {
     const company = companyWith({ "helper.json": answer });
     await Promise.all([company.refreshNewest(), company.refreshNewest()]);
     await company.refreshNewest();

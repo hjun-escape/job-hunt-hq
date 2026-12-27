@@ -265,7 +265,7 @@ describe("company", () => {
     const OUT_OF_STEP = /could not be checked.*If find gave an id, the saved copies are out of step.*[Tt]ry again/;
     const [{ id }] = (await ok("find", "citadel securities")).matches;
     const other = `${id.slice(0, 6)}0000000`;
-    files.set(`employers/us/${id.slice(3, 6)}.json`, { [other]: { id: other, name: "OAKLINE LLC" } });
+    files.set(`employers/us/${id.slice(3, 6)}.json`, { [other]: { id: other, name: "OAKLINE LLC", sponsorship: { trends: {} } } });
     expect((await ok("find", "citadel securities")).matches[0].id).toBe(id);
 
     const { code, out } = await lookup(["company", id]);
@@ -773,7 +773,7 @@ describe("mistakes in the command", () => {
 
 describe("when the data cannot be read", () => {
   it("asks for a plugin update when the format has changed", async () => {
-    files.set("meta.json", { ...META, schemaVersion: 2 });
+    files.set("meta.json", { schemaVersion: 2 }); // Nothing else of it is known.
     const { code, out } = await lookup(["find", "databricks"]);
     expect(code).toBe(1);
     expect(out.error).toBe("update-plugin");
