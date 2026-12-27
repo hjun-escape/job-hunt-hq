@@ -92,7 +92,6 @@ describe("a name", () => {
       candidates: [{ id: "databricks.com", name: expect.any(String), also: [], countries: ["CA", "US"], match: "exact" }],
       more: 0,
       builtAt: META.builtAt,
-      savedAt: new Date(clock).toISOString(),
       stale: false,
       sources: [`${DATASET}meta.json`, `${DATASET}index/D.json`],
     });
@@ -112,7 +111,6 @@ describe("a name", () => {
       outcome: "none",
       note: expect.stringContaining("does not mean"),
       builtAt: META.builtAt,
-      savedAt: expect.any(String),
       stale: false,
       sources: [`${DATASET}meta.json`],
     });
@@ -328,7 +326,6 @@ describe("an id", () => {
       payNote: expect.stringContaining("made yearly"),
       years: META.years,
       builtAt: META.builtAt,
-      savedAt: new Date(clock).toISOString(),
       stale: false,
       sources: [`${DATASET}meta.json`, `${DATASET}companies/databricks.com.json`],
     });
@@ -411,12 +408,27 @@ describe("both", () => {
     expect(await says(companyWith({ "meta.json": { ...META, schemaVersion: 2 } }))).toEqual([tooOld, tooOld]);
   });
 
-  it("say that an old copy is old", async () => {
+  it("say that an old copy is old, and when it was saved", async () => {
     const dir = join(tmp, "one");
-    const before = await companyWith({}, { dir }).byId("databricks.com");
+    const savedAt = new Date(clock).toISOString();
+    const before = await says(companyWith({}, { dir }));
     clock += 48 * HOUR;
-    const after = await companyWith(REFUSED_CONNECTIONS, { dir }).byId("databricks.com");
-    expect(after).toEqual({ ...before, stale: true });
+    const after = await says(companyWith(REFUSED_CONNECTIONS, { dir }));
+    expect(after).toEqual(before.map((found) => ({ ...found, stale: true, savedAt })));
+  });
+
+  it("do not say when they were asked before, because any page can ask", async () => {
+    const dir = join(tmp, "one");
+    await says(companyWith({}, { dir }));
+    // As after some hours of use: meta.json was read anew, and the file of the employer was not.
+    clock += 20 * HOUR;
+    const [folder] = readdirSync(dir);
+    rmSync(join(dir, folder, "meta.json"));
+    requests = [];
+    const later = await says(companyWith({}, { dir }));
+    expect(requests).toEqual([`${DATASET}meta.json`]); // The rest are copies.
+    expect(later).toEqual(await says(companyWith()));
+    expect(JSON.stringify(later)).not.toContain("savedAt");
   });
 
   it("touch no folder before the first lookup", async () => {

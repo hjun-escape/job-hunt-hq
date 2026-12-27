@@ -85,7 +85,9 @@ export function createCompany({ lookup, data, web, now, dir }) {
       const options = { baseUrl: DATASET, fetch, dir: folder(), now, signal };
       const found = await lookup.answer({ command, words: [word] }, options);
       const { builtAt, savedAt, stale, sources } = found;
-      return { ...read(found), builtAt, savedAt, stale, sources };
+      // The time of a copy that is not old says nothing of the data. But any page that asks could read from it when the
+      // person looked up this employer.
+      return { ...read(found), builtAt, ...(stale && { savedAt }), stale, sources };
     } catch (error) {
       signal?.throwIfAborted();
       return whyNot(error);

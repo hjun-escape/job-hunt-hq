@@ -329,7 +329,7 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(await helper.call("company", { id: "us-6c9c431df6" })).toMatchObject({ outcome: "found" });
     const status = await helper.call("status");
     expect(status).toMatchObject({ newest: { version: "0.2.0" } });
-    for (const time of [checked.checkedAt, found.savedAt, status.newest.readAt]) {
+    for (const time of [checked.checkedAt, status.newest.readAt]) {
       expect(Date.parse(time), time).toBeGreaterThanOrEqual(before);
       expect(Date.parse(time), time).toBeLessThanOrEqual(Date.now());
     }
@@ -479,6 +479,9 @@ describe("the files of the helper", () => {
     const lists = [`up to ${MOST_LINKS} job links`, `up to ${MOST_BOARDS} company job boards`];
     const facts = [
       "It runs with the same access to your computer as you have. Claude does not fence it in.",
+      // The test had made-up jobs, and no lookup was part of it.
+      "A test version answered a private test page that was open beside a Code session.",
+      "Such a page can also find out whether you looked up an employer, and sometimes when.",
       "**`not-listed`**: the job is not on the company's public list. It is probably closed. But an Ashby job that is shared only by its link can read so while it is still open.",
       "With the first lookup the helper makes a folder for copies of our public data: `/tmp/job-hunt-hq-` and your user number.",
       "The helper saves nothing else: no links, no posts and nothing from your tracker.",
