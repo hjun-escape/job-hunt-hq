@@ -307,7 +307,7 @@ The sources disagreed on the base of this design, so a throwaway test came befor
 | Does a switch reach the helper without a restart of the app? | Yes. The app starts the helper anew when a setting changes. Four seconds later `status` named the board as off. | Nothing to add. |
 | Does it work without a session beside the page? | The page was moved away from the session while it was open, and every lookup went on working. A page that was opened without a session was not tried. | The install text says both. |
 | Where are the copies of public data? | In `/tmp/job-hunt-hq-<user number>`, made with the first lookup of an employer, for this user only. | The steps for removing them name the right folder. |
-| Can a person remove it with the written steps alone? | Yes. The app removed the extension with its settings and ended the program at once, without a restart, and the one line in the Terminal removed the copies. Nothing else was found. | The steps stay as they are. |
+| Can a person remove it with the written steps alone? | Yes. The app removed the extension with its settings and ended the program at once, without a restart, and the one line in the Terminal removed the copies. What stays is the app's own log, which says when the helper started and stopped. No lookup stood in it. | The steps stay as they are. |
 
 **Not tried,** and written here as the worse case:
 
