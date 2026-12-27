@@ -1,5 +1,7 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { getEventListeners } from "node:events";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,6 +228,24 @@ describe("a caller who gives up", () => {
     await expect(asked).rejects.toBe(caller.signal.reason);
   }, 15_000);
 
+  it("stops the search between two files of the index, also when all copies are on the disk", async () => {
+    const dir = join(tmp, "one");
+    await companyWith({}, { dir }).byName("databricks");
+    requests = [];
+    const caller = new AbortController();
+    const reason = new Error("enough");
+    // The store looks at the clock once for each copy: that of meta.json, and those of the 27 files.
+    let looks = 0;
+    const counting = () => {
+      if (++looks === 5) caller.abort(reason);
+      return clock;
+    };
+    const asked = companyWith({}, { dir, now: counting }).byName("databricks", caller.signal);
+    await expect(asked).rejects.toBe(reason);
+    expect(looks).toBeLessThan(10);
+    expect(requests).toEqual([]);
+  });
+
   it.each(ways)("before the start causes no request for %s", async (_, ask) => {
     const signal = AbortSignal.abort();
     await expect(ask(companyWith(), signal)).rejects.toBe(signal.reason);
@@ -241,7 +261,64 @@ describe("a caller who gives up", () => {
   }, 15_000);
 });
 
+describe("the time limit of a request", () => {
+  // Node holds the sources of AbortSignal.any weakly. Where it cleans away a limit that nobody holds, that never rings.
+  it.each([["alone", undefined], ["beside the caller's signal", new AbortController().signal]])("is held until it is over, %s", async (_, signal) => {
+    const limits = limitsOf(20_000);
+    const asked = companyWith({}, { web: never }).byId("databricks.com", signal);
+    await vi.waitFor(() => expect(limits).toHaveLength(1), 10_000);
+    expect(getEventListeners(limits[0].signal, "abort").length).toBeGreaterThan(0);
+    if (signal) expect(getEventListeners(signal, "abort")).toEqual([]);
+    limits[0].abort(new DOMException("x", "TimeoutError"));
+    expect(await asked).toEqual(unsure("no-answer"));
+  }, 15_000);
+
+  it("ends it also after memory was cleaned", () => {
+    const at = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
+    const program = `
+      import { createCompany } from ${at("../../helper/company.mjs")};
+      import * as data from ${at("../../plugin/skills/company-lookup/scripts/data.mjs")};
+      import * as lookup from ${at("../../plugin/skills/company-lookup/scripts/lookup.mjs")};
+      // The 20 seconds of a request, in half a second.
+      const real = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (ms) => real(ms === 20_000 ? 500 : ms);
+      let isAsked;
+      const underWay = new Promise((resolve) => (isAsked = resolve));
+      const web = (_, { signal }) => new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+        isAsked();
+      });
+      const caller = new AbortController();
+      const company = createCompany({ lookup, data, web, now: Date.now, dir: ${JSON.stringify(join(tmp, "one"))} });
+      const asked = company.byId("databricks.com", caller.signal);
+      await underWay;
+      for (let i = 0; i < 5; i++) {
+        await new Promise(setImmediate);
+        gc();
+      }
+      const late = new Promise((resolve) => setTimeout(resolve, 10_000, "still waiting"));
+      console.log(JSON.stringify(await Promise.race([asked, late])), caller.signal.aborted);
+      process.exit();
+    `;
+    const args = ["--expose-gc", "--input-type=module", "--eval", program];
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: `${JSON.stringify(unsure("no-answer"))} false\n`, stderr: "" });
+  }, 30_000);
+});
+
 describe("an id", () => {
+  it("is answered while a name hangs", async () => {
+    const answers = webWith({});
+    const web: Web = (url, init) => (url.includes("/index/") ? (requests.push(url), never(url, init)) : answers(url, init));
+    const company = companyWith({}, { web });
+    const caller = new AbortController();
+    const hanging = company.byName("databricks", caller.signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(28), 10_000);
+    expect(await company.byId("databricks.com")).toMatchObject({ outcome: "found", company: { id: "databricks.com" } });
+    caller.abort();
+    await expect(hanging).rejects.toBe(caller.signal.reason);
+  }, 15_000);
+
   it("gives one record with its caveats, sources and date", async () => {
     const { company, ...found } = await companyWith().byId("databricks.com");
     expect(company).toMatchObject({ id: "databricks.com", programs: { lca: { latestComplete: { year: 2026 } } } });
@@ -299,6 +376,34 @@ describe("both", () => {
     expect(await says(companyWith({}, { dir }))).toMatchObject([{ outcome: "found", stale: false }, { outcome: "found", stale: false }]);
     clock += 48 * HOUR;
     expect(await says(companyWith({ "meta.json": [] }, { dir }))).toMatchObject([{ outcome: "found", stale: true }, { outcome: "found", stale: true }]);
+  });
+
+  it("are not kept from the data for a day by a saved copy that cannot be used", async () => {
+    const entry = { id: "databricks.com", name: "Databricks", c: ["US"], h: 5 };
+    for (const [path, wrongs] of [
+      ["companies/databricks.com.json", [{}, { error: "x" }]],
+      ["index/D.json", [[null], [{}], [entry, {}]]],
+    ] as [string, unknown[]][]) {
+      for (const wrong of wrongs) {
+        const dir = mkdtempSync(join(tmp, "copies-"));
+        await says(companyWith({}, { dir }));
+        const [folder] = readdirSync(dir);
+        writeFileSync(join(dir, folder, path), JSON.stringify({ savedAt: clock, data: wrong }));
+        const found = [{ outcome: "found", stale: false }, { outcome: "found", stale: false }];
+        expect(await says(companyWith({}, { dir }))).toMatchObject(found);
+      }
+    }
+  });
+
+  it("keep the good copy when an answer has not the form of its file", async () => {
+    const dir = join(tmp, "one");
+    await says(companyWith({}, { dir }));
+    clock += 48 * HOUR;
+    const wrong = { "companies/databricks.com.json": { error: "x" }, "index/D.json": [{ error: "x" }] };
+    const old = [{ outcome: "found", stale: true }, { outcome: "found", stale: true }];
+    expect(await says(companyWith(wrong, { dir }))).toMatchObject(old);
+    expect(await says(companyWith(REFUSED_CONNECTIONS, { dir }))).toMatchObject(old);
+    expect(await says(companyWith(wrong))).toEqual([unsure("no-answer"), unsure("no-answer")]);
   });
 
   it("say when the data has a new form", async () => {
@@ -564,6 +669,18 @@ describe("the newest version", () => {
     await expect(company.refreshNewest()).resolves.toBeUndefined();
     expect(requests).toHaveLength(2);
     expect(await company.newest()).toBeUndefined();
+  });
+
+  it("is looked for without a rejection when the clock throws, and that is noted", async () => {
+    const broken = new TypeError("x is not a function");
+    const now = () => {
+      throw broken;
+    };
+    const notes: unknown[] = [];
+    await expect(companyWith({}, { now }).refreshNewest((fault) => notes.push(fault))).resolves.toBeUndefined();
+    expect(notes).toEqual([broken]);
+    expect(requests).toEqual([]);
+    await expect(companyWith({}, { now }).refreshNewest()).resolves.toBeUndefined();
   });
 
   it("is asked for again after the clock was set back", async () => {

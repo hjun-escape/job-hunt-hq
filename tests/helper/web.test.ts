@@ -250,6 +250,43 @@ describe("the turns at a job board", () => {
     expect(calls).toHaveLength(3);
     expect(getEventListeners(signal, "abort")).toEqual([]);
   });
+
+  // Node holds the sources of AbortSignal.any weakly. Where it cleans away a limit that nobody holds, that never rings.
+  it.each([["alone", undefined], ["beside the caller's signal", new AbortController().signal]])("holds the time limit until it is over, %s", async (_, signal) => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+    try {
+      await web("https://hjun-escape.github.io/a", { signal, timeoutMs: 500 });
+    } finally {
+      timeout.mockRestore();
+    }
+    // The body is still to be read.
+    expect(getEventListeners(limit.signal, "abort").length).toBeGreaterThan(0);
+    if (signal) expect(getEventListeners(signal, "abort")).toEqual([]);
+    const reason = new DOMException("x", "TimeoutError");
+    limit.abort(reason);
+    expect(calls[0].init.signal!.reason).toBe(reason);
+  });
+
+  it("ends a request by its limit also after memory was cleaned", () => {
+    const program = `
+      import { createWeb } from ${JSON.stringify(new URL("../../helper/web.mjs", import.meta.url).href)};
+      const fetch = (_, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      const web = createWeb({ version: "0.1.0", now: () => performance.now(), fetch });
+      const caller = new AbortController();
+      const asked = web("https://hjun-escape.github.io/a", { signal: caller.signal, timeoutMs: 500 }).catch(({ name }) => name);
+      for (let i = 0; i < 5; i++) {
+        await new Promise(setImmediate);
+        gc();
+      }
+      const late = new Promise((resolve) => setTimeout(resolve, 10_000, "still waiting"));
+      console.log(await Promise.race([asked, late]), caller.signal.aborted);
+      process.exit();
+    `;
+    const args = ["--expose-gc", "--input-type=module", "--eval", program];
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "TimeoutError false\n", stderr: "" });
+  }, 30_000);
 });
 
 describe("the wait that the helper brings itself", () => {

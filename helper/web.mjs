@@ -49,7 +49,7 @@ export function createWeb({ fetch, version, now, wait = pause }) {
         method: "GET",
         redirect: "error",
         headers: { accept: "application/json", "user-agent": `job-hunt-hq-helper/${version}` },
-        signal: withLimit(signal, timeoutMs),
+        signal: timeoutMs === undefined ? signal : withLimit(signal, AbortSignal.timeout(timeoutMs)),
       });
     const inTurn = queues.get(host);
     if (inTurn) return inTurn(start, signal);
@@ -68,12 +68,18 @@ function allowed(url) {
   return address;
 }
 
-/** @param {AbortSignal} [signal] @param {number} [timeoutMs] */
-function withLimit(signal, timeoutMs) {
-  if (timeoutMs === undefined) return signal;
-  // Neither of the two keeps the program alive or leaves a listener on the caller's signal.
-  const timeout = AbortSignal.timeout(timeoutMs);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+/**
+ * A signal that ends with the caller's, and with the time limit at the latest.
+ * `AbortSignal.any` holds its sources weakly. Some versions of Node then clean a limit away that nobody else holds, and
+ * it never rings. So a listener holds it until it has rung, and with it the signal that waits for it. Neither keeps the
+ * program alive, and the caller's signal, which can live long, gets no listener.
+ * @param {AbortSignal | undefined} signal the caller's
+ * @param {AbortSignal} limit made by `AbortSignal.timeout`
+ */
+export function withLimit(signal, limit) {
+  const first = signal ? AbortSignal.any([signal, limit]) : limit;
+  limit.addEventListener("abort", () => first.aborted, { once: true });
+  return first;
 }
 
 /**

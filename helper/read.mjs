@@ -141,6 +141,8 @@ function placesOf(site, job, known = new Map()) {
     const country = startOfLine(said, LONGEST_COUNTRY) || null;
     const place = startOfPlace(name) || country;
     if (!place) continue;
+    // Also when what is left of it equals another place: then that one stands for both.
+    if (name ? name.length > LONGEST_LINE : said.length > LONGEST_COUNTRY) isCut = true;
     const key = `${place}\n${country ?? ""}`;
     if (found.has(key)) continue;
     if (!isRead || found.size === MOST_PLACES) {
@@ -148,7 +150,6 @@ function placesOf(site, job, known = new Map()) {
       break;
     }
     found.set(key, { place, country });
-    if (name ? name.length > LONGEST_LINE : said.length > LONGEST_COUNTRY) isCut = true;
   }
   const all = [...found.values()];
   return { places: all.map(({ place }) => place), countries: all.map(({ country }) => country), isCut };
@@ -623,6 +624,24 @@ const ENDS_DRAWING = new Set(
   ).split(" "),
 );
 
+/** Where one of these ends, a drawing in it that was never closed ends too, as in `<section><svg></section>`. */
+const BLOCKS = new Set(
+  (
+    "address article aside blockquote center dd details dir div dl dt fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 " +
+    "header hgroup li listing main menu nav ol pre section summary table ul"
+  ).split(" "),
+);
+
+/** The points of a list also end without an end tag: with the list, and where another one of these starts. */
+const POINTS = new Map([
+  ["li", new Set(["li"])],
+  ["dd", new Set(["dd", "dt"])],
+  ["dt", new Set(["dd", "dt"])],
+]);
+
+/** Within these, or behind them, a browser reads the tags of blocks in ways of their own. */
+const OWN_WAYS = new Set("applet button dialog marquee object plaintext search select textarea xmp".split(" "));
+
 /**
  * Follows which drawings, and which parts that are not drawn, are open at a place in the HTML, as a browser does. An
  * end tag also ends what is still open within its own part. Each part comes and goes once, and none is looked for that
@@ -630,23 +649,55 @@ const ENDS_DRAWING = new Set(
  */
 function createNesting() {
   /**
-   * `isPage` says that HTML stands in it and no part of a drawing. `drawing` is the name of the one that it belongs
-   * to: a math within an svg is a part of the svg.
-   * @type {{ name: string, isPage: boolean, isHidden: boolean, drawing: string }[]}
+   * What is open from the outermost drawing or template on. `isPage` says that HTML stands in it and no part of a
+   * drawing. `drawing` is the name of the one that it belongs to: a math within an svg is a part of the svg. `page`
+   * and `template` are where the innermost piece of page and the innermost template of the page stand here, or -1.
+   * @type {{ name: string, isPage: boolean, isHidden: boolean, drawing: string, page: number, template: number }[]}
    */
   const open = [];
-  /** How many of each name are open. @type {Map<string, number>} */
-  const counts = new Map();
+  /** Where in `open` those of each name stand. @type {Map<string, number[]>} */
+  const places = new Map();
+  /** The blocks around all that. What stands in a table, up to the next table, is left out. @type {string[]} */
+  const blocks = [];
   let hidden = 0;
+  /**
+   * Whether every tag so far stood where it should. A browser repairs all others by many rules, so from then on it is
+   * not sure what is open, and an end tag only ends what surely started under its name.
+   */
+  let isInOrder = true;
 
   const inPage = () => open.at(-1)?.isPage ?? true;
 
   function leave() {
     const part = open.pop();
-    if (!part) return "";
-    counts.set(part.name, (counts.get(part.name) ?? 0) - 1);
+    if (!part) return;
+    places.get(part.name)?.pop();
     if (part.isHidden) hidden--;
-    return part.name;
+  }
+
+  /** @param {number} at a place in `open` */
+  function leaveFrom(at) {
+    while (open.length > at) leave();
+  }
+
+  /** @param {string} name of a start tag */
+  function startBlock(name) {
+    const last = blocks.at(-1) ?? "";
+    if (last === "table" && name !== "table") return;
+    const ended = POINTS.get(name);
+    if (ended?.has(last)) blocks.pop();
+    else if (ended && (last === "div" || last === "address")) isInOrder = false;
+    if (/^h\d/.test(name) && /^h\d/.test(last)) isInOrder = false;
+    blocks.push(name);
+  }
+
+  /** @param {string} name of an end tag */
+  function endBlock(name) {
+    const last = blocks.at(-1) ?? "";
+    if (last === "table" && name !== "table") return;
+    if (name !== last && POINTS.has(last)) blocks.pop();
+    if (blocks.pop() === name) leaveFrom(0);
+    else isInOrder = false;
   }
 
   return {
@@ -661,19 +712,46 @@ function createNesting() {
 
     /** @param {string} name of a start tag that does not end itself */
     enter(name) {
-      const around = inPage() ? undefined : open.at(-1)?.drawing;
+      const last = open.at(-1);
+      const around = last?.isPage ? undefined : last?.drawing;
       const isTemplate = name === "template";
+      if (around === undefined && !isTemplate && !DRAWINGS.has(name)) {
+        if (OWN_WAYS.has(name)) isInOrder = false;
+        if (isInOrder && !open.length && BLOCKS.has(name)) startBlock(name);
+        return;
+      }
       const isHidden = isTemplate || (around !== undefined && NOT_DRAWN.has(name));
       const isPage = around === undefined ? isTemplate : PAGES_WITHIN[around].has(name);
-      if (!isHidden && !isPage && !DRAWINGS.has(name)) return;
-      open.push({ name, isPage, isHidden, drawing: around ?? name });
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      const at = open.length;
+      open.push({
+        name,
+        isPage,
+        isHidden,
+        drawing: around ?? name,
+        page: isPage ? at : (last?.page ?? -1),
+        template: isPage && isTemplate ? at : (last?.template ?? -1),
+      });
+      const same = places.get(name);
+      if (same) same.push(at);
+      else places.set(name, [at]);
       if (isHidden) hidden++;
     },
 
     /** @param {string} name of an end tag */
     end(name) {
-      if (counts.get(name)) while (leave() !== name);
+      const at = places.get(name)?.at(-1) ?? -1;
+      const { page, template } = open.at(-1) ?? { page: -1, template: -1 };
+      if (at < 0) {
+        if (isInOrder && page < 0 && BLOCKS.has(name)) endBlock(name);
+        return;
+      }
+      if (page > at && template !== at) {
+        // Within a template of the page, no end tag of another name ends what stands around it.
+        if (isInOrder && template > at) return;
+        isInOrder = false;
+        if (!open[at].isPage && !open[at].isHidden && !DRAWINGS.has(name)) return;
+      }
+      leaveFrom(at);
     },
   };
 }

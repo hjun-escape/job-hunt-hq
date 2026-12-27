@@ -46,14 +46,33 @@ export function pathFor(id) {
   throw new BadId(`Not an employer id or a domain: ${id}`);
 }
 
+const isText = (/** @type {unknown} */ value) => typeof value === "string";
+const isTexts = (/** @type {unknown} */ value) => Array.isArray(value) && value.every(isText);
+const isObject = (/** @type {unknown} */ value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** No record is without these two. @param {any} data */
+const isCompany = (data) => isText(data?.id) && isText(data?.name);
+/** Whether it holds what a search reads of an entry of the index. @param {any} data */
+const isListed = (data) =>
+  isCompany(data) &&
+  isTexts(data.c) &&
+  typeof data.h === "number" &&
+  (data.also === undefined || isTexts(data.also)) &&
+  (data.p === undefined || isText(data.p));
+
 /**
- * Whether this can be the content of a file: a list in the index, and an object everywhere else.
+ * Whether this can be the content of a file. Only what every such file holds counts, so a new field is no reason to
+ * refuse one.
  * @param {string} path
- * @param {unknown} data
+ * @param {any} data
  */
 function isContentOf(path, data) {
-  if (path.startsWith("index/")) return Array.isArray(data);
-  return typeof data === "object" && data !== null && !Array.isArray(data);
+  if (path.startsWith("index/")) return Array.isArray(data) && data.every(isListed);
+  if (!isObject(data)) return false;
+  if (path.startsWith("companies/")) return isCompany(data.profile);
+  if (!path.startsWith("employers/")) return true;
+  // Several employers under their ids. A file is made only when there is one.
+  const employers = Object.values(data);
+  return employers.length > 0 && employers.every(isCompany);
 }
 
 /** Without its version nobody could tell a new form of meta.json from a wrong answer. @param {any} data */
@@ -71,10 +90,11 @@ export function defaultDir() {
 }
 
 /**
- * @param {{ baseUrl: string, dir: string, fetch: Fetch, now: () => number }} options
- *   `baseUrl` ends with a slash. `now` and `savedAt` are in milliseconds since 1970.
+ * @param {{ baseUrl: string, dir: string, fetch: Fetch, now: () => number, signal?: AbortSignal }} options
+ *   `baseUrl` ends with a slash. `now` and `savedAt` are in milliseconds since 1970. With `signal` the caller gives up:
+ *   no other file is read then, and no old copy is given. A request under way is for `fetch` to stop.
  */
-export function createStore({ baseUrl, dir, fetch, now }) {
+export function createStore({ baseUrl, dir, fetch, now, signal }) {
   const root = resolve(dir);
   // Copies are kept apart by source, so a test server can never feed the real ones.
   const copies = join(root, createHash("sha256").update(baseUrl).digest("hex").slice(0, 12));
@@ -115,20 +135,33 @@ export function createStore({ baseUrl, dir, fetch, now }) {
     }
   }
 
-  /**
-   * The saved copy if it is under a day old, else a download, else the old copy marked stale. A content that is not
-   * accepted is never saved: it would be believed for a day.
-   * @param {string} path
-   * @param {(data: unknown) => boolean} [accept] whether the content is what this path should hold
-   */
-  async function load(path, accept = (data) => isContentOf(path, data)) {
-    const url = baseUrl + path;
-    const file = join(copies, path);
-    const saved = await readCopy(file);
-    const old = saved && accept(saved.data) ? saved : null;
-    const age = old ? now() - old.savedAt : NaN;
-    if (old && age >= 0 && age < FRESH_MS) return { data: old.data, url, savedAt: old.savedAt, stale: false };
+  /** @typedef {{ data: any, url: string, savedAt: number, stale: boolean }} Loaded */
+  /** Whether the content is what a path should hold. @typedef {(data: unknown) => boolean} Accept */
 
+  /**
+   * The saved copy of a file, if there is one that can be used. It is `stale` once it is a day old.
+   * @param {string} path
+   * @param {Accept} accept
+   * @returns {Promise<Loaded | null>}
+   */
+  async function copyOf(path, accept) {
+    signal?.throwIfAborted();
+    const saved = await readCopy(join(copies, path));
+    if (!saved || !accept(saved.data)) return null;
+    const age = now() - saved.savedAt;
+    return { data: saved.data, url: baseUrl + path, savedAt: saved.savedAt, stale: !(age >= 0 && age < FRESH_MS) };
+  }
+
+  /**
+   * A download, or else the old copy. A content that is not accepted is never saved: it would be believed for a day.
+   * @param {string} path
+   * @param {Accept} accept
+   * @param {Loaded | null} old
+   * @returns {Promise<Loaded>}
+   */
+  async function download(path, accept, old) {
+    signal?.throwIfAborted();
+    const url = baseUrl + path;
     const failure = `Could not download ${url}`;
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -137,13 +170,24 @@ export function createStore({ baseUrl, dir, fetch, now }) {
       const data = await response.json();
       if (!accept(data)) throw new Unavailable(failure);
       const savedAt = now();
-      await saveCopy(file, { savedAt, data });
+      await saveCopy(join(copies, path), { savedAt, data });
       return { data, url, savedAt, stale: false };
     } catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof NotFound) throw error;
-      if (old) return { data: old.data, url, savedAt: old.savedAt, stale: true };
+      if (old) return old;
       throw error instanceof Unavailable ? error : new Unavailable(failure, { cause: error });
     }
+  }
+
+  /**
+   * The saved copy if it is under a day old, else a download, else the old copy marked stale.
+   * @param {string} path
+   * @param {Accept} [accept]
+   */
+  async function load(path, accept = (data) => isContentOf(path, data)) {
+    const copy = await copyOf(path, accept);
+    return copy && !copy.stale ? copy : download(path, accept, copy);
   }
 
   return {
@@ -155,8 +199,15 @@ export function createStore({ baseUrl, dir, fetch, now }) {
 
     /** The whole name index. It throws rather than leave a file out, which would read as "no filings". */
     async index() {
+      const paths = INDEX_SHARDS.map((shard) => `index/${shard}.json`);
+      const accept = (/** @type {unknown} */ data) => isContentOf(paths[0], data);
+      // The copies one after the other, so that a caller who has given up is heard between two of them.
+      const copies = [];
+      for (const path of paths) copies.push(await copyOf(path, accept));
       // Every request is left to finish, so none is still writing when the caller gets the error.
-      const results = await Promise.allSettled(INDEX_SHARDS.map((shard) => load(`index/${shard}.json`)));
+      const results = await Promise.allSettled(
+        copies.map((copy, i) => (copy && !copy.stale ? copy : download(paths[i], accept, copy))),
+      );
       const files = results.map((result) => {
         if (result.status === "rejected") throw result.reason;
         return result.value;

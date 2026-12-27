@@ -36,8 +36,11 @@ const offline = () =>
 const shards = (bad: Record<string, () => Response> = {}) =>
   vi.fn(async (url: string) => {
     const name = url.slice(`${BASE}index/`.length, -".json".length);
-    return bad[name]?.() ?? json([{ id: name }]);
+    return bad[name]?.() ?? json([entry(name)]);
   });
+
+/** An entry of the index with all that the lookup reads of it. */
+const entry = (id: string) => ({ id, name: `Oakline ${id}`, c: ["US"], h: 5 });
 
 const store = (fetch: (url: string, init?: RequestInit) => Promise<Response>, at = dir, baseUrl = BASE) =>
   createStore({ baseUrl, dir: at, fetch, now: () => time });
@@ -196,7 +199,14 @@ describe("get", () => {
 });
 
 describe("an answer of the wrong form", () => {
-  const PATHS = ["companies/oakline.example.json", "employers/us/6c9.json", "helper.json"];
+  const COMPANY = { profile: { id: "oakline.example", name: "Oakline" }, legalNames: [] };
+  const EMPLOYER = { id: "us-6c9c431df6", name: "OAKLINE LLC", countries: ["US"] };
+  /** A right answer at each path. */
+  const RIGHT: [string, unknown][] = [
+    ["companies/oakline.example.json", COMPANY],
+    ["employers/us/6c9.json", { [EMPLOYER.id]: EMPLOYER }],
+    ["helper.json", { v: 1 }],
+  ];
   const NO_OBJECTS = [[], [{ v: 1 }], "Sign in", "", 5, true, null];
 
   /** What the store does with an answer that it must not believe, at a path whose right answer is `right`. */
@@ -214,11 +224,35 @@ describe("an answer of the wrong form", () => {
   }
 
   it.each(NO_OBJECTS.map((wrong) => [wrong]))("is neither given nor saved when it is no object: %j", async (wrong) => {
-    for (const path of PATHS) {
+    for (const [path, right] of RIGHT) {
       time = T0;
-      await isRefused((from) => from.get(path), wrong, { v: 1 });
+      await isRefused((from) => from.get(path), wrong, right);
       await rm(dir, { recursive: true });
     }
+  });
+
+  const NO_COMPANIES = [{}, { error: "x" }, { profile: null }, { profile: {} }, { profile: { id: "oakline.example" } }];
+  const WRONG_NAMES = [{ name: "Oakline" }, { id: 5, name: "Oakline" }, { id: "oakline.example", name: ["Oakline"] }];
+  it.each([...NO_COMPANIES, ...WRONG_NAMES.map((profile) => ({ profile })), COMPANY.profile].map((wrong) => [wrong]))(
+    "is neither given nor saved as a company without an id and a name: %j",
+    async (wrong) => {
+      await isRefused((from) => from.get("companies/oakline.example.json"), wrong, COMPANY);
+    },
+  );
+
+  const { id } = EMPLOYER;
+  it.each([
+    [{}],
+    [{ error: "x" }],
+    [{ [id]: null }],
+    [{ [id]: {} }],
+    [{ [id]: { id } }],
+    [{ [id]: { id, name: 5 } }],
+    [{ [id]: { name: "OAKLINE LLC" } }],
+    [{ [id]: EMPLOYER, "us-6c90000000": "x" }],
+    [EMPLOYER],
+  ])("is neither given nor saved as a file of employers when one has no id and name, or none is there: %j", async (wrong) => {
+    await isRefused((from) => from.get("employers/us/6c9.json"), wrong, { [id]: EMPLOYER });
   });
 
   it.each([...NO_OBJECTS, {}, { v: 1 }, { schemaVersion: "1" }, { schemaVersion: null }, { schemaVersion: [1] }].map((wrong) => [wrong]))(
@@ -228,8 +262,24 @@ describe("an answer of the wrong form", () => {
     },
   );
 
-  it.each([[{}], [{ message: "moved" }], ["x"], [null]])("is neither given nor saved as a part of the index: %j", async (wrong) => {
-    await isRefused((from) => from.get("index/Q.json"), wrong, [{ id: "a" }]);
+  const LISTED = entry("us-6c9c431df6");
+  /** The entry with one part changed, or taken out. */
+  const but = (part: object) => [LISTED, { ...LISTED, ...part }];
+  it.each(
+    [
+      ...[{}, { message: "moved" }, "x", null, [null], [{}], ["x"], [[]], [LISTED, null]],
+      ...["id", "name", "c", "h"].map((name) => but({ [name]: undefined })),
+      ...[{ id: 5 }, { name: null }, { c: "US" }, { c: [5] }, { h: "5" }, { also: "OAKLINE" }, { also: [null] }, { p: 5 }].map(but),
+    ].map((wrong) => [wrong]),
+  )("is neither given nor saved as a part of the index: %j", async (wrong) => {
+    await isRefused((from) => from.get("index/Q.json"), wrong, [LISTED, { ...LISTED, also: ["OAKLINE"], p: "oakline.example" }]);
+  });
+
+  it("is not a part of the index without an entry, nor one with more than the lookup reads", async () => {
+    for (const right of [[], [{ ...LISTED, later: { v: 2 } }]]) {
+      await expect(store(serve(right)).get("index/Q.json")).resolves.toMatchObject({ data: right });
+      await rm(dir, { recursive: true });
+    }
   });
 
   it("is told from a request that failed: only that one has a cause", async () => {
@@ -310,7 +360,7 @@ describe("index", () => {
   it("joins the 27 files", async () => {
     const fetch = shards();
     const { entries, savedAt, stale } = await store(fetch).index();
-    expect(entries).toEqual(SHARDS.map((id) => ({ id })));
+    expect(entries).toEqual(SHARDS.map(entry));
     expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(SHARDS.map((s) => `${BASE}index/${s}.json`));
     expect({ savedAt, stale }).toEqual({ savedAt: T0, stale: false });
   });
@@ -337,6 +387,56 @@ describe("index", () => {
     const index = await store(shards({ Q: () => new Response("", { status: 500 }) })).index();
     expect(index).toMatchObject({ savedAt: T0, stale: true });
     expect(index.entries).toHaveLength(27);
+  });
+});
+
+describe("a caller who gives up", () => {
+  const reason = new Error("enough");
+  /** The store of a caller who gives up when the clock is looked at for the nth time: once for each saved copy. */
+  function givingUpAt(nth: number, giveUp: (caller: AbortController) => void) {
+    const caller = new AbortController();
+    let looks = 0;
+    const now = () => {
+      if (++looks === nth) giveUp(caller);
+      return time;
+    };
+    const fetch = shards();
+    return { from: createStore({ baseUrl: BASE, dir, fetch, now, signal: caller.signal }), looks: () => looks, fetch };
+  }
+
+  it.each<[string, (caller: AbortController) => void]>([
+    ["at once", (caller) => caller.abort(reason)],
+    ["soon after", (caller) => setImmediate(() => caller.abort(reason))],
+  ])("stops the index between two files, also when all copies are on the disk: %s", async (_, giveUp) => {
+    await store(shards()).index();
+    const { from, looks, fetch } = givingUpAt(5, giveUp);
+    await expect(from.index()).rejects.toBe(reason);
+    expect(looks()).toBeLessThan(10);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(looks()).toBeLessThan(10); // Nothing goes on behind it.
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("before the start gets nothing, and nobody is asked", async () => {
+    await store(shards()).get("index/Q.json");
+    const fetch = shards();
+    const from = createStore({ baseUrl: BASE, dir, fetch, now: () => time, signal: AbortSignal.abort(reason) });
+    for (const asked of [from.get("index/Q.json"), from.get("index/A.json"), from.meta(), from.index()]) {
+      await expect(asked).rejects.toBe(reason);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("while a file is asked for gets no old copy of it", async () => {
+    await store(serve({ v: 1 })).get("helper.json");
+    time = T0 + 25 * HOUR;
+    const caller = new AbortController();
+    const fetch = async () => {
+      caller.abort(reason);
+      throw reason;
+    };
+    const from = createStore({ baseUrl: BASE, dir, fetch, now: () => time, signal: caller.signal });
+    await expect(from.get("helper.json")).rejects.toBe(reason);
   });
 });
 

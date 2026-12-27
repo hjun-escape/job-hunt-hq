@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 import { htmlToText, oneLine, readList, readPost } from "../../helper/read.mjs";
 import { visibleText } from "../../helper/visible.mjs";
+import { expectProportion } from "./proportion";
 import ashbyBoard from "./samples/ashby-board.json";
 import greenhousePost from "./samples/greenhouse-job.json";
 import leverPost from "./samples/lever-job.json";
@@ -18,40 +19,6 @@ vi.mock("../../helper/visible.mjs", async (original) => {
   };
   return { ...real, visibleText };
 });
-
-/**
- * The milliseconds that this thread has worked. On a busy computer it often waits, and that time does not count. Nor
- * does the work of Node's own threads, which can take twice as long there. Node before 23.9 counts them all.
- */
-function worked() {
-  const { threadCpuUsage = process.cpuUsage } = process as { threadCpuUsage?: () => NodeJS.CpuUsage };
-  const { user, system } = threadCpuUsage.call(process);
-  return (user + system) / 1_000;
-}
-
-/**
- * Work in proportion takes about 5 times as long for 5 MB as for 1 MB, and a loop within a loop 25 times. A limit in
- * milliseconds would say more about the computer than about the code. The only one here is wide, against a hang: 5
- * seconds for 5 MB.
- * @param prepare makes everything for that many megabytes, and gives back what is to be timed
- */
-function expectProportion(prepare: (megabytes: number) => () => unknown) {
-  const timeOf = (megabytes: number) => {
-    const run = prepare(megabytes);
-    const before = worked();
-    run();
-    const time = worked() - before;
-    expect(time).toBeLessThan(megabytes * 1_000);
-    return time;
-  };
-  const small = Math.min(timeOf(1), timeOf(1), timeOf(1));
-  // Below 5 milliseconds chance counts for more than the text.
-  const most = 12 * Math.max(small, 5);
-  // The best of three as well. When one is good enough, the others would change nothing.
-  let large = timeOf(5);
-  for (let left = 2; left > 0 && large >= most; left--) large = Math.min(large, timeOf(5));
-  expect(large).toBeLessThan(most);
-}
 
 /** A Lever post with this country, its own place and the list of its places. */
 const lever = (country: unknown, location: unknown, ...allLocations: unknown[]) =>
@@ -279,6 +246,9 @@ describe("the places of a post", () => {
     // What parts them already is not said twice.
     ["London,\nParis;\nOslo, Norway", "London; Paris; Oslo, Norway"],
     ["London\n,\nParis", "London; Paris"],
+    ["Oslo ,\nParis", "Oslo; Paris"],
+    // A sign that parts nothing stays as the board wrote it.
+    ["Oslo,", "Oslo,"],
   ])("puts a sign for a line break between two places: %j", (name, place) => {
     for (const post of named(name)) expect(post!.places.at(-1)).toBe(place);
     expect(readList("greenhouse", { jobs: [{ id: 1, title: "A", location: { name } }] })!.jobs[0]).toHaveProperty("places", [place]);
@@ -305,7 +275,8 @@ describe("the places of a post", () => {
   });
 
   it.each([
-    ["a flag", "\u{1f1eb}\u{1f1f7}"], ["a family", "👨\u200d👩\u200d👧\u200d👦"], ["a keycap", "1\ufe0f\u20e3"], ["a tone of skin", "👍\u{1f3fd}"],
+    ["a flag", "\u{1f1eb}\u{1f1f7}"], ["a family", "👨\u200d👩\u200d👧\u200d👦"],
+    ["a couple, each with a tone of skin", "👩\u{1f3fd}\u200d❤\ufe0f\u200d👨\u{1f3ff}"], ["a keycap", "1\ufe0f\u20e3"], ["a tone of skin", "👍\u{1f3fd}"],
     ["a letter with marks", "e\u0301\u0302\u0303"], ["a Korean letter in parts", "\u1112\u1161\u11ab"],
   ])("ends a place that is cut before %s", (_, sign) => {
     for (let before = 301 - sign.length; before < 300; before++) {
@@ -335,6 +306,23 @@ describe("the places of a post", () => {
     expect(ashby(["", towns(100)])).not.toHaveProperty("placesCut");
     // Nothing else that is cut counts.
     expect(readPost("greenhouse", { title: towns(301), company_name: towns(301), content: "x".repeat(50_001) }, "b")).not.toHaveProperty("placesCut");
+  });
+
+  it("says that a place was cut, also when another one already has the same 300 characters", () => {
+    const [short, long] = ["x".repeat(300), "x".repeat(301)];
+    for (const [one, other] of [[short, long], [long, short], [long, `${long}y`]]) {
+      const read = { places: [short], placesCut: true };
+      expect(ashby([one, null], [other, null])).toMatchObject(read);
+      expect(lever(null, one, other)).toMatchObject(read);
+      expect(lever(null, "", one, other)).toMatchObject(read);
+    }
+    expect(lever(null, short, short, ` ${short}\n`)).not.toHaveProperty("placesCut");
+    // A country that is cut beside the name of a place loses no place.
+    const country = "x".repeat(101);
+    for (const post of [ashby(["Oslo", country], ["Oslo", `${country}y`]), lever(country, "Oslo", "Oslo")]) {
+      expect(post!.places).toEqual(["Oslo"]);
+      expect(post).not.toHaveProperty("placesCut");
+    }
   });
 
   it("says that places were left out, and only then", () => {
@@ -629,6 +617,8 @@ describe("readList", () => {
   const hidden = "\u200b".repeat(290);
 
   // The helper answers nobody meanwhile. A list of 5 MB should take less than 0.2 seconds on a computer that is not busy.
+  // Two kinds take longer, and that is accepted, because no real board has them: places with very many line breaks (0.3
+  // seconds) and with very many flags (0.5 seconds).
   // The number behind some of them is how many different lines such a list has: each is looked at once.
   it.each<[string, "ashby" | "greenhouse" | "lever", (n: number) => unknown, number?]>([
     ["jobs with nothing in them", "greenhouse", () => ({})],
@@ -639,6 +629,7 @@ describe("readList", () => {
     ["hidden signs", "greenhouse", (n) => ({ id: n, title: `${hidden}a${n}`, company_name: hidden, location: { name: `${hidden}b${n}` } })],
     ["pages", "greenhouse", (n) => ({ id: n, title: "a", absolute_url: `https://cloverlegal.example/${"\u{1f600}".repeat(400)}` })],
     ["places that are cut", "greenhouse", (n) => ({ id: n, title: "a", location: { name: `${n}${"x".repeat(290)}${"\u{1f1eb}\u{1f1f7}".repeat(5)}` } })],
+    ["places with 90 line breaks", "greenhouse", (n) => ({ id: n, title: "a", location: { name: `${n}${"\na".repeat(90)}` } })],
     ["Lever jobs, each with 1,000 times the same place", "lever", (n) => onLever(n, times(1_000, () => "a")), 2],
     ["Lever jobs, all with the same 50 places", "lever", (n) => onLever(n, times(50, (i) => `p${i}`)), 51],
     ["Lever jobs, all with the same 1,000 places", "lever", (n) => onLever(n, times(1_000, (i) => `p${i}`)), 1_001],
@@ -911,9 +902,12 @@ describe("htmlToText", () => {
   });
 
   it("ends a drawing at a tag that never stands in one", () => {
-    const ends = "p div ul ol li h1 h2 h3 h4 h5 h6 table br".split(" ");
+    // All of them, in the words of the HTML standard. A `font` ends one only with some attributes, and is left out.
+    const ends =
+      "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p " +
+      "pre ruby s small span strong strike sub sup table tt u ul var";
     for (const [drawing, tag] of inDrawings) {
-      for (const name of ends) {
+      for (const name of ends.split(" ")) {
         // Within the title of an svg a page stands again. There nothing but the title ends.
         const isPage = drawing === "svg" && tag === "title";
         const html = `<${drawing}><${tag}>a<${name}>b`;
@@ -939,12 +933,94 @@ describe("htmlToText", () => {
     ]);
   });
 
+  it("ends no drawing at any other tag", () => {
+    const others =
+      "a abbr address article aside audio button canvas caption cite data del details dfn dialog fieldset figcaption figure font " +
+      "footer form g header hgroup ins kbd label legend main map mark nav object option output path q rp rt samp search section " +
+      "select summary tbody td template text textarea th time tr video";
+    for (const [drawing, tag] of inDrawings) {
+      for (const name of others.split(" ")) reads([[`<${drawing}><${tag}>a<${name}>b</${name}></${tag}>c</${drawing}>d`, "cd"]]);
+    }
+  });
+
+  it("follows the pieces of page within a drawing, and the two end tags that end it", () => {
+    reads([
+      ["<svg><svg><p>a<title/>b</title>c", "ac"],
+      ["<svg><desc>a<title/>b</title>c</desc></svg>d", "acd"],
+      ["<math><mi>a<style/>b</style>c</mi></math>d", "acd"],
+      ...["p", "br"].flatMap((name) => [
+        [`<svg><title/>a</${name}>b<title/>c</title>d`, name === "p" ? "a\n\nbd" : "a\nbd"],
+        [`<svg><template>a</${name}>b</template>c`, "bc"],
+        [`<svg><title>a</${name}>b</title><title/>c</svg>d`, "cd"],
+      ]),
+    ]);
+  });
+
   it("ends a template at its own end, also when a drawing within it has none", () => {
     reads([
+      // The end of what stands around it is not its own, also in a drawing.
+      ["<svg><foreignObject><template>a</svg>b</template>c", "c"],
+      ["<svg><foreignObject><template>a</foreignObject>b<svg></svg>c</template>d</foreignObject></svg>e", "de"],
+      ["<math><mi><template><svg><title>a</math>b</template>c</mi></math>d", "cd"],
+      ["<svg><g><foreignObject><template>a</g>b</template>c</foreignObject></g></svg>d", "cd"],
+      ["<math><mi><template><svg><title>a</mi>b</template>c</mi></math>d", "cd"],
+      ["<template><section>a</section><svg><foreignObject><template>b</svg></template>c</template>d", "d"],
       ["<template><svg>a</template>b", "b"],
       ["<template><svg><title>a</template>b<title/>c</title>d", "bd"],
       ["<template><svg><template>a</template>b</svg>c</template>d", "d"],
       ["<template><svg><template>a</svg>c</template>d", "d"],
+    ]);
+  });
+
+  it("ends a drawing with the block that it stands in, so that a template behind it hides all it holds", () => {
+    const behind = "<template><p>hidden words</p></template>Requirements";
+    const blocks =
+      "address article aside blockquote center details dir div dl fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup " +
+      "listing main menu nav ol pre section summary table ul";
+    for (const name of blocks.split(" ")) {
+      for (const drawing of ["<svg><path/>", "<svg><g>", "<math><mi>a</mi>", "<b><svg>", "<svg><math>"]) {
+        // What stands in a table, but not in a cell, a browser moves before it.
+        if (name === "table" && drawing !== "<svg><path/>") continue;
+        const html = `<div><${name}>${drawing}</${name}>${behind}</div>`;
+        expect([html, withoutSpaces(htmlToText(html))]).toEqual([html, shown(html)]);
+        expect(shown(html)).toMatch(/^a?Requirements$/);
+      }
+    }
+    reads([
+      ["<section><svg><path/></section><template><p>hidden words</p></template>Requirements", "Requirements"],
+      [`<dl><dt><svg></dt><dd>a<dt><svg></dl>${behind}`, "a\nRequirements"],
+      [`<table><tr><td><svg></table>${behind}`, "Requirements"],
+      [`<table><tr><td><div>a</div></td></tr></table><section><svg></section>${behind}`, "a\n\nRequirements"],
+      [`<p><b><svg></p>${behind}`, "Requirements"],
+    ]);
+    // A point of a list ends with a tag of its own and without one.
+    for (const list of ["<ul><li><svg></li><li>a</li></ul>", "<ul><li>a<li><svg></ul>", "<ol><li><h2>a</h2></li><li><svg></li></ol>"]) {
+      expect([list, htmlToText(`${list}${behind}`)]).toEqual([list, "- a\n\nRequirements"]);
+      expect([list, shown(`${list}${behind}`)]).toEqual([list, "aRequirements"]);
+    }
+  });
+
+  it("ends no drawing where a browser does not", () => {
+    // The drawing is still open, so its own template ends itself, and one that does not hides nothing behind a paragraph.
+    const open = "<template/>a<template><p>b</p>";
+    reads([
+      `<div><svg></section>${open}`,
+      `<section></section><svg></section>${open}`,
+      `<section><svg><section></section>${open}`,
+      `<section><svg><foreignObject></section></foreignObject>${open}`,
+      `<div><table><tr><td><svg></div>${open}`,
+      `<div><table><tr><td><div></td><td><svg></div>${open}`,
+      `<button><div><button><svg></div>${open}`,
+      `<dialog><div></dialog><svg></div>${open}`,
+      `<select><div></select><svg></div>${open}`,
+      `<dl><dt><div><dt><svg></div>${open}`,
+      `<h1><h2></h2><svg></h1>${open}`,
+    ].map((html) => [html, "a\n\nb"]));
+    reads([
+      // The end of a part of the page is not that of a part of the drawing with the same name.
+      ["<svg><g><foreignObject><g>a</g><title/>b", "a"],
+      // Here it cannot be seen which of the two it is. Then what follows is shown.
+      ["<svg><g><title></g><template/></svg>a", "a"],
     ]);
   });
 
@@ -1010,6 +1086,7 @@ describe("the text of a stranger", () => {
     "<p>a</p>",
     // Here everything stands in everything, and the last one ends nothing.
     "<svg></math>", "<svg><title>", "<svg><g><p>", "<math><style></svg>",
+    "<svg><g>", "<li><svg></li>", "<div><svg></ul>", "<svg><foreignObject><template></svg>",
   ];
   const unseen = ["\u200b", "👩\u200d", "👩&#x200D;", "&#8203;", "<b>\u200b", "<p>\u200b</p>", "&shy"];
   const pictures = ["[data:image/]", "\n[data:image/]\n", "[data:image/a", "[data:image/a\n", "[data:image/;base64,a\na\n", "a\n"];

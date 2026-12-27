@@ -264,7 +264,8 @@ describe("company", () => {
   it("says the saved copies are out of step when find gave an id that a newer build no longer has", async () => {
     const OUT_OF_STEP = /could not be checked.*If find gave an id, the saved copies are out of step.*[Tt]ry again/;
     const [{ id }] = (await ok("find", "citadel securities")).matches;
-    files.set(`employers/us/${id.slice(3, 6)}.json`, {});
+    const other = `${id.slice(0, 6)}0000000`;
+    files.set(`employers/us/${id.slice(3, 6)}.json`, { [other]: { id: other, name: "OAKLINE LLC" } });
     expect((await ok("find", "citadel securities")).matches[0].id).toBe(id);
 
     const { code, out } = await lookup(["company", id]);

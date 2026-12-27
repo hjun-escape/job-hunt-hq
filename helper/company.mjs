@@ -5,7 +5,7 @@
 // messages stay here and only a word for each goes out.
 
 import { LIMITS } from "./jobs.mjs";
-import { isOfNetwork } from "./web.mjs";
+import { isOfNetwork, withLimit } from "./web.mjs";
 
 /** @import { Web } from "./web.mjs" */
 // The types are comments only: a built helper holds these two files in company/.
@@ -71,17 +71,19 @@ export function createCompany({ lookup, data, web, now, dir }) {
    * @param {"find" | "company"} command
    * @param {string} word
    * @param {(found: any) => object} read
-   * @param {AbortSignal} [signal] the caller's. It ends the requests, and with them the lookup.
+   * @param {AbortSignal} [signal] the caller's. It ends the requests, and the lookup before its next file.
    * @param {Note} [note]
    * @returns {Promise<any>}
    */
   async function ask(command, word, read, signal, note) {
     signal?.throwIfAborted();
     const door = webNoting(note);
-    /** @type {Web} */
-    const fetch = (url, init) => door(url, { ...init, signal: eitherOf(signal, init?.signal) });
+    // The store gives each request a signal with its time limit.
+    /** @type {(url: string, init: { signal: AbortSignal }) => Promise<Response>} */
+    const fetch = (url, init) => door(url, { signal: withLimit(signal, init.signal) });
     try {
-      const found = await lookup.answer({ command, words: [word] }, { baseUrl: DATASET, fetch, dir: folder(), now });
+      const options = { baseUrl: DATASET, fetch, dir: folder(), now, signal };
+      const found = await lookup.answer({ command, words: [word] }, options);
       const { builtAt, savedAt, stale, sources } = found;
       return { ...read(found), builtAt, savedAt, stale, sources };
     } catch (error) {
@@ -167,10 +169,10 @@ export function createCompany({ lookup, data, web, now, dir }) {
      * @returns {Promise<void>} it never rejects
      */
     async refreshNewest(note) {
-      const passed = now() - lookedAt;
-      if (passed >= 0 && passed < HOUR_MS) return; // Below zero the clock was set back.
-      lookedAt = now();
       try {
+        const passed = now() - lookedAt;
+        if (passed >= 0 && passed < HOUR_MS) return; // Below zero the clock was set back.
+        lookedAt = now();
         await store(folder(), webNoting(note)).get("helper.json");
       } catch (error) {
         noteFaultIn(error, note); // Nobody asked for it. `newest` goes on with the copy that it has.
@@ -200,9 +202,6 @@ export function createCompany({ lookup, data, web, now, dir }) {
 
 /** @param {Why} why */
 const unsure = (why) => ({ outcome: "could-not-check", why });
-
-/** A signal that ends with the first of the two. @param {AbortSignal} [one] @param {AbortSignal} [other] */
-const eitherOf = (one, other) => (one && other ? AbortSignal.any([one, other]) : (one ?? other));
 
 /** What a search has found. The lookup's `headline` is left out: it is only for sorting. @param {any} found */
 function candidatesIn({ matches, moreMatches, note }) {

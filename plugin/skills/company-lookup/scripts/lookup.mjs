@@ -559,8 +559,9 @@ const COMMANDS = { find, company, who, terms };
 /**
  * One lookup without the command line. It prints nothing and leaves the exit code alone.
  * @param {{ command: "find" | "company" | "who" | "terms", words: string[], role?: string, place?: string }} asked
- * @param {{ baseUrl?: string, fetch?: Fetch, dir?: string, now?: () => number }} [options]
- *   What is left out is the published data, the usual folder for copies, and Node's own fetch and clock.
+ * @param {{ baseUrl?: string, fetch?: Fetch, dir?: string, now?: () => number, signal?: AbortSignal }} [options]
+ *   What is left out is the published data, the usual folder for copies, and Node's own fetch and clock. `signal` stops
+ *   the lookup before its next file. A request under way is for `fetch` to stop.
  * @returns {Promise<any>} the object the command prints. It rejects as the command fails: see `failureOf`.
  */
 export async function answer(asked, options = {}) {
@@ -586,6 +587,7 @@ export async function answer(asked, options = {}) {
     dir: options.dir || data.defaultDir(),
     fetch: options.fetch || fetch,
     now: options.now || Date.now,
+    signal: options.signal,
   });
   const used = provenance();
 
