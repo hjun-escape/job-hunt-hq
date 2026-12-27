@@ -19,10 +19,10 @@ import { visibleText } from "./visible.mjs";
  *             placesCut?: true, closesAt?: string, text: string, textCut?: true }} Post
  */
 /**
- * One job of a list, without its text. `places` and `countries` are those of its Post, and only the Post says whether
- * places were cut. `postedAt` is when it came out, with the board's own offset. `ownPage` is its address on the
- * company's own site, which only Greenhouse gives.
- * @typedef {{ id: string, title: string, places: string[], countries: (string | null)[],
+ * One job of a list, without its text. `places`, `countries` and `placesCut` are those of its Post. `postedAt` is when
+ * it came out, with the board's own offset. `ownPage` is its address on the company's own site, which only Greenhouse
+ * gives.
+ * @typedef {{ id: string, title: string, places: string[], countries: (string | null)[], placesCut?: true,
  *             postedAt?: string, closesAt?: string, ownPage?: string }} ListedJob
  */
 /** `text` is made only for a post. It is most of what a board sends. */
@@ -245,7 +245,7 @@ export function readList(site, data) {
     const title = shortLine(fields.title, known);
     if (!id || !title) isWhole = false;
     if (!id || !title || jobs.has(id)) continue;
-    const { places, countries } = placesOf(site, job, known);
+    const { places, countries, isCut } = placesOf(site, job, known);
     const postedAt = POSTED[site](job);
     const closesAt = momentOf(fields.closesAt);
     const ownPage = ownPageOf(fields.page);
@@ -254,6 +254,7 @@ export function readList(site, data) {
       title,
       places,
       countries,
+      ...(isCut && { placesCut: true }),
       ...(postedAt && { postedAt }),
       ...(closesAt && { closesAt }),
       ...(ownPage && { ownPage }),

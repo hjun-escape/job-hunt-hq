@@ -442,6 +442,27 @@ describe("readList", () => {
     }
   });
 
+  it("says that places of a job were cut or left out, and only then, as its post does", () => {
+    const towns = (count: number) => Array.from({ length: count }, (_, i) => `Town ${i}`);
+    const lines = (letters: number) => `${"x".repeat(letters - 1)}y`;
+    const greenhouseAt = (name: string) => ({ id: 1, title: "A", location: { name } });
+    const ashbyAt = (names: string[]) => ({ id: uuid(1), title: "A", location: names[0], secondaryLocations: names.slice(1).map((location) => ({ location })) });
+    const leverAt = (names: string[]) => ({ id: uuid(1), text: "A", categories: { location: names[0], allLocations: names } });
+    for (const [site, cut, whole] of [
+      ["greenhouse", greenhouseAt(`${lines(670)}; Oslo, Norway`), greenhouseAt(lines(300))],
+      ["ashby", ashbyAt([...towns(61), "Oslo"]), ashbyAt(towns(50))],
+      ["lever", leverAt([...towns(61), "Oslo"]), leverAt(towns(50))],
+    ] as const) {
+      expect(readPost(site, cut, "b")).toHaveProperty("placesCut", true);
+      // Every job stands in the list, so the list itself is whole.
+      expect(readList(site, answer(site, [cut]))).toMatchObject({ complete: true, jobs: [{ placesCut: true }] });
+      expect(readPost(site, whole, "b")).not.toHaveProperty("placesCut");
+      expect(readList(site, answer(site, [whole]))!.jobs[0]).not.toHaveProperty("placesCut");
+    }
+    // One job says nothing of the next.
+    expect(greenhouse({ location: { name: lines(301) } }, { location: { name: "Oslo" } }).jobs.map((job) => job.placesCut)).toEqual([true, undefined]);
+  });
+
   it("does not look at the text of a post", () => {
     const fields = ["content", "descriptionPlain", "descriptionHtml", "description", "lists", "additional", "additionalPlain"];
     const silent = (job: object) => Object.defineProperties({ ...job }, Object.fromEntries(fields.map((name) => [name, {
