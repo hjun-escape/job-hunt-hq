@@ -18,7 +18,7 @@ interface Props<T extends object> {
   columns: RowsColumn<T>[];
   blank: () => T;
   /** Apply `update` to the rows as they are when the save is made, not as they were shown. It throws
-   * `NothingSaved` when the row someone typed in is gone by then: write nothing. Return the save's promise,
+   * `NothingSaved` when the row someone typed in or removed is gone by then: write nothing. Return the save's promise,
    * so a cell can tell its save is still on its way or has failed. */
   onChange: (update: (current: T[]) => T[]) => CommitOutcome;
   disabled?: boolean;
@@ -52,10 +52,18 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
     });
     return outcome;
   };
-  const remove = (key: number) => onChange((cur) => {
-    const now = keysOf(cur);
-    return withKeys(cur.filter((_, i) => now[i] !== key), now.filter((other) => other !== key));
-  });
+  // A second press on a row that is on its way out is the same one.
+  const removing = useRef(new Set<number>());
+  const remove = (key: number) => {
+    if (removing.current.has(key)) return;
+    removing.current.add(key);
+    const outcome = onChange((cur) => {
+      const now = keysOf(cur);
+      if (!now.includes(key)) throw new NothingSaved("This row was changed or removed elsewhere, so nothing was removed.");
+      return withKeys(cur.filter((_, i) => now[i] !== key), now.filter((other) => other !== key));
+    });
+    void Promise.resolve(outcome).catch(() => false).then(() => removing.current.delete(key));
+  };
   const add = () => onChange((cur) => withKeys([...cur, blank()], [...keysOf(cur), newKey()]));
   return (
     <div className="rows">

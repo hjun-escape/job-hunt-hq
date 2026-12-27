@@ -1,19 +1,25 @@
 /** Wraps a fake db so `set`/`delete` resolve at once while the real write waits for `flush()` -- the
- * platform confirms a write before its subscription echoes it, without any timer. */
+ * platform confirms a write before its subscription echoes it, without any timer. Whoever reads the
+ * document gets what was confirmed: only the subscription is behind. */
 export function gatedDb(db: DB): { db: DB; flush: () => Promise<void> } {
   const queued: (() => Promise<void>)[] = [];
+  const confirmed = new Map<string, Record<string, unknown> | undefined>(); // undefined: deleted
   const wrapped = {
     ...db,
     doc: (path: string) => {
       const real = db.doc(path);
       return {
         ...real,
-        set: (body: Record<string, unknown>) => { queued.push(() => real.set(body)); return Promise.resolve(); },
-        delete: () => { queued.push(() => real.delete()); return Promise.resolve(); },
+        get: async () => {
+          const answer = await real.get(), body = confirmed.get(path);
+          return confirmed.has(path) ? { ...answer, exists: !!body, data: () => body } : answer;
+        },
+        set: (body: Record<string, unknown>) => { confirmed.set(path, body); queued.push(() => real.set(body)); return Promise.resolve(); },
+        delete: () => { confirmed.set(path, undefined); queued.push(() => real.delete()); return Promise.resolve(); },
       };
     },
   } as unknown as DB;
-  return { db: wrapped, flush: async () => { while (queued.length) await (queued.shift() as () => Promise<void>)(); } };
+  return { db: wrapped, flush: async () => { while (queued.length) await (queued.shift() as () => Promise<void>)(); confirmed.clear(); } };
 }
 
 /** Wraps a fake db so each `set` waits for its own `release()`, oldest first: a slow save whose end

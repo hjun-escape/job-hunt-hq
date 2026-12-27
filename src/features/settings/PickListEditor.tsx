@@ -30,6 +30,7 @@ export function PickListEditor() {
   const ro = repo.readOnly;
   const clash = (curList: PickEntry[], text: string, exceptId?: string) =>
     curList.some((e) => e.id !== exceptId && e.label.trim().toLowerCase() === text.toLowerCase());
+  const taken = (text: string) => `An entry labelled "${text}" already exists in this list.`;
 
   /** Applies `fn` to this list as it stands at write time, inside the settings singleton's
    * write chain -- so switching lists (or two edits landing close together) never clobbers a
@@ -39,6 +40,7 @@ export function PickListEditor() {
   const commit = (fn: (current: PickEntry[]) => PickEntry[]) => run(() => write(fn));
   const edit = (id: string, patch: Partial<Omit<StatusEntry, "id">>) => commit((curList) => {
     if (!curList.some((e) => e.id === id)) throw new NothingSaved(`${patch.label ? `"${patch.label}"` : "Your change"} was not saved: its entry has been removed from the list.`);
+    if (patch.label && clash(curList, patch.label, id)) throw new NothingSaved(taken(patch.label));
     return updateEntry(curList as StatusEntry[], id, patch);
   });
 
@@ -50,14 +52,16 @@ export function PickListEditor() {
       return;
     }
     if (clash(list, text)) {
-      setAddError(`An entry labelled "${text}" already exists in this list.`);
+      setAddError(taken(text));
       return;
     }
     setAddError(null);
     // slugId/stageRank are computed inside the updater, from the list as it stands at write
     // time -- not the rendered `list` -- so two concurrent adds never generate the same id
-    // or stageRank from a copy of the list read before the other's write settled.
+    // or stageRank from a copy of the list read before the other's write settled. That list
+    // can also have the label by now, from another window.
     sendTyped(() => commit((curList) => {
+      if (clash(curList, text)) throw new NothingSaved(taken(text));
       const id = slugId(text, curList);
       const entry = isStatus
         ? { id, label: text, color: "gray" as const, group: "open" as const, stageRank: Math.max(0, ...(curList as StatusEntry[]).filter((s) => s.group === "open").map((s) => s.stageRank)) + 1 }
@@ -113,7 +117,7 @@ export function PickListEditor() {
                           const v = text.trim();
                           if (!v) return false;
                           if (clash(list, v, e.id)) {
-                            toast.show(`An entry labelled "${v}" already exists in this list.`, "error");
+                            toast.show(taken(v), "error");
                             return false;
                           }
                           return edit(e.id, { label: v });
