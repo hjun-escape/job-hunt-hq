@@ -10,7 +10,7 @@ import { buildEntityMap, ownerForCa, ownerForUs } from "../../pipeline/match/ent
 import { buildReport } from "../../pipeline/match/report";
 import { caEmployerId, normalizeName, usEmployerId } from "../../pipeline/normalize/names";
 import { CAVEATS, LICENCES, STATCAN_NOTICE } from "../../pipeline/publish/copy";
-import { summaryCsvs, writeSite, type SiteModel, type WrittenFile } from "../../pipeline/publish/write";
+import { helperFile, summaryCsvs, writeSite, type SiteModel, type WrittenFile } from "../../pipeline/publish/write";
 import { profileJsonSchema, ProfileSchema, type Profile } from "../../pipeline/schema/profile";
 import {
   CompanyFile,
@@ -23,9 +23,12 @@ import {
 } from "../../pipeline/schema/published";
 import type { SourceFile } from "../../pipeline/sources";
 import type { CaApproval, UsFiling } from "../../pipeline/types";
+import { createStore } from "../../plugin/skills/company-lookup/scripts/data.mjs";
 
 // Lets a test make one chosen rename inside writeSite fail, to exercise the rollback.
 const renameHook = vi.hoisted(() => ({ fail: null as null | ((from: string, to: string) => boolean) }));
+// Lets a test put another text in the place of what site-static/helper.json holds.
+const helperHook = vi.hoisted(() => ({ text: null as null | string }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -34,6 +37,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       renameHook.fail?.(String(from), String(to))
         ? Promise.reject(Object.assign(new Error("injected rename failure"), { code: "EIO" }))
         : actual.rename(from, to),
+    readFile: ((file, options) =>
+      helperHook.text !== null && String(file).endsWith("/site-static/helper.json")
+        ? Promise.resolve(helperHook.text)
+        : actual.readFile(file, options)) as typeof actual.readFile,
   };
 });
 
@@ -611,6 +618,16 @@ describe("decision 7: JSON format, file list and determinism", () => {
       expect(w.gzipBytes).toBe(gzipSync(buf, { level: 9 }).length);
     }
   });
+  it("writes no file that the company lookup would refuse", async () => {
+    const baseUrl = "https://data.test/v1/";
+    const fetch = async (url: string) => new Response(file(`data/v1/${url.slice(baseUrl.length)}`));
+    const store = createStore({ baseUrl, dir: tempDir(), fetch, now: () => 0 });
+    for (const rel of jsonFiles()) {
+      const name = rel.slice("data/v1/".length);
+      const read = name === "meta.json" ? store.meta() : store.get(name);
+      await expect(read, rel).resolves.toMatchObject({ data: readJson(rel), stale: false });
+    }
+  });
   it("produces byte-identical trees from the same model", async () => {
     const a = tempDir();
     const b = tempDir();
@@ -1017,6 +1034,36 @@ describe("decision 9: copy, landing page and docs", () => {
   it("copies site-static/index.html to the output root unchanged", () => {
     const page = readFileSync(path.join(ROOT, "site-static", "index.html"));
     expect(readFileSync(path.join(out, "index.html")).equals(page)).toBe(true);
+  });
+  it("publishes the newest version of the helper as site-static/helper.json holds it", () => {
+    const held = JSON.parse(readFileSync(path.join(ROOT, "site-static", "helper.json"), "utf8"));
+    expect(readJson("data/v1/helper.json")).toEqual(held);
+    expect(helperFile('{"version":"1.20.3","note":"not published"}')).toEqual({ version: "1.20.3" });
+  });
+  it.each(['{"version":"1.0"}', '{"version":"v1.0.0"}', '{"version":"1.0.0-beta"}', '{"version":1}', "{}", "[]", "null", "{"])(
+    "refuses a helper.json that holds %s, and names the file",
+    (text) => {
+      expect(() => helperFile(text)).toThrow(/site-static\/helper\.json/);
+    },
+  );
+  it("stops the build for such a helper.json before anything is touched", async () => {
+    const d = tempDir();
+    await writeSite(d, model);
+    writeFileSync(path.join(d, "index.html"), "<p>old page</p>");
+    writeFileSync(path.join(d, "data", "v1", "helper.json"), "{}");
+    const files = snapshot(d);
+    const entries = listEntries(d);
+    const missing = path.join(tempDir(), "site");
+    helperHook.text = '{"version":"0.1"}';
+    try {
+      await expect(writeSite(d, model)).rejects.toThrow(/site-static\/helper\.json/);
+      await expect(writeSite(missing, model)).rejects.toThrow(/site-static\/helper\.json/);
+    } finally {
+      helperHook.text = null;
+    }
+    expect(listEntries(d)).toEqual(entries);
+    expect(snapshot(d)).toEqual(files);
+    expect(existsSync(missing)).toBe(false);
   });
   it("makes the landing page standalone, with the links and licence lines", () => {
     const page = readFileSync(path.join(ROOT, "site-static", "index.html"), "utf8");

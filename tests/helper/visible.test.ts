@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PIECE, visibleText } from "../../helper/visible.mjs";
+import { expectProportion } from "./proportion";
 
 /** One of each kind of sign that shows nothing, the ends of every range, and the two halves of a letter. */
 const SIGNS = "ad 34f 61c 70f 115f 1160 17b4 180b 180e 200b 200c 200d 200e 200f 202a 202e 2060 2064 2065 2066 2069 206f fe00 fe0f feff fff0 fff9 fffa fffb fffc 1bca0 1d173 e0001 e0041 e007f e0100 e01ef e0fff d83d dc69".split(" ");
@@ -330,14 +331,10 @@ describe("visibleText", () => {
     expect(execFileSync(JSC, ["-e", code], { encoding: "utf8", timeout: 60_000 }).trim()).toBe(here);
   }, 60_000);
 
-  // The best of three runs, because another program on the machine can slow one down.
-  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", "\u05d0\u200e", "\u2066", "\u2066a\u2069", "\u070f", "\u070f\u0710"])("is quick with a million characters of %j", (part) => {
-    const text = part.repeat(1_000_000 / part.length);
-    const times = [1, 2, 3].map(() => {
-      const started = performance.now();
-      visibleText(text);
-      return performance.now() - started;
-    });
-    expect(Math.min(...times)).toBeLessThan(1_000);
-  });
+  it.each(["\u200b", "👩\u200d", "\ufe0f", "1\ufe0f", "a", "\ud83d", "\u0301", "\u0301".repeat(29) + "a", "\u0301".repeat(31) + "a", "\u094d\u200d".repeat(29) + "a", "\u0628\u200c", "\u094d\u200d", "\u0930\u200d\u094d", "\u0628\u0651\u064e\u200c", "\u17ca\u200c\u17b8", "\ue000", "\ue000a", "\u3164a", "\u3099", "\u304b\u3099", "\u2b50\ufe0e", "\u0905\u200d\u0945", "\u0628" + "\u200c".repeat(999), "\u0363", "a\u0363\u0363\u0363" + "\u0301".repeat(26) + "\u0363", "\u0997\u200c\u09c1", "\u05d0\u200e", "\u2066", "\u2066a\u2069", "\u070f", "\u070f\u0710"])("takes in proportion to a text of %j", (part) =>
+    expectProportion((megabytes) => {
+      const text = part.repeat((megabytes * 200_000) / part.length);
+      return () => visibleText(text);
+    }),
+  );
 });

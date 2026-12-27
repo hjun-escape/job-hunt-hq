@@ -60,7 +60,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/company-lookup/scripts/lookup.mjs" find 'Data
 | `pay` | The yearly rate offered on US filings, or the lower end of a range (`payNote`). Say so beside any median. There is no Canadian pay. |
 | `partial` | The year so far, also in `history`. Never compare it with a full year. `throughFiscalMonth` counts fiscal months (3 is October to December), `throughQuarter` calendar quarters. `years.<program>.partial.through` is always quarters. |
 | `trends` | The only source for "rising" or "falling". `full` compares two complete years, `ytd` the year so far with the same period a year earlier. If `to` is before the latest complete year, pass on the `note`. If null, say the periods cannot be compared, and do not use `history` instead. |
-| `stale`, `savedAt` | If `stale` is true, the site was unreachable and an old copy was used: say so, with its age from `savedAt`. |
+| `stale`, `savedAt` | If `stale` is true, no new copy could be downloaded and an old one was used: say so, with its age from `savedAt`. |
 
 US years are fiscal (2026 ran from October 2025 to September 2026). Canadian years are calendar years.
 

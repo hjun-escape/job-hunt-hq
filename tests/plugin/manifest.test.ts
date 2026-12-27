@@ -64,7 +64,7 @@ describe("manifests", () => {
 
   it("give the version, licence and links, and only an account name as author", () => {
     const repository = "https://github.com/hjun-escape/job-hunt-hq";
-    expect(plugin()).toMatchObject({ version: "0.1.0", license: json("package.json").license, repository });
+    expect(plugin()).toMatchObject({ version: "0.1.1", license: json("package.json").license, repository });
     expect(plugin().homepage).toContain("hjun-escape");
     expect(plugin().description).toBeTruthy();
     expect(plugin().author).toEqual({ name: "hjun-escape" });
