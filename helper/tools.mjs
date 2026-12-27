@@ -18,8 +18,8 @@ import { isBoard } from "./boards.mjs";
 const LONGEST_NAME = 200;
 const LONGEST_ID = 253;
 const LONGEST_LINK = 2000;
-const MOST_LINKS = 40;
-const MOST_BOARDS = 10;
+export const MOST_LINKS = 40;
+export const MOST_BOARDS = 10;
 
 /** Every lookup also reads the number of the newest version, with the public data. See `refreshNewest`. */
 const ALSO_CONTACTS = "and hjun-escape.github.io for the number of the newest version.";
@@ -204,8 +204,10 @@ const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
  * @param {ReturnType<typeof createCompany>} options.company
  * @param {ReturnType<typeof createJobs>} options.jobs
  * @param {Record<Site, boolean>} options.on the job boards that may be asked
- * @param {(line: string) => void} options.log takes one note for each call in which the helper was at fault, also when
- *   the call was answered all the same. It is noted nowhere else.
+ * @param {(line: string) => void} options.log takes a note on a fault that ended a call, if its caller still waits, and
+ *   on one that `Note` is told of although the call was answered. That is one note at most for a call, and one for the
+ *   look for the newest version behind it. The company lookup keeps some faults to itself when it has an old copy to
+ *   give, such as one while an answer is read.
  */
 export function createTools({ version, company, jobs, on, log }) {
   /**

@@ -62,6 +62,7 @@ The [helper](helper/README.md) is a small program for the Claude app. Its code i
 
 - `npm run helper:build` writes the file to install, `dist/job-hunt-hq-helper-<version>.mcpb`, and the same files as a folder, `dist/helper/`. The same sources give the same bytes.
 - `npm run helper:try -- posting <link>` asks the built helper one thing. It asks the real site. Without a tool's name it lists what you can ask.
+- Before the first release, take the paragraph that begins with "There is no file to download yet" out of `helper/README.md`. Only then build the file, because the README is packed into it.
 - Raise `version` in `helper/manifest.json` with every change that is released. The release is tagged `helper-v<version>` and holds the built file.
 - Raise `site-static/helper.json` only after that file can be downloaded. The next dataset build publishes it, and older helpers then say that there is a newer version.
 

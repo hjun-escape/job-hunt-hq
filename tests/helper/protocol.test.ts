@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createProtocol } from "../../helper/protocol.mjs";
 import { TOOLS } from "../../helper/tools.mjs";
+import { expectProportion } from "./proportion";
 
 /** Every line that went out, and the same lines read. */
 let raw: string[];
@@ -95,13 +96,18 @@ describe("what comes in", () => {
     expect(sent.map((m) => m.id)).toEqual(["two", 1, 0]);
   });
 
-  it("is taken in at once when one long message comes in many pieces", async () => {
-    const line = `${call(1, "posting", { link: "a".repeat(5_000_000) })}\n`;
-    const started = performance.now();
-    for (let at = 0; at < line.length; at += 1_000) protocol.receive(line.slice(at, at + 1_000));
-    expect(performance.now() - started).toBeLessThan(1_000);
+  it("is taken in proportion when one long message comes in many pieces", async () => {
+    const links: string[] = [];
+    expectProportion((megabytes) => {
+      const link = "a".repeat(megabytes * 1_000_000);
+      const line = `${call(links.push(link), "posting", { link })}\n`;
+      return () => {
+        for (let at = 0; at < line.length; at += 1_000) protocol.receive(line.slice(at, at + 1_000));
+      };
+    });
     await settled();
-    expect(got).toEqual([["posting", { link: "a".repeat(5_000_000) }]]);
+    expect(got.map(([, args]) => (args as { link: string }).link.length)).toEqual(links.map((link) => link.length));
+    expect(got).toEqual(links.map((link) => ["posting", { link }]));
   });
 
   it.each([

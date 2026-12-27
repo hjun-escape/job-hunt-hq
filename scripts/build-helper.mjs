@@ -21,13 +21,21 @@ function sources() {
   ]);
 }
 
+/** The version in the manifest. It names the file, and a helper knows no other form of a version. */
+function versionToBuild() {
+  const { version } = JSON.parse(readFileSync(new URL("helper/manifest.json", ROOT), "utf8"));
+  if (typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version)) return version;
+  throw new Error(`The version in helper/manifest.json must be three numbers, such as 1.2.0. It is ${JSON.stringify(version)}.`);
+}
+
 /**
  * Writes the helper as a folder and as the file to install. The same sources give the same bytes, so that anyone can
- * check a released file against this repository.
+ * check a released file against this repository. It writes nothing when the version has another form.
  * @param {string} outDir
  * @returns {Promise<{ folder: string, file: string, version: string }>}
  */
 export async function buildHelper(outDir) {
+  const version = versionToBuild();
   const folder = join(outDir, "helper");
   rmSync(folder, { recursive: true, force: true }); // A file that is gone from the sources would stay.
   const zip = new JSZip();
@@ -39,7 +47,6 @@ export async function buildHelper(outDir) {
     zip.file(name, content, { date: new Date(Date.UTC(1980, 0, 1)), createFolders: false, unixPermissions: 0o644 });
   }
 
-  const { version } = JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"));
   const file = join(outDir, `job-hunt-hq-helper-${version}.mcpb`);
   const compression = /** @type {const} */ ({ compression: "DEFLATE", compressionOptions: { level: 9 } });
   writeFileSync(file, await zip.generateAsync({ type: "nodebuffer", platform: "UNIX", ...compression }));

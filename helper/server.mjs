@@ -34,5 +34,6 @@ const jobs = createJobs({ web, now: Date.now, on });
 const tools = createTools({ version, company, jobs, on, log });
 const protocol = createProtocol({ tools, version, send, log });
 
-// It ends by itself when its input ends and nothing is under way. In the app the input never ends.
+// When its input ends, it ends by itself as soon as no request and no file is under way. It does not wait for a call that
+// waits for its turn at a job board: that one gets no answer then. In the app the input never ends.
 process.stdin.on("data", (chunk) => protocol.receive(chunk));

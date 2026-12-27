@@ -1,14 +1,16 @@
 // @vitest-environment node
 // The helper as people get it: packed into one file, and started as a program of its own.
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import JSZip from "jszip";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { TOOLS } from "../../helper/tools.mjs";
+import { MOST_BOARDS, MOST_LINKS, TOOLS } from "../../helper/tools.mjs";
 import { HOSTS } from "../../helper/web.mjs";
 import { buildHelper } from "../../scripts/build-helper.mjs";
 
@@ -56,10 +58,10 @@ afterEach(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** Every file below a folder, by its path from there. */
+/** Everything below a folder but the folders, by its path from there. */
 const listFiles = (dir: string) =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
+    .filter((entry) => !entry.isDirectory())
     .map((entry) => relative(dir, join(entry.parentPath, entry.name)));
 
 /**
@@ -144,6 +146,8 @@ function start(env: Record<string, string> = {}) {
     cancel: (requestId: number) => say({ method: "notifications/cancelled", params: { requestId } }),
     /** Closes its input and gives the code that it ends with. */
     end: () => (child.stdin.end(), ended),
+    /** The code that it ends with, also when nobody closes its input. */
+    ended,
   };
 }
 
@@ -154,8 +158,8 @@ describe("the file to install", () => {
     writeFileSync(join(two, "helper", "old.mjs"), "left by an older version");
     const [a, b] = [built, await buildHelper(two)];
     expect(readFileSync(a.file).equals(readFileSync(b.file))).toBe(true);
-    expect(a.version).toBe("0.1.0");
-    expect(basename(a.file)).toBe("job-hunt-hq-helper-0.1.0.mcpb");
+    expect(a.version).toBe(manifest.version);
+    expect(basename(a.file)).toBe(`job-hunt-hq-helper-${manifest.version}.mcpb`);
     const { files } = await JSZip.loadAsync(readFileSync(a.file));
     expect(Object.keys(files)).toEqual([
       "LICENSE", "README.md", "boards.mjs", "company.mjs", "company/data.mjs", "company/lib.mjs", "company/lookup.mjs",
@@ -171,6 +175,52 @@ describe("the file to install", () => {
     }
   });
 
+  /** The parts of the repository that the file is made from, in a folder of their own: a build writes beside them. */
+  function copyOfTheSources() {
+    const copy = mkdtempSync(join(root, "sources-"));
+    for (const path of ["package.json", "LICENSE", "scripts/build-helper.mjs", "helper", "plugin/skills/company-lookup/scripts"]) {
+      mkdirSync(dirname(join(copy, path)), { recursive: true });
+      cpSync(pathOf(`../../${path}`), join(copy, path), { recursive: true });
+    }
+    symlinkSync(pathOf("../../node_modules"), join(copy, "node_modules"));
+    return copy;
+  }
+
+  it("is built by npm run helper:build, with the README, the license and the manifest of the repository", async () => {
+    const copy = copyOfTheSources();
+    const { home, env } = emptyPlace();
+    const { status, stdout, stderr } = spawnSync("npm", ["run", "helper:build"], {
+      cwd: copy,
+      env: { ...env, PATH: process.env.PATH, npm_config_cache: join(home, "npm"), npm_config_offline: "true", npm_config_update_notifier: "false" },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    const name = `job-hunt-hq-helper-${manifest.version}.mcpb`;
+    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+    expect(stdout.trim().split("\n").at(-1)).toBe(`Built dist/${name}`);
+    const file = readFileSync(join(copy, "dist", name));
+    const { files } = await JSZip.loadAsync(file);
+    for (const [packed, source] of [["README.md", "helper/README.md"], ["LICENSE", "LICENSE"], ["manifest.json", "helper/manifest.json"]]) {
+      expect(await files[packed].async("string"), packed).toBe(read(source));
+    }
+    // What anyone can check: the same sources give the same bytes, also on another way to build them.
+    expect(file.equals(readFileSync(built.file))).toBe(true);
+  }, 90_000);
+
+  it("is not built when its version is not three numbers, and nothing is written or taken away", () => {
+    const copy = copyOfTheSources();
+    mkdirSync(join(copy, "dist/helper"), { recursive: true });
+    writeFileSync(join(copy, "dist/helper/server.mjs"), "the build before");
+    for (const version of ["1.0", "v1.0.0", "1.0.0-beta", "1.0.0\n", "../1.0.0", "", 1, ["1.0.0"], undefined]) {
+      writeFileSync(join(copy, "helper/manifest.json"), JSON.stringify({ ...manifest, version }));
+      const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/build-helper.mjs"], { cwd: copy, encoding: "utf8", timeout: 20_000 });
+      expect({ version, status, stdout }).toEqual({ version, status: 1, stdout: "" });
+      expect(stderr).toContain("three numbers");
+      expect(listFiles(join(copy, "dist"))).toEqual(["helper/server.mjs"]);
+      expect(read(relative(pathOf("../.."), join(copy, "dist/helper/server.mjs")))).toBe("the build before");
+    }
+  }, 90_000);
+
   it("keeps the names the tracker will call", () => {
     expect(manifest).toMatchObject({
       manifest_version: "0.3",
@@ -184,13 +234,19 @@ describe("the file to install", () => {
         mcp_config: { command: "node", args: ["${__dirname}/server.mjs"] },
       },
     });
-    const sites = ["greenhouse", "ashby", "lever"];
-    expect(Object.keys(manifest.user_config)).toEqual(sites);
-    for (const site of sites) {
-      expect(manifest.user_config[site]).toEqual(
-        { type: "boolean", title: expect.any(String), description: expect.any(String), required: false, default: true });
-      expect(manifest.server.mcp_config.env[`JHH_${site.toUpperCase()}`]).toBe(`\${user_config.${site}}`);
-    }
+    // Each switch says what it turns off, in the words that the README gives for it.
+    expect(manifest.user_config).toEqual(Object.fromEntries(
+      [["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"]].map(([site, name]) => [site, {
+        type: "boolean",
+        title: `Read posts on ${name}`,
+        description: `Turn this off and the helper asks ${name} nothing.`,
+        required: false,
+        default: true,
+      }]),
+    ));
+    expect(manifest.server.mcp_config.env).toEqual({
+      JHH_GREENHOUSE: "${user_config.greenhouse}", JHH_ASHBY: "${user_config.ashby}", JHH_LEVER: "${user_config.lever}",
+    });
     expect(manifest.display_name.replace(/[^a-zA-Z0-9_-]/g, "_")).toBe("Job_Hunt_HQ_Helper");
     expect(manifest.tools).toEqual(TOOLS.map(({ name, description }) => ({ name, description })));
   });
@@ -250,8 +306,13 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(log()).toEqual([]);
     expect(readdirSync(tmp)).toEqual([]); // Nothing happens before the first lookup, not even a folder.
 
+    const lines: string[] = [];
     for (const link of [LINK.greenhouse, LINK.ashby, LINK.lever]) {
-      expect(await helper.call("posting", { link })).toMatchObject({ outcome: "open", post: { title: expect.any(String) } });
+      const answer = await helper.call("posting", { link });
+      expect(answer).toMatchObject({ outcome: "open", post: { title: expect.any(String) } });
+      const text = answer.post.text.split("\n").filter((line: string) => line.length > 8);
+      expect(text).not.toEqual([]);
+      lines.push(...text);
     }
     const checked = await helper.call("still_open", { links: Object.values(LINK) });
     expect(checked).toMatchObject({
@@ -265,6 +326,7 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "found" });
     const found = await helper.call("company", { id: "databricks.com" });
     expect(found).toMatchObject({ outcome: "found" });
+    expect(await helper.call("company", { id: "us-6c9c431df6" })).toMatchObject({ outcome: "found" });
     const status = await helper.call("status");
     expect(status).toMatchObject({ newest: { version: "0.2.0" } });
     for (const time of [checked.checkedAt, found.savedAt, status.newest.readAt]) {
@@ -275,8 +337,20 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(new Set(log().map(({ url }) => new URL(url).host))).toEqual(new Set(HOSTS));
     expect(new Set(log().map(({ userAgent }) => userAgent))).toEqual(new Set([`job-hunt-hq-helper/${manifest.version}`]));
     expect(listFiles(home)).toEqual([]);
-    expect(listFiles(tmp)).not.toEqual([]); // data.mjs says nothing about a refused write.
-    for (const file of listFiles(tmp)) expect(file).toMatch(/^job-hunt-hq-[^/]+\//);
+    // Copies of the public data in one folder, and nothing else anywhere.
+    const copies = listFiles(tmp);
+    const [folder] = copies.map((file) => file.split("/").slice(0, 2).join("/"));
+    expect(folder).toMatch(/^job-hunt-hq-[^/]+\/[0-9a-f]{12}$/);
+    const index = [..."0ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((letter) => `index/${letter}.json`);
+    expect(copies.sort()).toEqual(
+      ["companies/databricks.com.json", "employers/us/6c9.json", "helper.json", ...index, "meta.json"].map((path) => `${folder}/${path}`),
+    );
+    const boards = ONE_OF_EACH.map(({ board }) => board);
+    const secrets = [...Object.values(LINK), ...Object.values(LINK).map((link) => link.split("/").at(-1)!), ...boards, ...lines];
+    for (const file of copies) {
+      const content = readFileSync(join(tmp, file), "utf8");
+      expect(secrets.filter((secret) => content.includes(secret)), file).toEqual([]);
+    }
     expect(helper.stderr()).toBe("");
   });
 
@@ -329,6 +403,12 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(helper.stderr()).toBe("A line was no message.\n");
   });
 
+  it("ends by itself after a while in a test, also when nobody closes its input", async () => {
+    const helper = start({ FAKE_WEB_LIFE_MS: "1000" });
+    expect(await helper.ended).toBe(1);
+    expect(helper.stderr()).toMatch(/^This program of a test has run for too long\.\n$/);
+  });
+
   it("can be asked one thing from a terminal", async () => {
     const ask = (...words: string[]) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
@@ -344,14 +424,16 @@ describe("the built helper", { timeout: 20_000 }, () => {
           resolve({ code, stdout, stderr });
         });
       });
-    const answers = await Promise.all([
-      ask("posting", LINK.ashby),
-      ask("still_open", LINK.greenhouse, LINK.ashby),
-      ask("company", "databricks"),
-      ask("company", "--id", "databricks.com"),
-      ask("board_jobs", "lever/OakLine", "ashby/sablemedia"),
-      ask("status"),
-    ]);
+    const answers: Awaited<ReturnType<typeof ask>>[] = [];
+    // One after the other: each starts two programs.
+    for (const words of [
+      ["posting", LINK.ashby],
+      ["still_open", LINK.greenhouse, LINK.ashby],
+      ["company", "databricks"],
+      ["company", "--id", "databricks.com"],
+      ["board_jobs", "lever/OakLine", "ashby/sablemedia"],
+      ["status"],
+    ]) answers.push(await ask(...words));
     expect(answers.map(({ code, stderr }) => ({ code, stderr }))).toEqual(answers.map(() => ({ code: 0, stderr: "" })));
     expect(answers.map(({ stdout }) => JSON.parse(stdout))).toMatchObject([
       { outcome: "open", post: { title: "Product Manager" } },
@@ -363,7 +445,7 @@ describe("the built helper", { timeout: 20_000 }, () => {
     ]);
     expect(await ask("posting")).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("posting takes one link") });
     expect(await ask("start_fill")).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("npm run helper:try") });
-  });
+  }, 90_000);
 });
 
 describe("the files of the helper", () => {
@@ -391,5 +473,29 @@ describe("the files of the helper", () => {
       expect(text).toContain("starts at most one request a second at each job board");
       expect(text).not.toMatch(/\u2014|\/Users\//);
     }
+  });
+
+  it("say in the README what a person has to know, with the numbers of the code", () => {
+    const lists = [`up to ${MOST_LINKS} job links`, `up to ${MOST_BOARDS} company job boards`];
+    const facts = [
+      "It runs with the same access to your computer as you have. Claude does not fence it in.",
+      "**`not-listed`**: the job is not on the company's public list. It is probably closed. But an Ashby job that is shared only by its link can read so while it is still open.",
+      "With the first lookup the helper makes a folder for copies of our public data: `/tmp/job-hunt-hq-` and your user number.",
+      "The helper saves nothing else: no links, no posts and nothing from your tracker.",
+      // Every lookup reads that file, also one that only asks a job board.
+      "Every lookup, also one about a job post only, reads the small file with the number of the newest version there, unless its copy is less than a day old.",
+    ];
+    for (const fact of [...lists, ...facts]) expect(readme).toContain(fact);
+    const said = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
+    expect(said("still_open")).toContain(`up to ${MOST_LINKS} job links`);
+    expect(said("board_jobs")).toContain(`up to ${MOST_BOARDS} public job boards`);
+    expect(manifest.long_description).toContain(facts[0]);
+  });
+
+  it("link from the README only to whole addresses, because it is packed without the pages beside it", () => {
+    const links = [...readme.matchAll(/\]\(([^)]*)\)/g)].map((match) => match[1]);
+    expect(links.length).toBeGreaterThan(2);
+    for (const link of links) expect(link).toMatch(/^https:\/\/github\.com\/hjun-escape\/job-hunt-hq\b/);
+    expect(read("CONTRIBUTING.md")).toContain("\n## Changing the helper\n");
   });
 });

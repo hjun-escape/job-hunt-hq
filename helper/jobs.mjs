@@ -160,8 +160,8 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
           const isMissing = verdict.outcome === "not-listed" || ("why" in verdict && verdict.why === "board-empty");
           if (!isMissing || link.site === "ashby") return verdict;
         }
-        // Greenhouse is asked again for a job that its board does not list, also when that lists none at all. So the
-        // two functions never say different things of one job.
+        // Greenhouse is asked again for a job that its board does not list, also when that lists none at all. So of
+        // one job the two functions never say open and not listed, or open and that its board is empty.
         const answer = await readByAddress(link, ask, () => boardOf(link));
         return answer.outcome === "open" ? { outcome: "open" } : answer;
       };

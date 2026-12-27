@@ -3,10 +3,15 @@
 // helper gives to the site. No request leaves the computer.
 // FAKE_WEB says what goes wrong: "refuse" breaks every connection, "fault" throws what no network throws, and
 // "clock-set-back" sets the time of day back by an hour with the first request to a job board.
+// The program ends after 30 seconds, or after FAKE_WEB_LIFE_MS: no test takes that long, and one that was stopped cannot
+// end what it has started.
 
 import { appendFileSync, readFileSync } from "node:fs";
 
-const { FAKE_WEB, FAKE_WEB_LOG } = process.env;
+const { FAKE_WEB, FAKE_WEB_LOG, FAKE_WEB_LIFE_MS = "30000" } = process.env;
+setTimeout(() => {
+  process.stderr.write("This program of a test has run for too long.\n", () => process.exit(1));
+}, Number(FAKE_WEB_LIFE_MS)).unref();
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
 const DATASET = "https://hjun-escape.github.io/job-hunt-hq/data/v1/";
@@ -27,6 +32,7 @@ const ANSWERS = new Map([
   ...[engineer, secondEngineer].map((job) => [`${LEVER}/${job.id}`, job]),
   [`${DATASET}meta.json`, read("../plugin/samples/meta.json")],
   [`${DATASET}companies/databricks.com.json`, read("../plugin/samples/databricks.json")],
+  [`${DATASET}employers/us/6c9.json`, read("../plugin/samples/citadel.json")],
   [`${DATASET}helper.json`, { version: "0.2.0" }],
   ...[..."0ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((letter) => [
     `${DATASET}index/${letter}.json`,

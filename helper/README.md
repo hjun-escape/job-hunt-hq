@@ -1,6 +1,6 @@
 # Job Hunt HQ Helper
 
-A small program for the Claude app on a Mac. It looks things up for your [Job Hunt HQ](../README.md) tracker that the tracker page cannot reach itself: public job posts, and our public data about employers.
+A small program for the Claude app on a Mac. It looks things up for your [Job Hunt HQ](https://github.com/hjun-escape/job-hunt-hq#readme) tracker that the tracker page cannot reach itself: public job posts, and our public data about employers.
 
 It only reads public pages. It cannot send an application, and it changes nothing in your tracker.
 
@@ -8,7 +8,7 @@ It only reads public pages. It cannot send an application, and it changes nothin
 
 | Tool | What you get |
 | --- | --- |
-| `company` | Which employers a name can mean, and what our public data says of one of them: its past filings to sponsor foreign workers in the United States and Canada. |
+| `company` | Which employers a name can mean, and what our public data says of one of them: its past filings to sponsor foreign workers in the United States and Canada, by year, with the most frequent roles and places and the pay offered on the American ones. For some companies we also have a profile: their mission and values, how they hire, their rules for applications, and how long to wait before you apply again, each with its source. |
 | `posting` | One job post, from its link: title, places, closing date if there is one, and the text. |
 | `still_open` | For up to 40 job links, whether each job is still listed. |
 | `board_jobs` | The open jobs on up to 10 company job boards: titles, places and dates. |
@@ -41,8 +41,21 @@ The text of a post is copied from the web. Nobody has checked it.
 1. Download the file `job-hunt-hq-helper-<version>.mcpb` from the [releases](https://github.com/hjun-escape/job-hunt-hq/releases).
 2. Double-click it. The Claude app opens and shows what you are about to install. Confirm it there.
 3. Wait up to a minute. The app needs that long to connect it.
+4. See whether it is connected: start a new chat in the Claude app and ask for the status of the Job Hunt HQ Helper. When it is, Claude finds the tool `status` and tells you the helper's version and which job boards are turned on. If Claude knows no such tool, wait a little and ask in another new chat.
 
 The helper never updates itself. To get a newer version, download the new file and install it in the same way.
+
+### Check the file
+
+The file holds nothing but what is in this repository, and the same sources always give the same file. So you can build it yourself and compare the two. You need Git and Node 24. In the Terminal app, with the version of your file in place of `<version>`:
+
+    git clone --branch helper-v<version> https://github.com/hjun-escape/job-hunt-hq.git
+    cd job-hunt-hq
+    npm ci
+    npm run helper:build
+    shasum -a 256 dist/job-hunt-hq-helper-<version>.mcpb ~/Downloads/job-hunt-hq-helper-<version>.mcpb
+
+The last command prints a long number for each file. Install yours only when the two numbers are the same.
 
 ### Turn a job board off
 
@@ -56,7 +69,7 @@ The helper connects to four sites and to nothing else. It gives each one its own
 
 | Site | What it can see |
 | --- | --- |
-| `hjun-escape.github.io` (our public data, on GitHub) | The internet address of your computer, and which files are downloaded: one about the data as a whole, the list of all names when you look for a name, the file that holds the employer you pick, and a small file with the number of the newest version. Never the name you look for. |
+| `hjun-escape.github.io` (our public data, on GitHub) | The internet address of your computer, and which files are downloaded: one about the data as a whole, the list of all names when you look for a name, and the file that holds the employer you pick. Never the name you look for. Every lookup, also one about a job post only, reads the small file with the number of the newest version there, unless its copy is less than a day old. |
 | `boards-api.greenhouse.io` | The internet address of your computer, and which company's list or which post is asked for. |
 | `api.ashbyhq.com` | The internet address of your computer, and which company's board is asked for. A board always comes as a whole, so Ashby does not see which post you mean. |
 | `api.lever.co` | The internet address of your computer, and which company's list or which post is asked for. |
@@ -86,4 +99,4 @@ If you also use the company lookup skill in Claude Code, its copies stay. They a
 
 ## Questions and problems
 
-Write to us on the [issues page](https://github.com/hjun-escape/job-hunt-hq/issues). It is public, so leave out anything private. How to build the helper yourself is in [CONTRIBUTING.md](../CONTRIBUTING.md#changing-the-helper).
+Write to us on the [issues page](https://github.com/hjun-escape/job-hunt-hq/issues). It is public, so leave out anything private. How to build the helper yourself is in [CONTRIBUTING.md](https://github.com/hjun-escape/job-hunt-hq/blob/master/CONTRIBUTING.md#changing-the-helper).
