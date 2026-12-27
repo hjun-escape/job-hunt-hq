@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The helper as people get it: packed into one file, and started as a program of its own.
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
@@ -36,12 +36,23 @@ const ONE_OF_EACH = [
 let root: string;
 let built: Awaited<ReturnType<typeof buildHelper>>;
 const started: ChildProcess[] = [];
+/** Programs that start one of their own. Each leads a process group with both in it, and stays here until both have ended. */
+const groups = new Set<ChildProcess>();
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "jhh-built-test-")));
   built = await buildHelper(join(root, "dist"));
 });
 afterEach(() => {
   for (const child of started.splice(0)) child.kill();
+  // What a test has waited for in vain would run for ever.
+  for (const { pid } of groups) {
+    try {
+      process.kill(-pid!);
+    } catch {
+      // The last program of the group has just ended by itself.
+    }
+  }
+  groups.clear();
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -64,8 +75,9 @@ function emptyPlace() {
     home,
     tmp,
     logs,
-    /** The address of every request, in order. */
-    log: () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n") : []),
+    /** Every request, in order: its address, and the name that the helper gave to the site. */
+    log: (): { url: string; userAgent: string | null }[] =>
+      existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [],
     env: { HOME: home, TMPDIR: tmp, FAKE_WEB_LOG: logFile },
   };
 }
@@ -106,7 +118,8 @@ function start(env: Record<string, string> = {}) {
     for (const { reject } of waiting.values()) reject(new Error(`The helper has ended with ${code}. ${stderr}`));
   });
 
-  const say = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const write = (line: string) => child.stdin.write(`${line}\n`);
+  const say = (message: object) => write(JSON.stringify({ jsonrpc: "2.0", ...message }));
   const request = (method: string, params: object) => {
     say({ id: ++lastId, method, params });
     return lastId;
@@ -118,6 +131,8 @@ function start(env: Record<string, string> = {}) {
     tmp,
     log,
     stderr: () => stderr,
+    /** Sends a line as it is. */
+    write,
     async initialize() {
       const greeting = await answerTo(request("initialize", { protocolVersion: "2025-11-25" }));
       say({ method: "notifications/initialized" });
@@ -223,6 +238,7 @@ describe("the file to install", () => {
 
 describe("the built helper", { timeout: 20_000 }, () => {
   it("answers like the real thing, asks only its four hosts and writes only its copies", async () => {
+    const before = Date.now();
     const { home, tmp, log, ...helper } = start();
     expect(await helper.initialize()).toMatchObject({ serverInfo: { name: "job-hunt-hq-helper", version: manifest.version } });
     expect(await helper.call("status")).toEqual({
@@ -237,7 +253,8 @@ describe("the built helper", { timeout: 20_000 }, () => {
     for (const link of [LINK.greenhouse, LINK.ashby, LINK.lever]) {
       expect(await helper.call("posting", { link })).toMatchObject({ outcome: "open", post: { title: expect.any(String) } });
     }
-    expect(await helper.call("still_open", { links: Object.values(LINK) })).toMatchObject({
+    const checked = await helper.call("still_open", { links: Object.values(LINK) });
+    expect(checked).toMatchObject({
       outcome: "checked",
       jobs: Object.values(LINK).map(() => ({ outcome: "open" })),
     });
@@ -246,10 +263,17 @@ describe("the built helper", { timeout: 20_000 }, () => {
       boards: [{ outcome: "listed" }, { outcome: "listed" }, { outcome: "listed" }],
     });
     expect(await helper.call("company", { name: "databricks" })).toMatchObject({ outcome: "found" });
-    expect(await helper.call("company", { id: "databricks.com" })).toMatchObject({ outcome: "found" });
-    expect(await helper.call("status")).toMatchObject({ newest: { version: "0.2.0" } });
+    const found = await helper.call("company", { id: "databricks.com" });
+    expect(found).toMatchObject({ outcome: "found" });
+    const status = await helper.call("status");
+    expect(status).toMatchObject({ newest: { version: "0.2.0" } });
+    for (const time of [checked.checkedAt, found.savedAt, status.newest.readAt]) {
+      expect(Date.parse(time), time).toBeGreaterThanOrEqual(before);
+      expect(Date.parse(time), time).toBeLessThanOrEqual(Date.now());
+    }
 
-    expect(new Set(log().map((url) => new URL(url).host))).toEqual(new Set(HOSTS));
+    expect(new Set(log().map(({ url }) => new URL(url).host))).toEqual(new Set(HOSTS));
+    expect(new Set(log().map(({ userAgent }) => userAgent))).toEqual(new Set([`job-hunt-hq-helper/${manifest.version}`]));
     expect(listFiles(home)).toEqual([]);
     expect(listFiles(tmp)).not.toEqual([]); // data.mjs says nothing about a refused write.
     for (const file of listFiles(tmp)) expect(file).toMatch(/^job-hunt-hq-[^/]+\//);
@@ -269,7 +293,7 @@ describe("the built helper", { timeout: 20_000 }, () => {
     const helper = start({ JHH_LEVER: "false" });
     expect(await helper.call("status")).toMatchObject({ boards: { ashby: true, greenhouse: true, lever: false } });
     expect(await helper.call("posting", { link: LINK.lever })).toMatchObject({ why: "switched-off" });
-    expect(helper.log().filter((url) => !url.endsWith("/helper.json"))).toEqual([]);
+    expect(helper.log().filter(({ url }) => !url.endsWith("/helper.json"))).toEqual([]);
   });
 
   it("turns a board off for the word false alone", async () => {
@@ -296,13 +320,29 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(helper.stderr()).toMatch(/^posting failed: Error at [\w-]+\.mjs:\d+\n$/);
   });
 
+  it("goes on after a line that is no message", async () => {
+    const helper = start();
+    const underWay = helper.call("posting", { link: LINK.lever });
+    helper.write("no message");
+    expect(await Promise.all([underWay, helper.call("status")])).toMatchObject([{ outcome: "open" }, { outcome: "ok" }]);
+    expect(await helper.end()).toBe(0);
+    expect(helper.stderr()).toBe("A line was no message.\n");
+  });
+
   it("can be asked one thing from a terminal", async () => {
     const ask = (...words: string[]) =>
-      new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) => {
+      new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const env = { ...emptyPlace().env, NODE_OPTIONS: `--import=${FAKE_WEB}` };
-        execFile(process.execPath, [pathOf("../../scripts/try-helper.mjs"), ...words], { cwd: root, env }, (error, stdout, stderr) =>
-          resolve({ code: error?.code ?? 0, stdout, stderr }),
-        );
+        const child = spawn(process.execPath, [pathOf("../../scripts/try-helper.mjs"), ...words], { cwd: root, env, detached: true });
+        groups.add(child);
+        let [stdout, stderr] = ["", ""];
+        child.stdout.setEncoding("utf8").on("data", (text) => (stdout += text));
+        child.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+        // Not before the helper has ended too, because it writes to the same standard error.
+        child.on("close", (code) => {
+          groups.delete(child);
+          resolve({ code, stdout, stderr });
+        });
       });
     const answers = await Promise.all([
       ask("posting", LINK.ashby),

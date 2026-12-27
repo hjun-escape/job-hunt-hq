@@ -1,5 +1,6 @@
 // Takes the place of `fetch` in a helper that a test starts as a program of its own: node --import <this file>.
-// It answers from the samples and writes every address into the file FAKE_WEB_LOG. No request leaves the computer.
+// It answers from the samples and notes every request in the file FAKE_WEB_LOG, with its address and the name that the
+// helper gives to the site. No request leaves the computer.
 // FAKE_WEB says what goes wrong: "refuse" breaks every connection, "fault" throws what no network throws, and
 // "clock-set-back" sets the time of day back by an hour with the first request to a job board.
 
@@ -37,9 +38,10 @@ const realNow = Date.now;
 let setBackMs = 0;
 Date.now = () => realNow() - setBackMs;
 
-globalThis.fetch = async (url, { signal } = {}) => {
+globalThis.fetch = async (url, { signal, headers } = {}) => {
   signal?.throwIfAborted();
-  appendFileSync(FAKE_WEB_LOG, `${url}\n`);
+  const userAgent = new Headers(headers).get("user-agent");
+  appendFileSync(FAKE_WEB_LOG, `${JSON.stringify({ url, userAgent })}\n`);
   if (FAKE_WEB === "refuse") throw new TypeError("fetch failed");
   if (FAKE_WEB === "fault") throw new Error(`No way to ${url}`);
   await null; // The helper notes the time of the request first, and only then the clock changes.

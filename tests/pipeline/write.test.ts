@@ -26,6 +26,8 @@ import type { CaApproval, UsFiling } from "../../pipeline/types";
 
 // Lets a test make one chosen rename inside writeSite fail, to exercise the rollback.
 const renameHook = vi.hoisted(() => ({ fail: null as null | ((from: string, to: string) => boolean) }));
+// Lets a test put another text in the place of what site-static/helper.json holds.
+const helperHook = vi.hoisted(() => ({ text: null as null | string }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -34,6 +36,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       renameHook.fail?.(String(from), String(to))
         ? Promise.reject(Object.assign(new Error("injected rename failure"), { code: "EIO" }))
         : actual.rename(from, to),
+    readFile: ((file, options) =>
+      helperHook.text !== null && String(file).endsWith("/site-static/helper.json")
+        ? Promise.resolve(helperHook.text)
+        : actual.readFile(file, options)) as typeof actual.readFile,
   };
 });
 
@@ -1029,6 +1035,25 @@ describe("decision 9: copy, landing page and docs", () => {
       expect(() => helperFile(text)).toThrow(/site-static\/helper\.json/);
     },
   );
+  it("stops the build for such a helper.json before anything is touched", async () => {
+    const d = tempDir();
+    await writeSite(d, model);
+    writeFileSync(path.join(d, "index.html"), "<p>old page</p>");
+    writeFileSync(path.join(d, "data", "v1", "helper.json"), "{}");
+    const files = snapshot(d);
+    const entries = listEntries(d);
+    const missing = path.join(tempDir(), "site");
+    helperHook.text = '{"version":"0.1"}';
+    try {
+      await expect(writeSite(d, model)).rejects.toThrow(/site-static\/helper\.json/);
+      await expect(writeSite(missing, model)).rejects.toThrow(/site-static\/helper\.json/);
+    } finally {
+      helperHook.text = null;
+    }
+    expect(listEntries(d)).toEqual(entries);
+    expect(snapshot(d)).toEqual(files);
+    expect(existsSync(missing)).toBe(false);
+  });
   it("makes the landing page standalone, with the links and licence lines", () => {
     const page = readFileSync(path.join(ROOT, "site-static", "index.html"), "utf8");
     expect(page).toMatch(/<meta charset="utf-8">/i);
