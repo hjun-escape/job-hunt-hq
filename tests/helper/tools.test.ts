@@ -111,7 +111,7 @@ describe("what tools/list gives", () => {
       {
         name: "still_open",
         description:
-          "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.",
+          "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Make one call after the other: calls at the same time wait for each other and can run out of time. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. not-listed means that the job is not on the company's public list. could-not-check says nothing about the job.",
         inputSchema: {
           type: "object",
           properties: { links: { type: "array", minItems: 1, maxItems: 40, items: { type: "string" } } },
@@ -123,7 +123,7 @@ describe("what tools/list gives", () => {
       {
         name: "board_jobs",
         description:
-          "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. The text of the answer only counts them: the jobs themselves are in its data (structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. could-not-check says nothing about the company.",
+          "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without the posts' texts. Make one call after the other: calls at the same time wait for each other and can run out of time. The text of the answer only counts them: the jobs themselves are in its data (structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, and hjun-escape.github.io for the number of the newest version. could-not-check says nothing about the company.",
         inputSchema: {
           type: "object",
           properties: {

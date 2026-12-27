@@ -459,6 +459,58 @@ describe("many links at once", () => {
     expect(starts).toHaveLength(45);
   });
 
+  describe("that share one line at a job board", () => {
+    /** The real door, on a clock of its own: when that shows 90 seconds, the time of every call is up. */
+    function throughTheDoor(reply: (url: string) => Response) {
+      const calls: AbortController[] = [];
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const limit = new AbortController();
+        if (ms === LIMITS.totalMs) calls.push(limit);
+        return limit.signal;
+      });
+      let time = 0;
+      const sent: string[] = [];
+      const web = createWeb({
+        version: "0.1.0",
+        now: () => time,
+        wait: async (ms) => {
+          // Until the answers that are there have been read.
+          for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+          time += ms;
+          if (time >= LIMITS.totalMs) for (const call of calls) call.abort(new DOMException("x", "TimeoutError"));
+        },
+        fetch: async (url) => (sent.push(url), reply(url)),
+      });
+      return { sent, jobs: createJobs({ web, now: () => NOON, on: ON }) };
+    }
+    /** No post is there, and every board lists another job. */
+    const allGone = (url: string) => {
+      if (/\/(jobs\/\d+|[0-9a-f-]{36})$/.test(url)) return new Response("{}", { status: 404 });
+      return Response.json(url.includes("lever") ? [{ id: OTHER }] : { jobs: [{ id: 1 }], meta: { total: 1 } });
+    };
+
+    it.each([
+      ["lever", (i: number) => `https://jobs.lever.co/OakLine${i}/${U}`],
+      ["greenhouse", (i: number) => `https://job-boards.greenhouse.io/oakline${i}/jobs/4012345`],
+    ])("answers the first links in full when two calls at once run out of time: %s", async (_, linkOf) => {
+      const { sent, jobs } = throughTheDoor(allGone);
+      const links = Array.from({ length: 80 }, (_, i) => linkOf(i));
+      const read = await Promise.all([jobs.stillOpen(links.slice(0, 40)), jobs.stillOpen(links.slice(40))]);
+      const said = read.map((call) => call.jobs.map((job) => ("why" in job ? job.why : job.outcome)));
+      // Each job that is gone needs two requests, and 90 seconds have room for 90.
+      expect(said).toEqual([Array(40).fill("not-listed"), [...Array(4).fill("not-listed"), ...Array(36).fill("no-time")]]);
+      expect(sent).toHaveLength(90);
+    });
+
+    it.each(["lever", "greenhouse"] as const)("asks for the board of a post that is gone ahead of links that wait: %s", async (site) => {
+      const { sent, jobs } = throughTheDoor(allGone);
+      const links = Array.from({ length: 5 }, (_, i) => (site === "lever" ? `https://jobs.lever.co/Fernway${i}/${U}` : `https://job-boards.greenhouse.io/fernway${i}/jobs/1`));
+      const [read] = await Promise.all([jobs.posting(LINK[site]), jobs.stillOpen(links)]);
+      expect(read).toHaveProperty("outcome", "not-listed");
+      expect([sent[0], sent[2]]).toEqual([POST[site], BOARD[site]]);
+    });
+  });
+
   it("answers no link with no job", async () => {
     expect(await jobsWith().stillOpen([])).toEqual({ checkedAt: "2026-12-25T12:00:00.000Z", jobs: [] });
   });

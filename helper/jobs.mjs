@@ -74,7 +74,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
   }
 
   /**
-   * One call, whose time starts now: the way it asks, and the way it waits for its parts.
+   * One call, whose time starts now: the two ways it asks, and the way it waits for its parts.
    * @param {AbortSignal} [signal] the caller's
    */
   function startCall(signal) {
@@ -84,11 +84,11 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
     const timeUp = AbortSignal.timeout(limits.totalMs);
     const until = AbortSignal.any([over, timeUp]);
 
-    /** @type {Ask} */
-    async function ask(url) {
+    /** @param {string} url @param {boolean} isFollowUp @returns {Promise<Answer>} */
+    async function request(url, isFollowUp) {
       try {
         // The request's own time is counted by `web`, because a request can wait for its turn longer than that.
-        const response = await web(url, { signal: until, timeoutMs: limits.requestMs });
+        const response = await web(url, { signal: until, timeoutMs: limits.requestMs, isFollowUp });
         if (response.status === 200) return { data: await readJson(endingInTurn(response, over), limits.maxBytes) };
         response.body?.cancel().catch(() => {}); // Nobody reads it, and it would hold the connection.
         return { why: response.status === 404 ? "not-found" : "no-answer" };
@@ -115,7 +115,11 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       }
     }
 
-    return { ask, together };
+    /** @type {Ask} */
+    const ask = (url) => request(url, false);
+    /** For the second question about a job: without it the answer to the first proves nothing. @type {Ask} */
+    const askNext = (url) => request(url, true);
+    return { ask, askNext, together };
   }
 
   return {
@@ -126,11 +130,11 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
      * @returns {Promise<Verdict & { checkedAt: string, job?: string, page?: string, post?: Post }>}
      */
     async posting(text, signal) {
-      const { ask } = startCall(signal);
+      const { ask, askNext } = startCall(signal);
       const checkedAt = new Date(now()).toISOString();
       const link = readLink(text);
       if ("problem" in link) return { ...unsure(link.problem), checkedAt };
-      const answer = on[link.site] ? await readJob(link, ask) : unsure("switched-off");
+      const answer = on[link.site] ? await readJob(link, ask, askNext) : unsure("switched-off");
       return { ...answer, checkedAt, job: link.job, page: link.page };
     },
 
@@ -141,7 +145,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
      * @returns {Promise<{ checkedAt: string, jobs: (Verdict & { job?: string })[] }>}
      */
     async stillOpen(texts, signal) {
-      const { ask, together } = startCall(signal);
+      const { ask, askNext, together } = startCall(signal);
       const checkedAt = new Date(now()).toISOString();
       /** @type {Map<string, Promise<Verdict>>} */
       const verdicts = new Map();
@@ -149,8 +153,10 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
       /** @type {Map<string, Promise<Listed | Unsure>>} */
       const boards = new Map();
 
+      // On Lever the post is asked for first and then the board, on the others the board first.
       /** @param {JobLink} link */
-      const boardOf = (link) => once(boards, sameBoard(link), async () => idsOn(await readBoard(link, ask)));
+      const boardOf = (link) =>
+        once(boards, sameBoard(link), async () => idsOn(await readBoard(link, link.site === "lever" ? askNext : ask)));
       /** @param {JobLink} link @returns {Promise<Verdict>} */
       const check = async (link) => {
         // One board answers for all of its jobs at once. Not on Lever: there the list carries the text of every post,
@@ -162,7 +168,7 @@ export function createJobs({ web, now, on, limits = LIMITS }) {
         }
         // Greenhouse is asked again for a job that its board does not list, also when that lists none at all. So of
         // one job the two functions never say open and not listed, or open and that its board is empty.
-        const answer = await readByAddress(link, ask, () => boardOf(link));
+        const answer = await readByAddress(link, link.site === "lever" ? ask : askNext, () => boardOf(link));
         return answer.outcome === "open" ? { outcome: "open" } : answer;
       };
 
@@ -241,9 +247,15 @@ function once(made, key, make) {
   return first;
 }
 
-/** One job with its post. @param {JobLink} link @param {Ask} ask @returns {Promise<Verdict & { post?: Post }>} */
-async function readJob(link, ask) {
-  if (link.site !== "ashby") return readByAddress(link, ask, async () => idsOn(await readBoard(link, ask)));
+/**
+ * One job with its post.
+ * @param {JobLink} link
+ * @param {Ask} ask
+ * @param {Ask} askNext for a second question
+ * @returns {Promise<Verdict & { post?: Post }>}
+ */
+async function readJob(link, ask, askNext) {
+  if (link.site !== "ashby") return readByAddress(link, ask, async () => idsOn(await readBoard(link, askNext)));
   // A post on Ashby has no address of its own. The board holds every post in full.
   const board = await readBoard(link, ask);
   const job = "why" in board ? undefined : board.jobs.find((each) => idOf(link.site, each) === link.id);

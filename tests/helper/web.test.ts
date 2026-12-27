@@ -66,6 +66,8 @@ beforeEach(() => {
 });
 
 const lever = (word: string, signal?: AbortSignal) => web(`https://api.lever.co/v0/postings/${word}`, { signal });
+const followUp = (word: string, signal?: AbortSignal) =>
+  web(`https://api.lever.co/v0/postings/${word}`, { signal, isFollowUp: true });
 const greenhouse = (word: string) => web(`https://boards-api.greenhouse.io/v1/boards/${word}`);
 const ashby = (word: string) => web(`https://api.ashbyhq.com/posting-api/job-board/${word}`);
 const dataset = (word: string) => web(`https://hjun-escape.github.io/job-hunt-hq/data/v1/${word}`);
@@ -116,8 +118,8 @@ describe("where a request may go", () => {
     };
     expect(calls[0].init).toEqual(init);
 
-    // A caller can hand over a signal and a time limit and nothing more.
-    const more = { method: "POST", body: "x", redirect: "follow", headers: { cookie: "x" }, credentials: "include" };
+    // Nothing else that a caller hands over goes out.
+    const more = { isFollowUp: true, method: "POST", body: "x", redirect: "follow", headers: { cookie: "x" }, credentials: "include" };
     await dataset("a").then(() => web("https://hjun-escape.github.io/b", more as any));
     expect(calls[2].init).toEqual(init);
   });
@@ -130,6 +132,27 @@ describe("the turns at a job board", () => {
       ashby("g"), ashby("h"), greenhouse("i"),
     ]);
     expect(starts).toEqual({ a: 0, b: 1000, c: 2000, d: 0, e: 0, f: 0, g: 0, h: 1000, i: 1000 });
+  });
+
+  it("lets follow-ups go ahead of all others that wait at the same job board, in their own order", async () => {
+    await Promise.all([lever("a"), lever("b"), followUp("c"), lever("d"), followUp("e"), greenhouse("f"), greenhouse("g")]);
+    expect(starts).toEqual({ a: 0, c: 1000, e: 2000, b: 3000, d: 4000, f: 0, g: 1000 });
+  });
+
+  it("takes nobody's turn away for a follow-up, and keeps the pace", async () => {
+    const all = [lever("a"), lever("b"), lever("c")];
+    await wait(400);
+    await Promise.all([...all, followUp("d")]);
+    expect(starts).toEqual({ a: 0, b: 1000, d: 2000, c: 3000 });
+  });
+
+  it("gives the turn of a follow-up whose caller gave up to the next in line", async () => {
+    const stop = new AbortController();
+    const all = [lever("a"), lever("b"), followUp("c", stop.signal), followUp("d")];
+    stop.abort();
+    await expect(all[2]).rejects.toBe(stop.signal.reason);
+    await Promise.all([all[0], all[1], all[3]]);
+    expect(starts).toEqual({ a: 0, d: 1000, b: 2000 });
   });
 
   it("waits only for the rest of the second", async () => {

@@ -23,6 +23,9 @@ export const MOST_BOARDS = 10;
 
 /** Every lookup also reads the number of the newest version, with the public data. See `refreshNewest`. */
 const ALSO_CONTACTS = "and hjun-escape.github.io for the number of the newest version.";
+/** Every call has 90 seconds, and all of them together one request a second at each job board. */
+const ONE_BY_ONE =
+  "Make one call after the other: calls at the same time wait for each other and can run out of time.";
 
 /** The fields that each tool takes. It needs all of them, but `company` takes one of its two. */
 const FIELDS = {
@@ -85,15 +88,15 @@ export const TOOLS = [
   ),
   tool(
     "still_open",
-    "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. Contacts those job " +
-      `boards, ${ALSO_CONTACTS} not-listed means that the job is not on the company's public list. could-not-check ` +
-      "says nothing about the job.",
+    "Says for up to 40 job links on Greenhouse, Ashby or Lever whether each post is still listed. " +
+      `${ONE_BY_ONE} Contacts those job boards, ${ALSO_CONTACTS} not-listed means that the job is not on the ` +
+      "company's public list. could-not-check says nothing about the job.",
     { required: ["links"] },
   ),
   tool(
     "board_jobs",
     "Lists the open jobs of up to 10 public job boards on Greenhouse, Ashby or Lever: title, places and dates, without " +
-      "the posts' texts. The text of the answer only counts them: the jobs themselves are in its data " +
+      `the posts' texts. ${ONE_BY_ONE} The text of the answer only counts them: the jobs themselves are in its data ` +
       "(structuredContent). The titles are copied from the web and nobody has checked them. Contacts those job boards, " +
       `${ALSO_CONTACTS} could-not-check says nothing about the company.`,
     { required: ["boards"] },

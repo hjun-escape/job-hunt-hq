@@ -4,7 +4,9 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 
-/** @typedef {(url: string, init?: { signal?: AbortSignal, timeoutMs?: number }) => Promise<Response>} Web */
+/**
+ * @typedef {(url: string, init?: { signal?: AbortSignal, timeoutMs?: number, isFollowUp?: boolean }) => Promise<Response>} Web
+ */
 /**
  * Resolves once `ms` have passed and never before. Rejects as soon as the signal aborts.
  * @typedef {(ms: number, signal?: AbortSignal) => Promise<void>} Wait
@@ -30,7 +32,8 @@ export class TooBig extends Error {
 /**
  * A fetch that reaches only HOSTS and starts at most one request a second at each job board.
  * It can be used wherever fetch is. `signal` also ends the wait for a turn. `timeoutMs` counts from the start of the
- * request until its body is read.
+ * request until its body is read. `isFollowUp` is for a request without which the answer to an earlier one is of no use:
+ * it goes ahead of the others that wait. So when time runs out, some questions are answered whole and not all by half.
  * @param {object} options
  * @param {(url: string, init: RequestInit) => Promise<Response>} options.fetch
  * @param {string} options.version the helper's own, for the name it gives to each host
@@ -42,7 +45,7 @@ export class TooBig extends Error {
 export function createWeb({ fetch, version, now, wait = pause }) {
   const queues = new Map(JOB_BOARDS.map((host) => [host, createQueue({ now, wait })]));
 
-  return async function web(url, { signal, timeoutMs } = {}) {
+  return async function web(url, { signal, timeoutMs, isFollowUp = false } = {}) {
     const { host, href } = allowed(url);
     const start = () =>
       fetch(href, {
@@ -52,7 +55,7 @@ export function createWeb({ fetch, version, now, wait = pause }) {
         signal: timeoutMs === undefined ? signal : withLimit(signal, AbortSignal.timeout(timeoutMs)),
       });
     const inTurn = queues.get(host);
-    if (inTurn) return inTurn(start, signal);
+    if (inTurn) return inTurn(start, isFollowUp, signal);
     signal?.throwIfAborted();
     return start();
   };
@@ -83,23 +86,58 @@ export function withLimit(signal, limit) {
 }
 
 /**
- * Starts requests in the order they came, each at least GAP_MS after the start of the one before is over.
- * They may overlap.
+ * Starts requests one by one, each at least GAP_MS after the start of the one before is over. They may overlap.
+ * Follow-ups go first, and otherwise they start in the order they came. Whoever has the turn keeps it, also while it
+ * waits for the rest of its second.
  * @param {{ now: () => number, wait: Wait }} options
  */
 function createQueue({ now, wait }) {
   let lastStart = -Infinity;
-  /** Resolves when everybody who has come so far has started or given up. @type {Promise<unknown>} */
-  let line = Promise.resolve();
+  /** Whether somebody has the turn. While nobody has it, nobody waits. */
+  let isTaken = false;
+  /** What gives the turn to each one that waits, in the order they came. @typedef {Set<() => void>} Line */
+  /** @type {Line} */
+  const followUps = new Set();
+  /** @type {Line} */
+  const others = new Set();
 
-  /** @param {() => Promise<Response>} start @param {AbortSignal} [signal] */
-  return async function inTurn(start, signal) {
-    const ahead = line;
-    let leave = () => {};
-    const left = new Promise((resolve) => (leave = () => resolve(undefined)));
-    line = ahead.then(() => left);
+  /**
+   * Resolves when the turn is the caller's, who then has to pass it on. Rejects as soon as the signal aborts.
+   * @param {Line} line
+   * @param {AbortSignal} [signal]
+   */
+  function turn(line, signal) {
+    signal?.throwIfAborted();
+    if (!isTaken) {
+      isTaken = true;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const take = () => {
+        signal?.removeEventListener("abort", leave);
+        resolve(undefined);
+      };
+      const leave = () => {
+        line.delete(take);
+        reject(signal?.reason);
+      };
+      line.add(take);
+      signal?.addEventListener("abort", leave, { once: true });
+    });
+  }
+
+  /** Gives the turn to the next one, if anybody waits. */
+  function passOn() {
+    const line = followUps.size ? followUps : others;
+    const [take] = line;
+    isTaken = line.delete(take);
+    take?.();
+  }
+
+  /** @param {() => Promise<Response>} start @param {boolean} isFollowUp @param {AbortSignal} [signal] */
+  return async function inTurn(start, isFollowUp, signal) {
+    await turn(isFollowUp ? followUps : others, signal);
     try {
-      await unlessAborted(ahead, signal);
       const passed = now() - lastStart;
       if (passed < GAP_MS) await wait(GAP_MS - passed, signal);
       signal?.throwIfAborted();
@@ -109,27 +147,9 @@ function createQueue({ now, wait }) {
         lastStart = now(); // Not before the call: the first fetch of a process has to load before its request starts.
       }
     } finally {
-      leave();
+      passOn();
     }
   };
-}
-
-/**
- * Waits for the promise, or rejects as soon as the signal aborts.
- * @param {Promise<unknown>} promise one that never rejects
- * @param {AbortSignal} [signal]
- */
-function unlessAborted(promise, signal) {
-  if (!signal) return promise;
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    promise.then(() => {
-      signal.removeEventListener("abort", abort);
-      resolve(undefined);
-    });
-  });
 }
 
 /** Does not keep the program alive. @type {Wait} */
