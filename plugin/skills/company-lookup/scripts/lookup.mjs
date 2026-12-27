@@ -285,6 +285,9 @@ function latestOut(lib, meta, latest, filtered, unit, wanted) {
   const unfiltered = wanted
     ? " The role or place filter could not be applied for this year. That is not the same as none found."
     : "";
+  if (!Number.isFinite(year)) {
+    return { noBlock, note: "The data has no complete year for this program yet. See partial and history." };
+  }
   if (noBlock) {
     const note = "The data has nothing for this employer in this year. This does not mean there were none.";
     return { year, noBlock, note: note + unfiltered };

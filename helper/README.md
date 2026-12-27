@@ -84,7 +84,7 @@ It starts at most one request a second at each job board. Each running copy coun
 
 With the first lookup the helper makes a folder for copies of our public data: `/tmp/job-hunt-hq-` and your user number. It does not make it when it starts, and `status` does not make it either.
 
-A copy is used again for a day. An older one is used only when the site cannot be reached or gives something the helper cannot use, and the answer says so. The names of the copies can show which employers you looked up. A page that uses the helper can find that out too: an answer from a copy comes faster, and an old copy goes out with the time at which it was saved. The helper saves nothing else: no links, no posts and nothing from your tracker. It never deletes the copies.
+A copy is used again for a day. An older one is used when no new one could be downloaded, and the answer says so. The names of the copies can show which employers you looked up. A page that uses the helper can find that out too: an answer from a copy comes faster, and an old copy goes out with the time at which it was saved. The helper saves nothing else: no links, no posts and nothing from your tracker. It never deletes the copies.
 
 ## Removing it
 

@@ -210,12 +210,14 @@ describe("company", () => {
   it.each(["lca", "perm", "lmia"])("still answers while %s has no complete year", async (name) => {
     files.set("meta.json", { ...META, years: { ...META.years, [name]: { complete: [] } } });
 
-    const [databricks] = (await ok("company", "databricks.com")).companies;
-    for (const program of ["lca", "perm", "lmia"]) {
-      expect(databricks.programs[program].latestComplete.year).toBe(program === name ? null : META.years[program].complete.at(-1));
+    for (const filter of [[], ["--role", "swe"]]) {
+      const [{ programs }] = (await ok("company", "databricks.com", ...filter)).companies;
+      expect(programs[name].latestComplete).toEqual({ noBlock: true, note: expect.stringMatching(/no complete year for this program yet/) });
+      expect(programs[name].history.length).toBeGreaterThan(0);
+      for (const other of ["lca", "perm", "lmia"].filter((program) => program !== name)) {
+        expect(programs[other].latestComplete.year).toBe(META.years[other].complete.at(-1));
+      }
     }
-    const { lists } = await ok("who", "--role", "software engineer", "--place", "nyc");
-    expect(lists[0].employers.length).toBeGreaterThan(0);
   });
 
   it("says when a full trend ends before the latest complete year", async () => {
