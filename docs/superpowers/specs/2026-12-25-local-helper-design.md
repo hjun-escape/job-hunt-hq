@@ -1,6 +1,6 @@
 # Local helper and buttons: design
 
-Status: approved by the maintainer on 2026-12-25. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Helper 1, the five lookups, is built. The tracker's half of it and helper 2 are not. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page and the lookups were not part of it (see [What the test showed](#what-the-test-showed)).
+Status: approved by the maintainer on 2026-12-25. The way of building it was picked on 2026-12-25 (see [Approaches](#approaches)). Helper 1, the five lookups, is built. The tracker's half of it and helper 2 are not. A throwaway test on 2026-12-25 showed that the start works on a Mac, with the page open beside a Code session: a press on a private page reached a helper, and the helper opened a Claude session with the text filled in. The way back to the page was not part of it. On 2026-12-27 the maintainer installed helper 1, and every lookup worked from a private page in the app (see [What the test showed](#what-the-test-showed)).
 
 ## Intent
 
@@ -126,7 +126,7 @@ And after the person told Claude which ones went out:
 
 **When one job is in several batches,** `sent` counts over everything. Otherwise the newest word counts, and `stopped` never hides a batch that did begin.
 
-While something is with Claude, the page asks again when it is opened, when it comes back to the front, and once a minute while it is in view. With nothing there, it asks only on a visit to Settings or after a press, because the app asks Anthropic before each call whether the page may make it. If the app turns out to ask the person each time, or to refuse a call that nobody pressed for, the page asks only after a press or a visit to Settings, and shows its last note until then.
+**The first call of an opening comes from a press.** When helper 1 was tried, the app asked the person once, as soon as the page called without a press. Whether it asks again at the next opening is not known. So a page that was just opened shows its last note with its time and a button "Ask the helper", and Settings has "Look for the helper". After an answer the page asks again by itself while something is with Claude: when it comes back to the front, and once a minute while it is in view. With nothing there, only a press asks, because the app asks Anthropic before each call whether the page may make it. Once it is seen that no question comes back, the page may also ask by itself when it is opened.
 
 **"Mark 4 applied"** leaves out every job that is deleted, closed, at Applied or later, or already has an applied date. The tracker's own stage always wins, and such jobs leave the line. The date is the day the skill noted the job as sent. It is shown and can be changed, because people often tell Claude later. Records are written one at a time, a failed one is named, and each has its own Undo. "I sent these" and "Yes, mark applied" open the same list, with today's date. After "I sent these" it holds only the jobs that are `ready` or `needs-you`, each with an empty box, and the person ticks the ones that went out. Both buttons are there so that someone who sends from the Chrome tabs and never goes back to the session is not told to send again.
 
@@ -226,9 +226,9 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
 - It can look up public pages and open a Claude session for jobs you chose. It cannot send an application.
-- It works in the Claude app on the computer where it is installed. A test version answered a private test page that was open beside a Code session. In a web browser it does not work, and the buttons there give you text to copy.
+- It works in the Claude app on the computer where it is installed. We have used every lookup from a private page that was open beside a Code session, and from the same page after it was moved away from the session. We have not tried a page that was opened without a session. In a web browser it does not work, and the buttons there give you text to copy.
 - We do not promise that a tracker with the helper can be shared by a link that anyone can open.
-- It cannot tell which page is calling. Any page that names it may use the lookups without a question. Such a page can also find out whether you looked up an employer, and sometimes when.
+- It cannot tell which page is calling. The Claude app may ask you when a page first uses the helper, but do not count on it. A page that may use it can use every lookup without another question. Such a page can also find out whether you looked up an employer, and sometimes when. So say yes only to a page you trust.
 - Claude in your other sessions can see its tools too. The one that starts a session is marked so that Claude Code asks every time before it uses it. An ordinary chat may not ask. Either way a start only opens a session that waits for you.
 - If you tick "Don't ask again", the app stops asking for that button, probably also after the page or the helper changes. We found no place to undo it.
 - People you share the tracker with may be able to change its links. Check the address before you start.
@@ -298,7 +298,19 @@ The sources disagreed on the base of this design, so a throwaway test came befor
 | Can a scheduled job write its start and end to the page? | Yes, once, from a one-time task on this Mac with nobody present. | The line for recurring jobs can be built. A job in the cloud is tried before the email check relies on it. |
 | Can the page still be shared? | Not settled. In Chrome the menu offers "Only people invited" and "Anyone with the link". Neither was used. In the app the maintainer noted "Uses connectors" as a reason against the public link. | We promise no public link for a tracker with the helper, and the install text says so. |
 
+**Helper 1 in the app.** On 2026-12-27 the maintainer installed version 0.1.0 and used it from a private check page, with version 20.3155.1 of the Claude app. The page kept its own record of 20 steps, all from one opening.
+
+| Question | What we saw | What follows |
+|---|---|---|
+| Does `status` go out by itself when the page opens? | Yes. The app then asked the person, once. The answer came after 4.3 seconds, a later one after 0.1. | The first call of an opening comes from a press. |
+| Do the lookups work inside the app? | Yes, all of them, twice. Ten boards with 4,101 jobs took 4.3 seconds and 0.9 MB, one post less than a second, five links 3 seconds, an employer by name 1.3 seconds with the download and 0.5 without. | The page's waiting times are long enough. |
+| Does a switch reach the helper without a restart of the app? | Yes. The app starts the helper anew when a setting changes. Four seconds later `status` named the board as off. | Nothing to add. |
+| Does it work without a session beside the page? | The page was moved away from the session while it was open, and every lookup went on working. A page that was opened without a session was not tried. | The install text says both. |
+| Where are the copies of public data? | In `/tmp/job-hunt-hq-<user number>`, made with the first lookup of an employer, for this user only. | The steps for removing them name the right folder. |
+
 **Not tried,** and written here as the worse case:
+
+- whether the app's question about the helper comes back at the next opening of the page, or after a new version of it, and what exactly it says. The tracker gets new versions often, so this is looked at when the tracker first has the helper;
 
 - whether "Don't ask again" ends with a new version of the page or the helper;
 - whether Claude Code really asks each time before it uses the start tool, and whether an ordinary chat does. The first rests on the documentation of the marker and is tried before helper 2 is released. The marker was on the test's start tool, and the page's own button worked with it;
@@ -311,7 +323,7 @@ Anthropic's public page still says that a published page cannot call local serve
 
 1. **The test.** Done on 2026-12-25.
 2. **Without the helper:** the line for recurring jobs with the texts that make a job write its record. "Copy for Claude" comes with the lookups, and for forms once the form filling skill can take a list.
-3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`, and `board_jobs` for the new jobs list. Its first step settles two points the test left open: whether it answers from the Artifacts list, and whether the page may ask `status` by itself when it opens. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
+3. **Helper 1, lookups only:** `status`, `company`, `posting`, `still_open`, and `board_jobs` for the new jobs list. Tried in the app on 2026-12-27. One point is left open: a page that is opened from the Artifacts list with no session. No Claude, and little at risk: they read public pages, although a job board does see which jobs someone asks about. It proves the path before anything private uses it. The file with the newest version number goes on our public site in the same step.
 4. **Helper 2:** `start_fill` and the way back, after the form filling skill has passed a small real batch. Everyone installs the new file and publishes the tracker again.
 
 Buttons go in after the dashboard's new look and the lost-typing fix, since both change the same pages.

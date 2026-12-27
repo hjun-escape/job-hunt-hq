@@ -509,9 +509,9 @@ describe("the files of the helper", () => {
     const lists = [`up to ${MOST_LINKS} job links`, `up to ${MOST_BOARDS} company job boards`];
     const facts = [
       "It runs with the same access to your computer as you have. Claude does not fence it in.",
-      // The test had made-up jobs, and no lookup was part of it.
-      "A test version answered a private test page that was open beside a Code session.",
-      "Such a page can also find out whether you looked up an employer, and sometimes when.",
+      // Only what was seen in the app, on 2026-12-27.
+      "We have used every lookup from a private page that was open beside a Code session, and from the same page after it was moved away from the session. We have not tried a page that was opened without a session.",
+      "A page that may use it can use every lookup without another question. Such a page can also find out whether you looked up an employer, and sometimes when. So say yes only to a page you trust.",
       "**`not-listed`**: the job is not on the company's public list. It is probably closed. But an Ashby job that is shared only by its link can read so while it is still open.",
       "With the first lookup the helper makes a folder for copies of our public data: `/tmp/job-hunt-hq-` and your user number.",
       "The helper saves nothing else: no links, no posts and nothing from your tracker.",
@@ -520,9 +520,9 @@ describe("the files of the helper", () => {
     ];
     for (const fact of [...lists, ...facts]) expect(readme).toContain(fact);
     // Before anyone installs it, the app shows only the text of the manifest.
-    for (const fact of [facts[0], `Any page that names it may use the lookups without a question. ${facts[2]}`]) {
-      expect(manifest.long_description).toContain(fact);
-    }
+    for (const fact of [facts[0], facts[2]]) expect(manifest.long_description).toContain(fact);
+    // The app asked in one test and not in the other, so neither text promises a question or rules one out.
+    for (const text of [readme, manifest.long_description]) expect(text).toContain("The Claude app may ask you when a page first uses the helper, but do not count on it.");
     const said = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
     expect(said("still_open")).toContain(`up to ${MOST_LINKS} job links`);
     expect(said("board_jobs")).toContain(`up to ${MOST_BOARDS} public job boards`);

@@ -27,8 +27,8 @@ The text of a post is copied from the web. Nobody has checked it.
 ## Before you install it
 
 - It runs with the same access to your computer as you have. Claude does not fence it in.
-- It works in the Claude app, on the computer where you install it. It does not work in a web browser. A test version answered a private test page that was open beside a Code session. We have not seen it work in other places yet.
-- It cannot tell which page is asking. Any page that names it may use the lookups without a question. Such a page can also find out whether you looked up an employer, and sometimes when.
+- It works in the Claude app, on the computer where you install it. It does not work in a web browser. We have used every lookup from a private page that was open beside a Code session, and from the same page after it was moved away from the session. We have not tried a page that was opened without a session.
+- It cannot tell which page is asking. The Claude app may ask you when a page first uses the helper, but do not count on it. A page that may use it can use every lookup without another question. Such a page can also find out whether you looked up an employer, and sometimes when. So say yes only to a page you trust.
 - Whoever you let **edit** your tracker can change the page itself, and so use the helper as you. Give edit rights only to someone you would trust with that.
 - We do not promise that a tracker with the helper can be shared by a link that anyone can open.
 - Claude in your other sessions can see its tools too.
