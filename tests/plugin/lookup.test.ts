@@ -207,6 +207,17 @@ describe("company", () => {
     expect(cohere.trends.lca.ytd).toEqual({ from: 2026, to: 2027, period: "ytd", changePercent: -50, throughFiscalMonth: 3 });
   });
 
+  it.each(["lca", "perm", "lmia"])("still answers while %s has no complete year", async (name) => {
+    files.set("meta.json", { ...META, years: { ...META.years, [name]: { complete: [] } } });
+
+    const [databricks] = (await ok("company", "databricks.com")).companies;
+    for (const program of ["lca", "perm", "lmia"]) {
+      expect(databricks.programs[program].latestComplete.year).toBe(program === name ? null : META.years[program].complete.at(-1));
+    }
+    const { lists } = await ok("who", "--role", "software engineer", "--place", "nyc");
+    expect(lists[0].employers.length).toBeGreaterThan(0);
+  });
+
   it("says when a full trend ends before the latest complete year", async () => {
     const file = sample("cohere.json");
     file.sponsorship.lca = file.sponsorship.lca.filter((b: any) => b.year !== 2026);

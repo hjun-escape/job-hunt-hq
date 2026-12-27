@@ -52,8 +52,8 @@ const isTexts = (/** @type {unknown} */ value) => Array.isArray(value) && value.
 const isObject = (/** @type {unknown} */ value) => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Whether it holds a text under each of its keys. @param {any} value */
 const isLabels = (value) => isObject(value) && Object.values(value).every(isText);
-/** @param {any} value */
-const isYears = (value) => Array.isArray(value) && value.length > 0 && value.every((year) => typeof year === "number");
+/** None is right too: a program can have only the year so far. @param {any} value */
+const isYears = (value) => Array.isArray(value) && value.every((year) => typeof year === "number");
 /** No record is without these two. @param {any} data */
 const isCompany = (data) => isText(data?.id) && isText(data?.name);
 /** Whether it holds what a search reads of an entry of the index. @param {any} data */

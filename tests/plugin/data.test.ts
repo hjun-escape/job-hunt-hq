@@ -328,11 +328,18 @@ describe("an answer of the wrong form", () => {
       ...[undefined, null, {}].map((years) => ({ ...META, years })),
       ...PROGRAMS.map((name) => ({ ...META, years: { ...years, [name]: undefined } })),
       ...PROGRAMS.flatMap((name) =>
-        [undefined, [], 2026, ["2026"], [2025, null]].map((complete) => ({ ...META, years: { ...years, [name]: { complete } } })),
+        [undefined, 2026, ["2026"], [2025, null]].map((complete) => ({ ...META, years: { ...years, [name]: { complete } } })),
       ),
     ].map((wrong) => [wrong]),
   )("is neither given nor saved as meta.json when it has not what every lookup reads: %j", async (wrong) => {
     await isRefused((from) => from.meta(), wrong, META);
+  });
+
+  it.each(PROGRAMS)("is meta.json also while %s has no complete year, as the site may say", async (name) => {
+    const right = { ...META, years: { ...years, [name]: { complete: [] } } };
+    await expect(store(serve(right)).meta()).resolves.toMatchObject({ data: right, stale: false });
+    const down = async () => new Response("", { status: 500 });
+    await expect(store(down).meta()).resolves.toMatchObject({ data: right, stale: false }); // From the copy.
   });
 
   const LISTED = entry("us-6c9c431df6");
