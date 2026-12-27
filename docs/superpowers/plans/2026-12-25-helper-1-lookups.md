@@ -1137,6 +1137,36 @@ In `write.test.ts`: `data/v1/helper.json` is written and equals `site-static/hel
 - [ ] **Step 5: Ask real job boards, by hand,** at most ten requests to each. Pick public posts, write no name into the repository. `npm run helper:build`, then `npm run helper:try` for: one open post on each service; one number that does not exist on a live board; one board that does not exist; a company by name and by id; `still_open` with five links; `board_jobs` for one board of each service, a large one, and one that does not exist. Expected: `open` with a readable text, `not-listed`, `board-not-found`, `found` twice, five answers in order, lists with their places. Look whether Lever's `country` belongs to `categories.location`. A difference becomes a test with made-up names before it is fixed.
 - [ ] **Step 6: Commit** `feat(helper): build the file to install`.
 
+### Task 7b: What the reviews of Tasks 5d, 6b and 7 left
+
+**The last task before the review of the whole branch.** Step 5 of Task 7 was done on 2026-12-26: three lists (1,914 jobs), three open posts, links and boards that do not exist, five links at once and a company by name and id all gave what is written there. Lever's `country` fitted the job's own place in all 315 jobs of one board. Nothing had to be changed for it.
+
+**Files:** Modify `helper/read.mjs`, `helper/jobs.mjs` (a comment), `helper/company.mjs`, `helper/web.mjs`, `helper/server.mjs` (a comment), `helper/tools.mjs` (a comment), `plugin/skills/company-lookup/scripts/data.mjs`, `helper/README.md`, `CONTRIBUTING.md`, `scripts/build-helper.mjs`, and their tests.
+
+- [ ] **Step 1: Places and text, failing tests first.**
+  - `placesCut` also when the cut place then equals one that is already there: 300 and 301 letters, in both orders, on Ashby and Lever. A cut country beside a named place does not count, because no place is lost.
+  - A `template` hides everything until its own end, also inside a drawing or behind one that was never closed: `<svg><foreignObject><template>a</svg>b</template>c` is "c", `<section><svg><path/></section><template><p>hidden words</p></template>Requirements` is "Requirements".
+  - Tests only: the whole list of names that end a drawing, not only those of Task 5d; `</p>` and `</br>` inside one; `<svg><svg><p>a<title/>b</title>c`, `<svg><desc>a<title/>b</title>c</desc></svg>d` and `<math><mi>a<style/>b</style>c</mi></math>d`, all as jsdom reads them; a couple with skin tones at the cut of a place; "Oslo," and "Oslo ,\nParis"; a list of 5 MB whose places hold 90 line breaks each, in proportion.
+  - Accepted, and written beside the promise of 0.2 seconds in Task 5d: places with very many line breaks (0.3 seconds) or flags (0.5 seconds) for 5 MB. No real board has them.
+- [ ] **Step 2: The company lookup, failing tests first.**
+  - `refreshNewest` never rejects, also when the clock throws: everything in it stands in its `try`.
+  - A saved copy that cannot be used is dropped, so that the next call asks again and does not fail for a day: a company file `{}` or `{ "error": "x" }`, an index `[null]` or `[{}]`. The good copy that was there before is not replaced by an answer that has not the form of its file: a company has a text `id` and `name`, each entry of an index is what the lookup reads of it.
+  - The limit of 20 seconds holds on every Node from 20.3 on. `AbortSignal.any` holds its sources weakly there, so the signal with the time is held by a listener of its own while the request runs, in one function for `web.mjs` and `company.mjs`. Test: the request ends by its limit after memory was cleaned (`--expose-gc`), and the code does not lean on the Node here having the repair: the test looks for the listener.
+  - A search whose caller has given up stops between two index files, also when all copies are on the disk.
+  - Test only: a name hangs, and an id is answered all the same.
+- [ ] **Step 3: The build, failing tests first.**
+  - `npm run helper:build` is run once as a program, and the packed README, LICENSE and manifest are compared with their sources. The name of the file is built from `manifest.version` in the test. `buildHelper` refuses a version that is not three numbers.
+  - The switches of the manifest have their exact words for each key, so that Greenhouse and Lever cannot be swapped.
+  - Behind every lookup the temporary folder holds only `meta.json`, `helper.json`, `index/`, `companies/` and `employers/` below one folder, and no link and no text of a post stands in any file.
+  - The six questions from the terminal go one after the other. Programs that a test starts end by themselves after 30 seconds, however the run ends (in `fake-web.mjs`).
+  - The numbers 40 and 10 in the README come from `MOST_LINKS` and `MOST_BOARDS` in the test, which also looks for its sentences on full access, on `not-listed` and on what the helper keeps.
+- [ ] **Step 4: Words.**
+  - `helper/README.md`: every lookup, also one about a job post only, reads the small file with the newest version from the data site; what `company` gives beside the filings; how to check a download (`npm ci`, `npm run helper:build`, `shasum -a 256`, the same number); how a person sees in the app that the helper is connected; whole GitHub addresses for the two links, because the file is packed.
+  - `CONTRIBUTING.md`: before the first release the sentence "There is no file to download yet" goes, and then the file is built.
+  - The comments that say too much: that `posting` and `still_open` never differ (they never say open and not listed, or open and empty, of one job), how the helper ends (a call that waits for its turn at a job board gets no answer then), and which faults `log` hears of.
+- [ ] **Step 5: The two limits in milliseconds that are left,** in `tests/helper/visible.test.ts` and `protocol.test.ts`, measure how the time grows, as those of Task 5d do.
+- [ ] **Step 6:** `tests/helper`, `tests/plugin`, `tests/pipeline` and `npm run typecheck` pass. **Commit** `fix(helper): drop a copy that cannot be used, and keep the time limit on every Node`, then `test(helper): hold the names, the numbers and the files of the built helper`.
+
 ### Task 8: In the Claude app, with the maintainer
 
 Needs the maintainer at the computer for about ten minutes. Before it: the whole-branch review is done and its findings are fixed.
