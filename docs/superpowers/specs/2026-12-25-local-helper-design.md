@@ -134,7 +134,7 @@ While something is with Claude, the page asks again when it is opened, when it c
 
 A job is offered again when its request was replaced or never taken, when the word is `stopped` or `not-filled`, when its link has changed since, when the person answered "No", or when they add it back. "No" is kept in the note, and the skill asks once more before it fills. The note ends when the job is applied, closed or deleted. When the link has changed, "Mark applied" shows both links first.
 
-Of the helper's answers about forms, the page saves only this note. A date is saved when the person presses "Mark applied".
+Of the helper's answers about forms, the page saves only this note. A date is saved when the person presses "Mark applied". That press also takes away `appliedDayUnknown`, as every way of writing an applied date does.
 
 ### Lookups
 
@@ -212,7 +212,7 @@ The skill's script writes one small state file per batch into `requests/`, with 
 
 ### Its limits
 
-- **`start_fill` takes no free text.** Unknown fields, titles, notes and folders are refused, so an order hidden in a job title goes nowhere.
+- **`start_fill` takes no free text.** Unknown fields, titles, notes and folders are refused, so an order hidden in a job title goes nowhere. When a job goes with a certain resume, the page names the file by its code alone: exactly 64 signs of 0 to 9 and a to f, the SHA-256 of its contents. `status` can give back the code, size and name of the resume that was attached. The name is cut to 120 characters and only ever shown as text. Whether it is passed back at all is for the owner to decide before helper 2.
 - **Links are taken apart and built again:** https, exact host, exact path. Whatever follows a `?` is dropped, except the board and the job number on Greenhouse's embed address, which are checked like the others. `start_fill` takes Ashby and Greenhouse. The lookups also take Lever. No address from the page is ever opened as it came.
 - **It connects only to** `hjun-escape.github.io`, `boards-api.greenhouse.io`, `api.ashbyhq.com` and `api.lever.co`, and it starts at most one request a second at each job board. It opens no port and has no background service.
 - **Programs are started with a fixed list of arguments,** never through a shell.
@@ -277,7 +277,7 @@ The job itself writes the record: its title, when a run started and finished, on
 - **A line never looks healthy when it cannot know.** A start or a finish in the future, a next run that is not noted or is more than 40 days away, and a record that cannot be read each have a sentence of their own, with the same button.
 - **Settings lists every recurring job** with the same way to remove its record, so a healthy job that was stopped does not have to be called silent first.
 - **Until our own setup exists,** the README has two short texts: one for a Claude session that makes the first record, and one for the job's own instructions. Neither empties a record that is there.
-- **Suggestions come later.** Once the email design exists, the line can say "3 to record, 2 need you" and open them. Until then it shows no counts, because it would have nothing to open.
+- **The line shows no counts of mail.** What a mail check found has a line of its own on the dashboard, from the job mail design, where it can be opened. This line only says whether the job ran.
 
 A job someone already runs that changes applications by itself should move to suggestions once the page can show them, and not before, or its findings would have nowhere to go. The maintainer has one. Until the email design is built it keeps working as today and only adds its run record, and even that only after asking.
 
