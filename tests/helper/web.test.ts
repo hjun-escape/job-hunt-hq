@@ -310,6 +310,23 @@ describe("the turns at a job board", () => {
     const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
     expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "TimeoutError false\n", stderr: "" });
   }, 30_000);
+
+  // A listener that only kept the limit would let this one go, and with it whatever waits for it.
+  it("holds the signal that waits for the caller and the limit, when nobody else does", () => {
+    const program = `
+      import { withLimit } from ${JSON.stringify(new URL("../../helper/web.mjs", import.meta.url).href)};
+      const caller = new AbortController();
+      const joined = new WeakRef(withLimit(caller.signal, AbortSignal.timeout(20_000)));
+      for (let i = 0; i < 5; i++) {
+        await new Promise(setImmediate);
+        gc();
+      }
+      console.log(joined.deref()?.aborted, caller.signal.aborted);
+    `;
+    const args = ["--expose-gc", "--input-type=module", "--eval", program];
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "false false\n", stderr: "" });
+  }, 30_000);
 });
 
 describe("the wait that the helper brings itself", () => {

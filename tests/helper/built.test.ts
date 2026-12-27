@@ -23,6 +23,9 @@ const manifest = JSON.parse(read("helper/manifest.json"));
 const readme = read("helper/README.md");
 const newest = JSON.parse(read("site-static/helper.json"));
 
+/** What a program with the made-up web says when it is ended because it has run for too long. */
+const TOO_LONG = "This program of a test has run for too long.\n";
+
 const LINK = {
   greenhouse: "https://job-boards.greenhouse.io/cloverlegal/jobs/4012345",
   ashby: "https://jobs.ashbyhq.com/sablemedia/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
@@ -92,6 +95,9 @@ function start(env: Record<string, string> = {}) {
     process.execPath,
     [
       "--permission",
+      // For the time limit of fake-web.mjs. Node warns of it.
+      "--allow-worker",
+      "--disable-warning=SecurityWarning",
       ...readable.map((dir) => `--allow-fs-read=${dir}`),
       ...[logs, tmp, home].map((dir) => `--allow-fs-write=${dir}`),
       `--import=${FAKE_WEB}`,
@@ -115,7 +121,7 @@ function start(env: Record<string, string> = {}) {
       waiting.delete(id);
     }
   });
-  const ended = new Promise<number | null>((resolve) => child.on("close", resolve));
+  const ended = new Promise<number | string | null>((resolve) => child.on("close", (code, signal) => resolve(code ?? signal)));
   ended.then((code) => {
     for (const { reject } of waiting.values()) reject(new Error(`The helper has ended with ${code}. ${stderr}`));
   });
@@ -144,9 +150,9 @@ function start(env: Record<string, string> = {}) {
     /** Starts a call whose answer nobody waits for, and gives its id. */
     begin,
     cancel: (requestId: number) => say({ method: "notifications/cancelled", params: { requestId } }),
-    /** Closes its input and gives the code that it ends with. */
+    /** Closes its input and gives the code that it ends with, or the signal. */
     end: () => (child.stdin.end(), ended),
-    /** The code that it ends with, also when nobody closes its input. */
+    /** The same when nobody closes its input. */
     ended,
   };
 }
@@ -405,8 +411,8 @@ describe("the built helper", { timeout: 20_000 }, () => {
 
   it("ends by itself after a while in a test, also when nobody closes its input", async () => {
     const helper = start({ FAKE_WEB_LIFE_MS: "1000" });
-    expect(await helper.ended).toBe(1);
-    expect(helper.stderr()).toMatch(/^This program of a test has run for too long\.\n$/);
+    expect(await helper.ended).toBe("SIGKILL");
+    expect(helper.stderr()).toBe(TOO_LONG);
   });
 
   it("can be asked one thing from a terminal", async () => {
@@ -446,6 +452,30 @@ describe("the built helper", { timeout: 20_000 }, () => {
     expect(await ask("posting")).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("posting takes one link") });
     expect(await ask("start_fill")).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("npm run helper:try") });
   }, 90_000);
+});
+
+describe("a program with the made-up web", () => {
+  const run = (program: string, env: Record<string, string> = {}) => {
+    const args = [`--import=${FAKE_WEB}`, "--input-type=module", "--eval", program];
+    return spawnSync(process.execPath, args, { env: { ...emptyPlace().env, ...env }, encoding: "utf8", timeout: 20_000 });
+  };
+
+  it("is ended too when its thread is blocked, as in a loop without an end", () => {
+    const blocked = `
+      import { writeSync } from "node:fs";
+      writeSync(1, String(Date.now()));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+    `;
+    const { signal, stdout, stderr } = run(blocked, { FAKE_WEB_LIFE_MS: "1000" });
+    const passed = Date.now() - Number(stdout);
+    expect({ signal, stderr }).toEqual({ signal: "SIGKILL", stderr: TOO_LONG });
+    expect(passed).toBeLessThan(3_000);
+  }, 30_000);
+
+  it("ends by itself when it has nothing left to do, long before its time is up", () => {
+    const { status, signal, stdout, stderr } = run(`console.log("done");`);
+    expect({ status, signal, stdout, stderr }).toEqual({ status: 0, signal: null, stdout: "done\n", stderr: "" });
+  }, 30_000);
 });
 
 describe("the files of the helper", () => {
@@ -489,16 +519,39 @@ describe("the files of the helper", () => {
       "Every lookup, also one about a job post only, reads the small file with the number of the newest version there, unless its copy is less than a day old.",
     ];
     for (const fact of [...lists, ...facts]) expect(readme).toContain(fact);
+    // Before anyone installs it, the app shows only the text of the manifest.
+    for (const fact of [facts[0], `Any page that names it may use the lookups without a question. ${facts[2]}`]) {
+      expect(manifest.long_description).toContain(fact);
+    }
     const said = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
     expect(said("still_open")).toContain(`up to ${MOST_LINKS} job links`);
     expect(said("board_jobs")).toContain(`up to ${MOST_BOARDS} public job boards`);
-    expect(manifest.long_description).toContain(facts[0]);
   });
 
-  it("link from the README only to whole addresses, because it is packed without the pages beside it", () => {
+  it("say in the README how to build the file and compare it, with the names that it really has", () => {
+    const [, commands] = /^### Check the file\n[^#]*?\n\n((?: {4}.+\n)+)/m.exec(readme)!;
+    const { scripts } = JSON.parse(read("package.json"));
+    const file = basename(built.file);
+    expect(commands.replaceAll("<version>", built.version).trimEnd().split("\n").map((line) => line.trim())).toEqual([
+      `git clone --branch helper-v${built.version} https://github.com/hjun-escape/job-hunt-hq.git`,
+      "cd job-hunt-hq",
+      "npm ci",
+      `npm run ${Object.keys(scripts).find((name) => scripts[name] === "node scripts/build-helper.mjs")}`,
+      `shasum -a 256 dist/${file} ~/Downloads/${file}`,
+    ]);
+    // The name of the tag is a rule for those who release it.
+    expect(read("CONTRIBUTING.md")).toContain("The release is tagged `helper-v<version>`");
+    expect(readme).toMatch(/^1\. Download the file .* To check the file before you open it, see \[Check the file\]\(#check-the-file\)\.$/m);
+  });
+
+  it("link from the README only to whole addresses and to its own headings, because it is packed without the pages beside it", () => {
     const links = [...readme.matchAll(/\]\(([^)]*)\)/g)].map((match) => match[1]);
     expect(links.length).toBeGreaterThan(2);
-    for (const link of links) expect(link).toMatch(/^https:\/\/github\.com\/hjun-escape\/job-hunt-hq\b/);
+    const headings = [...readme.matchAll(/^#+ (.+)$/gm)].map((match) => `#${match[1].toLowerCase().replaceAll(" ", "-")}`);
+    for (const link of links) {
+      if (link.startsWith("#")) expect(headings).toContain(link);
+      else expect(link).toMatch(/^https:\/\/github\.com\/hjun-escape\/job-hunt-hq\b/);
+    }
     expect(read("CONTRIBUTING.md")).toContain("\n## Changing the helper\n");
   });
 });

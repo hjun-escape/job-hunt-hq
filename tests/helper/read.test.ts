@@ -1045,6 +1045,13 @@ describe("htmlToText", () => {
     ]);
   });
 
+  it("ends a drawing and a hidden part of it at their own ends, also when a piece of page in them has none", () => {
+    reads([
+      ["<math><template><mi></math>b", "b"],
+      ["<svg><style><desc></style>b", "b"],
+    ]);
+  });
+
   it("parts the attributes of a tag only where a browser does", () => {
     expect(htmlToText(`<b title=\u00a0">x</b><p>Requirements</p>`)).toBe("x\n\nRequirements");
     for (const gap of [" ", "\t", "\n", "\f", "\r"]) {

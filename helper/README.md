@@ -38,7 +38,7 @@ The text of a post is copied from the web. Nobody has checked it.
 
 **There is no file to download yet.** The first one comes out together with the buttons in the tracker that use it. Then:
 
-1. Download the file `job-hunt-hq-helper-<version>.mcpb` from the [releases](https://github.com/hjun-escape/job-hunt-hq/releases).
+1. Download the file `job-hunt-hq-helper-<version>.mcpb` from the [releases](https://github.com/hjun-escape/job-hunt-hq/releases). To check the file before you open it, see [Check the file](#check-the-file).
 2. Double-click it. The Claude app opens and shows what you are about to install. Confirm it there.
 3. Wait up to a minute. The app needs that long to connect it.
 4. See whether it is connected: start a new chat in the Claude app and ask for the status of the Job Hunt HQ Helper. When it is, Claude finds the tool `status` and tells you the helper's version and which job boards are turned on. If Claude knows no such tool, wait a little and ask in another new chat.

@@ -208,8 +208,8 @@ const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
  * @param {ReturnType<typeof createJobs>} options.jobs
  * @param {Record<Site, boolean>} options.on the job boards that may be asked
  * @param {(line: string) => void} options.log takes a note on a fault that ended a call, if its caller still waits, and
- *   on one that `Note` is told of although the call was answered. That is one note at most for a call, and one for the
- *   look for the newest version behind it. The company lookup keeps some faults to itself when it has an old copy to
+ *   on one that `Note` is told of although the call was answered. That is one note at most for a call and the look for
+ *   the newest version behind it together. The company lookup keeps some faults to itself when it has an old copy to
  *   give, such as one while an answer is read.
  */
 export function createTools({ version, company, jobs, on, log }) {

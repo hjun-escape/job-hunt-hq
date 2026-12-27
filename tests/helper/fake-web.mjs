@@ -3,15 +3,29 @@
 // helper gives to the site. No request leaves the computer.
 // FAKE_WEB says what goes wrong: "refuse" breaks every connection, "fault" throws what no network throws, and
 // "clock-set-back" sets the time of day back by an hour with the first request to a job board.
-// The program ends after 30 seconds, or after FAKE_WEB_LIFE_MS: no test takes that long, and one that was stopped cannot
-// end what it has started.
+// The program is ended after 30 seconds, or after FAKE_WEB_LIFE_MS: no test takes that long, and one that was stopped
+// cannot end what it has started.
 
 import { appendFileSync, readFileSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 
 const { FAKE_WEB, FAKE_WEB_LOG, FAKE_WEB_LIFE_MS = "30000" } = process.env;
-setTimeout(() => {
-  process.stderr.write("This program of a test has run for too long.\n", () => process.exit(1));
-}, Number(FAKE_WEB_LIFE_MS)).unref();
+
+/** In a thread of its own, because no timer rings in one that hangs. That thread can neither exit nor write as usual. */
+const LIMIT = `
+  const { writeSync } = require("node:fs");
+  const { workerData } = require("node:worker_threads");
+  setTimeout(() => {
+    try {
+      writeSync(2, "This program of a test has run for too long.\\n");
+    } finally {
+      process.kill(process.pid, "SIGKILL");
+    }
+  }, workerData);
+`;
+// Without the options of the program. One of them loads this file, and each worker would start one more.
+new Worker(LIMIT, { eval: true, execArgv: [], workerData: Number(FAKE_WEB_LIFE_MS) }).unref();
+
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
 const DATASET = "https://hjun-escape.github.io/job-hunt-hq/data/v1/";

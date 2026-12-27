@@ -625,7 +625,11 @@ const ENDS_DRAWING = new Set(
   ).split(" "),
 );
 
-/** Where one of these ends, a drawing in it that was never closed ends too, as in `<section><svg></section>`. */
+/**
+ * Where one of these ends, a drawing in it that was never closed ends too, as in `<section><svg></section>`.
+ * What a `template` behind such a drawing holds is still shown when an inline tag or a table cell ended the drawing, as
+ * in `<b><svg></b>`, or when an earlier tag did not stand in order. No real post has shown one.
+ */
 const BLOCKS = new Set(
   (
     "address article aside blockquote center dd details dir div dl dt fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 " +
