@@ -1,12 +1,13 @@
 import { describeDbError, errorCode, isTransient } from "../capabilities/errors";
 import type { DbLike } from "../capabilities/types";
+import { changeOf, takeBack, type FieldChange } from "../domain/changes";
 import { browserTimeZone, defaultProfile, defaultSettings } from "../domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep, type NewAnswer, type NewApplication, type NewAsset, type NewCompany, type NewContact, type NewInterview, type NewPrep } from "../domain/factories";
 import { ID_PREFIX, newId, nowIso } from "../domain/ids";
 import { sameJson } from "../domain/json";
 import { migrateSettings } from "../domain/migrate";
 import { appendActivity, applyStatusChange, findStatus, rankReached } from "../domain/status";
-import type { ActivityEntry, Answer, Application, AssetDoc, CollectionName, Company, Contact, EntityMap, Interview, PrepItem, Profile, Settings } from "../domain/types";
+import { COLLECTIONS, type ActivityEntry, type Answer, type Application, type AssetDoc, type CollectionName, type Company, type Contact, type EntityMap, type Interview, type PrepItem, type Profile, type Settings } from "../domain/types";
 import { changedFields, replacesUnseen, seenDuring, withChange } from "../domain/unseen";
 import { whole, wholeProfile, wholeSettings } from "../domain/whole";
 import { adoptDocument, sendRows } from "./rowKeys";
@@ -24,7 +25,14 @@ export class RepoError extends Error {
   }
 }
 
-/** `replace`: what a change may go over although the page has not shown it. `true` is everything, where the person was asked before.
+/** The record is not the one that a button, or its Undo, was pressed for. Somebody else was faster, or the person themselves, with a
+ * change that this page has saved only since. */
+const changedMeanwhile = (byUs: boolean) => (byUs
+  ? new RepoError("changed", "You changed this a moment ago, so nothing was changed here. Look at it and press again.", { reason: "You changed this a moment ago. Look at it and press again." })
+  : new RepoError("changed", "This was changed somewhere else in the meantime, so nothing was changed here.", { reason: "This was changed somewhere else in the meantime." }));
+
+/** `replace`: what a change may go over although the page has not shown it. `true` is everything, where the person was asked before
+ * or the change itself looks whether it still fits.
  * Else the fields that the change works out from what the storage holds, so that nobody has looked at them. */
 export interface ChangeOptions<T> { replace?: true | readonly (keyof T & string)[] }
 
@@ -82,6 +90,8 @@ export class Repository {
   /** What this window has stored last in each field, as far as the person knows. It is more than one thing where the answer was a
    * fault, since the storage can hold it or not. */
   private readonly own = new Map<string, Map<string, unknown[]>>();
+  /** The last press of each button of a record, by its path and by the fields it changes: the record before and after it. */
+  private readonly pressed = new Map<string, { before: object; after: object; change: FieldChange }>();
 
   constructor(
     private readonly db: DbLike | null,
@@ -307,20 +317,22 @@ export class Repository {
    * reading before every save, and the page does not wait for it: a box that is left shows its text at once. `fn` gives back the
    * same object when there is nothing to change. Then nothing is written, and the page shows what was read. The same goes for a
    * change that `apply` refuses. A record that is gone is not made again: it goes from the page too. */
-  private change<K extends CollectionName>(collection: K, id: string, fn: (current: EntityMap[K]) => EntityMap[K], { replace }: ChangeOptions<EntityMap[K]> = {}): Promise<EntityMap[K]> {
-    const path = `${collection}/${id}`;
-    return this.ask(path, async (asked) => {
-      const { held, shown, found } = await this.readFresh(path, "record", () => this.get(collection, id), (stored) => whole(collection, id, stored), () => this.store.getState().heard[collection]);
-      if (!held) {
-        this.drop(collection, id);
-        throw new RepoError("not_found", "This is no longer in the storage, or you may no longer see it, so the change was not saved.", { reason: "This is no longer in the storage, or you may no longer see it." });
-      }
-      const current = shown && sameJson(held, shown) ? shown : held, show = () => this.show(collection, current, found);
-      const next = this.apply(asked, current, fn, show, replace);
-      if (next !== current) return this.write(collection, next, found, current, asked.seen);
-      if (current !== shown) show();
-      return current;
-    });
+  private change<K extends CollectionName>(collection: K, id: string, fn: (current: EntityMap[K]) => EntityMap[K], options?: ChangeOptions<EntityMap[K]>): Promise<EntityMap[K]> {
+    return this.ask(`${collection}/${id}`, (asked) => this.changeInTurn(asked, collection, id, fn, options));
+  }
+
+  /** `change` for one whose turn it is. */
+  private async changeInTurn<K extends CollectionName>(asked: Asked, collection: K, id: string, fn: (current: EntityMap[K]) => EntityMap[K], { replace }: ChangeOptions<EntityMap[K]> = {}): Promise<EntityMap[K]> {
+    const { held, shown, found } = await this.readFresh(asked.path, "record", () => this.get(collection, id), (stored) => whole(collection, id, stored), () => this.store.getState().heard[collection]);
+    if (!held) {
+      this.drop(collection, id);
+      throw new RepoError("not_found", "This is no longer in the storage, or you may no longer see it, so the change was not saved.", { reason: "This is no longer in the storage, or you may no longer see it." });
+    }
+    const current = shown && sameJson(held, shown) ? shown : held, show = () => this.show(collection, current, found);
+    const next = this.apply(asked, current, fn, show, replace);
+    if (next !== current) return this.write(collection, next, found, current, asked.seen);
+    if (current !== shown) show();
+    return current;
   }
 
   async update<K extends CollectionName>(collection: K, id: string, patch: Partial<EntityMap[K]>, options?: ChangeOptions<EntityMap[K]>): Promise<EntityMap[K]> {
@@ -403,9 +415,12 @@ export class Repository {
     });
   }
 
-  /** Runs the writes of a restore. `restoring` of the store says so until they are done or have stopped. */
-  async restore<T>(run: () => Promise<T>): Promise<T> {
-    this.store.setState({ restoring: true });
+  /** Runs the writes of a restore. `restoring` of the store says so until they are done or have stopped. `brings`: the paths of the
+   * records that it writes. One of these that the page saw go before is gone no longer: it is on its way back. */
+  async restore<T>(brings: ReadonlySet<string>, run: () => Promise<T>): Promise<T> {
+    const gone = { ...this.store.getState().gone };
+    for (const list of COLLECTIONS) gone[list] = new Set([...gone[list]].filter((id) => !brings.has(`${list}/${id}`)));
+    this.store.setState({ restoring: true, gone });
     try {
       return await run();
     } finally {
@@ -455,5 +470,62 @@ export class Repository {
 
   async logActivity(appId: string, entry: Omit<ActivityEntry, "at">): Promise<Application> {
     return this.change("applications", appId, (app) => appendActivity(app, entry, this.now()), { replace: ["activity"] });
+  }
+
+  /** Whether these fields hold what this window has put there itself, as far as they are no longer as they `were`. */
+  private changedByUs(path: string, were: object, are: object, names: readonly string[]): boolean {
+    const [was, is] = [were, are].map((doc) => only(doc, names)), own = this.own.get(path);
+    const changed = names.filter((name) => !sameJson(was[name], is[name]));
+    return changed.length > 0 && changed.every((name) => own?.get(name)?.some((value) => sameJson(value, is[name])));
+  }
+
+  /** One press of a button as one write. `act` gets the record as it is by then, and answers with what becomes of it, or
+   * null when it is no longer the one the person saw, so nothing else has to ask that. `fields` are those that `act` changes.
+   * The answer is what `undoQuick` needs.
+   *
+   * On a slow connection somebody can leave the page and come back before a press is saved. The button stands there again then, and they
+   * press it once more. Where the first press has done all of it, the second one gets the answer of the first and writes nothing. */
+  async quick<K extends "applications" | "contacts">(
+    collection: K, id: string, fields: readonly (keyof EntityMap[K])[],
+    act: (current: EntityMap[K], settings: Settings, now: string) => EntityMap[K] | null,
+  ): Promise<FieldChange> {
+    const path = `${collection}/${id}`, press = `${path} ${fields.join()}`, seen = this.pageOf(path), names = fields as readonly string[];
+    let change!: FieldChange;
+    await this.change(collection, id, (current) => {
+      const doIt = (record: EntityMap[K]) => act(record, this.requireSettings(), this.now()), next = doIt(current);
+      if (!next) {
+        const last = this.pressed.get(press);
+        if (!last || !doIt(last.before as EntityMap[K]) || !sameJson(only(last.after, names), only(current, names))) throw changedMeanwhile(this.changedByUs(path, seen, current, names));
+        change = last.change;
+        return current;
+      }
+      // Before the write: if this threw after it, the page would say "Not saved" about a record that is. And a write whose answer is a
+      // fault can have landed.
+      change = changeOf(current, next, [...fields]);
+      this.pressed.set(press, { before: current, after: next, change });
+      return next;
+    }, { replace: true });
+    return change;
+  }
+
+  /** Takes back what `quick` changed and nothing else. If any of it was changed again since, all of it stays. If all of it is
+   * back already, by hand or by an Undo before this one, there is nothing to write, and that is no error.
+   *
+   * `change` can be the answer of a `quick` for this record that is still on its way. The Undo has its turn behind it then, and ahead
+   * of all that is asked for later, which is newer. Where that `quick` was refused, there is nothing to take back either. */
+  async undoQuick(collection: "applications" | "contacts", id: string, change: FieldChange | Promise<FieldChange>): Promise<void> {
+    await this.ask(`${collection}/${id}`, async (asked) => {
+      const made = await Promise.resolve(change).catch(() => null);
+      if (!made) return;
+      await this.changeInTurn(asked, collection, id, (current) => {
+        const { next, kept } = takeBack(current, made);
+        if (kept.length > 0) {
+          const left = { ...made.beside, ...Object.fromEntries(Object.entries(made.fields).map(([name, { to }]) => [name, to])) };
+          throw changedMeanwhile(this.changedByUs(`${collection}/${id}`, left, current, Object.keys(left)));
+        }
+        return next === current ? current : { ...next, updatedAt: this.now() };
+      }, { replace: true });
+      for (const [press, last] of this.pressed) if (last.change === made) this.pressed.delete(press); // it is no longer done
+    });
   }
 }

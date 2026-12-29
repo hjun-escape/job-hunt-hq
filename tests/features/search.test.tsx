@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
@@ -35,6 +35,18 @@ describe("Global search", () => {
     expect(within(screen.getByRole("region", { name: "Contacts" })).getByRole("link", { name: "Dana Shop" })).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Answers" })).getByRole("link", { name: "Why Shopify" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Applications" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("shows the first 50 of each kind, says how many more there are, and never hides one kind behind another", async () => {
+    const db = await open("#/search?q=shop", "Search results"), jobs = () => within(screen.getByRole("region", { name: "Applications" }));
+    const add = (from: number, to: number) => act(async () => {
+      for (let n = from; n <= to; n++) await put(db, `applications/more_${n}`, buildApplication({ companyId: "co_1", title: `Engineer ${n}`, countryId: "CA", channelId: "linkedin", statusId: "applied" }, `more_${n}`, NOW));
+    });
+    await add(1, 49); // 50 with the one that was there
+    expect([jobs().getAllByRole("link").length, jobs().queryByText(/ more/)]).toEqual([50, null]);
+    await add(50, 119);
+    expect([jobs().getAllByRole("link").length, jobs().getByText(/ more/).textContent]).toEqual([50, "And 70 more. Type more to narrow it down."]);
+    expect(screen.getAllByRole("region").map((part) => part.querySelector("h2")?.textContent)).toEqual(["Companies", "Applications", "Contacts", "Answers"]);
   });
 
   it("shows an empty state and keeps the query in the box when nothing matches", async () => {

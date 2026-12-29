@@ -21,11 +21,32 @@ describe("MultiPick", () => {
     expect((onChange.mock.calls[1][0] as (c: string[]) => string[])(["CA"])).toEqual([]);
   });
 
+  it("says that there are no options, or what it is given for that, and neither where there is one", () => {
+    const says = (props: { options: typeof options; none?: string }) => {
+      const { unmount } = render(<MultiPick label="Interviewers" value={[]} onChange={() => {}} {...props} />), text = screen.getByRole("group").textContent;
+      unmount();
+      return text;
+    };
+    const none = "The contacts have not arrived yet.";
+    expect([says({ options: [] }), says({ options: [], none }), says({ options: options.slice(0, 1), none })]).toEqual(["No options", none, "Canada"]);
+  });
+
   it("does nothing while disabled", () => {
     const onChange = vi.fn();
     render(<MultiPick label="Themes" options={options} value={[]} onChange={onChange} disabled />);
     fireEvent.click(screen.getByRole("button", { name: "Canada" }));
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows a locked choice as chosen and does not let go of it, while the others can be pressed", () => {
+    const onChange = vi.fn();
+    render(<MultiPick label="Target countries" options={options} value={["CA"]} locked={["CA"]} onChange={onChange} />);
+    const chips = screen.getAllByRole<HTMLButtonElement>("button");
+    expect(chips.map((chip) => [chip.textContent, chip.getAttribute("aria-pressed"), chip.disabled])).toEqual([["Canada", "true", true], ["United States", "false", false]]);
+    fireEvent.click(chips[0]);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(chips[1]);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   it("toggles by value against the current list, not the one it rendered from", () => {

@@ -1,4 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { giveFocusBack } from "./giveFocusBack";
+import { useOwnClicks } from "./ownClicks";
+import { usePressBeside } from "./usePressBeside";
 
 export interface ConfirmRequest {
   title: string;
@@ -16,38 +19,99 @@ export interface ConfirmRequest {
   typed?: string;
 }
 type ConfirmFn = (req: ConfirmRequest) => Promise<boolean>;
-interface Question { id: number; req: ConfirmRequest; resolve: (v: boolean) => void }
+interface Question {
+  id: number;
+  req: ConfirmRequest;
+  /** The address it was asked on. */
+  address: string;
+  /** Takes it from the screen too. Only the first answer counts. */
+  answer(v: boolean): void;
+}
+
+/** How long after a press in a question a second one still counts as the rest of a double press. */
+const DOUBLE_MS = 600;
 
 const ConfirmContext = createContext<ConfirmFn | null>(null);
+/** Whether a question is open. Nothing below it can be reached then: every record asks here, and the shell for the page. */
+export const QuestionOpen = createContext(false);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Question | null>(null);
   const last = useRef<Question | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  /** What had the focus when the question was asked. */
+  const asker = useRef<Element | null>(null);
   const confirm = useCallback<ConfirmFn>((req) => new Promise((resolve) => {
     // Only one question is on screen. One that is still open there goes, and nobody can answer it any more.
-    last.current?.resolve(false);
-    last.current = { id: (last.current?.id ?? 0) + 1, req, resolve };
-    setPending(last.current);
+    last.current?.answer(false);
+    // Now, because the box takes the focus as it is drawn. While one is on screen it is in there already.
+    if (!box.current) asker.current = document.activeElement;
+    const question: Question = {
+      id: (last.current?.id ?? 0) + 1, req, address: window.location.hash,
+      answer: (v) => { resolve(v); setPending((now) => (now === question ? null : now)); },
+    };
+    last.current = question;
+    setPending(question);
   }), []);
-  const finish = useCallback((v: boolean) => {
-    pending?.resolve(v);
-    setPending((now) => (now === pending ? null : now));
-  }, [pending]);
-  const value = useMemo(() => confirm, [confirm]);
+  useEffect(() => {
+    const onAddress = () => { if (last.current && last.current.address !== window.location.hash) last.current.answer(false); };
+    window.addEventListener("hashchange", onAddress);
+    return () => window.removeEventListener("hashchange", onAddress);
+  }, []);
+  // A question takes the focus and gives it back while the key that asked or answered is still down, or comes down again for a
+  // double press. The key would go on where the focus is by then: ask and cancel by turns, many times a second, or press what
+  // else had it. A record and the list behind More move it too. So one press counts once, on every page: Enter that is held
+  // down goes on only in the text where it went down, and the second press of a double one in a question does nothing outside it,
+  // however long that one is held down.
+  useEffect(() => {
+    /** The last key, what heard it, the question that this was in, and when: for Space from when it comes up, which is what presses
+     * a button. */
+    let last: { key: string; on: EventTarget | null; asked: Element | null; at: number } = { key: "", on: null, asked: null, at: 0 };
+    /** The key whose last press was stopped. What it repeats belongs to that press. */
+    let stopped = "";
+    const onKey = (e: KeyboardEvent) => {
+      const { key, target: on, repeat } = e, now = Date.now();
+      const isIn = (question: Element | null) => on instanceof Node && !!question?.contains(on);
+      const isHeld = key === "Enter" && repeat && !(on === last.on && on instanceof HTMLTextAreaElement);
+      // Another key in between says that the person has gone on, as in a text that has the focus back.
+      const isSecond = (key === "Enter" || key === " ") && key === last.key && last.asked !== null && !isIn(last.asked) && now >= last.at && now - last.at < DOUBLE_MS;
+      if (!isHeld && !isSecond && !(repeat && key === stopped)) {
+        if (key === stopped) stopped = "";
+        last = { key, on, asked: isIn(box.current) ? box.current : null, at: now };
+        return;
+      }
+      stopped = key;
+      e.preventDefault();
+      e.stopPropagation(); // rows and cards have keys of their own
+    };
+    const onKeyUp = ({ key }: KeyboardEvent) => { if (key === " " && key === last.key && key !== stopped) last.at = Date.now(); };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, []);
+  const isOpen = pending !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => giveFocusBack(asker.current);
+  }, [isOpen]);
   return (
-    <ConfirmContext.Provider value={value}>
-      {children}
+    <ConfirmContext.Provider value={confirm}>
+      <QuestionOpen value={isOpen}>{children}</QuestionOpen>
       {/* The key gives each question a box of its own: nothing typed yet, and the focus put there anew. */}
-      {pending ? <QuestionBox key={pending.id} req={pending.req} finish={finish} /> : null}
+      {pending ? <QuestionBox key={pending.id} ref={box} req={pending.req} finish={pending.answer} /> : null}
     </ConfirmContext.Provider>
   );
 }
 
-function QuestionBox({ req, finish }: { req: ConfirmRequest; finish: (v: boolean) => void }) {
+function QuestionBox({ ref, req, finish }: { ref: Ref<HTMLDivElement>; req: ConfirmRequest; finish: (v: boolean) => void }) {
   const [typed, setTyped] = useState("");
   const [alsoRuns, setAlsoRuns] = useState(false);
   const [alsoBroke, setAlsoBroke] = useState({ now: false, times: 0 });
   const locked = !!req.typed && typed !== req.typed;
+  useOwnClicks(true);
   useEffect(() => {
     // Capture phase, plus stopPropagation: a Drawer beneath this confirm also listens for
     // Escape (bubble phase) to close itself, and one keypress must not do both.
@@ -59,6 +123,7 @@ function QuestionBox({ req, finish }: { req: ConfirmRequest; finish: (v: boolean
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [finish]);
+  const beside = usePressBeside(() => finish(false));
   const { also } = req;
   const pressAlso = async () => {
     if (!also || alsoRuns) return;
@@ -82,7 +147,7 @@ function QuestionBox({ req, finish }: { req: ConfirmRequest; finish: (v: boolean
     setAlsoRuns(false);
   };
   return (
-    <div className={also ? "modal-backdrop with-step" : "modal-backdrop"} onClick={() => finish(false)}>
+    <div ref={ref} className={also ? "modal-backdrop with-step" : "modal-backdrop"} {...beside}>
       <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" onClick={(e) => e.stopPropagation()}>
         <h2 id="confirm-title">{req.title}</h2>
         <p>{req.message}</p>

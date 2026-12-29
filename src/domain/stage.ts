@@ -183,6 +183,12 @@ export const noteBeside = (part: object): string => noteInPlace((part as { note?
  * as "", which `??` does not find. */
 export const nameOf = (record: { name?: unknown } | undefined): string => textOf(record?.name) || "?";
 
+/** What a page calls a resume or a letter: with its version, because two can have one name. */
+export const versionedName = (asset: { name?: unknown; version?: unknown }): string => {
+  const version = textOf(asset.version);
+  return version ? `${nameOf(asset)} (${version})` : nameOf(asset);
+};
+
 /** The title of a job where it stands alone, so that there is something to read and to press. */
 export const titleOf = (job: { title?: unknown }): string => textOf(job.title) || "?";
 

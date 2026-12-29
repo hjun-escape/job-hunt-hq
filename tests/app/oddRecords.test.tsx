@@ -133,7 +133,7 @@ describe.each([[undefined], ["  "]])("a name that holds %j", (name) => {
     ["the drawer of an answer", "#/answers/an_1", () => all(".drawer-body li a"), ["? · Baker"], { [JOB]: { answerIds: ["an_1"] } }],
     ["the drawer of an application", "#/applications/app_1", () => [all(".drawer-title"), choices("Company").sort(), choices("Referrer")], [["Fern Bakery · Baker"], ["?", "Fern Bakery"], ["Noor Haddad (?)"]], { [JOB]: { companyId: "co_2" } }],
     ["the search", "#/search?q=baker", () => all(".search-results li"), ["Fern Bakery", "Baker · ?"]],
-    ["the dashboard", "#/", () => all(".agenda-item a"), ["? · Baker", "? · Baker"], { [JOB]: { nextAction: "Call", nextActionDue: "2026-01-05" }, "interviews/iv_1": { scheduledAt: { at: "2126-01-05T10:00:00.000Z", tz: "America/Toronto", dateOnly: false } } }],
+    ["the dashboard", "#/", () => all(".d-row .d-org"), ["? Baker", "? Baker"], { [JOB]: { nextAction: "Call", nextActionDue: "2026-01-05" }, "interviews/iv_1": { scheduledAt: { at: "2126-01-05T10:00:00.000Z", tz: "America/Toronto", dateOnly: false } } }],
   ])("reads ? for a company on %s", async (_, hash, look, is, others) => quietly(async () => {
     await open(hash, CO, { name }, others);
     expect(look()).toEqual(is);
@@ -159,6 +159,13 @@ describe.each([[undefined], ["  "]])("a name that holds %j", (name) => {
     expect([choices("Cover letter"), choices("Resume version")]).toEqual([["? (v2)"], []]);
   }));
 
+  it("puts no empty brackets behind a resume and a cover letter that have no version", async () => quietly(async () => {
+    const letter = buildAsset({ kindId: "cover-letter", name: "Letter" }, "as_2", NOW);
+    const db = await open("#/applications/app_1", CV, { name, version: undefined }, { [JOB]: { resumeAssetId: "as_1", coverLetterAssetId: "as_2" } });
+    await act(() => db.doc("assets/as_2").set({ ...letter, version: "" }));
+    expect([choices("Resume version"), choices("Cover letter")]).toEqual([["?"], ["Letter"]]);
+  }));
+
   it("reads ? for a company in its own row and drawer, where it can be given one", async () => quietly(async () => {
     const db = await open("#/companies", CO, { name });
     expect(all("tbody td:first-child")).toEqual(["Fern Bakery", "?"]);
@@ -181,19 +188,21 @@ describe.each([[undefined], ["  "]])("a name that holds %j", (name) => {
     expect(await screen.findByText("Delete ??")).toBeTruthy();
   }));
 
-  it("reads ? for a resume in lists, in choices and in the funnel", async () => quietly(async () => {
+  it("reads ? for a resume in lists, in choices and under the stages", async () => quietly(async () => {
     await open("#/assets/as_1", CV, { name, version: "v2" }, { [JOB]: { resumeAssetId: "as_1" } });
     expect([all("tbody td:first-child"), all(".drawer-title")]).toEqual([["?"], ["?"]]);
     await act(async () => { window.location.hash = "#/applications/app_1"; await new Promise((done) => { setTimeout(done, 0); }); });
     expect(choices("Resume version")).toEqual(["? (v2)"]);
     await act(async () => { window.location.hash = "#/"; await new Promise((done) => { setTimeout(done, 0); }); });
-    fireEvent.click(screen.getByRole("radio", { name: "By resume version" }));
-    expect(all(".funnel-group h3")).toEqual(["?"]);
+    fireEvent.click(screen.getByRole("radio", { name: "By resume" }));
+    expect(all(".d-split tbody th")).toEqual(["? (v2)"]);
   }));
 });
 
-describe.each([[undefined], ["  "]])("a contact and a job without a name, which hold %j there,", (none) => {
-  const JOB = "applications/app_1", NOOR = "contacts/ct_1", ALONE = { [NOOR]: { companyId: undefined } };
+describe.each([[undefined], ["  "]])("a contact, a job and a round without a name, which hold %j there,", (none) => {
+  const JOB = "applications/app_1", NOOR = "contacts/ct_1", ROUND = "interviews/iv_1", ALONE = { [NOOR]: { companyId: undefined } };
+  /** The field that says what each is called. */
+  const NAMED: Record<string, string> = { [JOB]: "title", [NOOR]: "name", [ROUND]: "roundTypeId" };
   const all = (css: string) => [...document.querySelectorAll(css)].map((el) => el.textContent);
   const referrers = () => [...screen.getByLabelText<HTMLSelectElement>("Referrer").options].filter((option) => option.value).map((option) => option.textContent);
   const OVERDUE = { [JOB]: { statusId: "interviewing", recruiterContactId: "ct_1" }, [NOOR]: { lastContactedAt: "2026-01-05", followUpEveryDays: 1 } };
@@ -206,17 +215,27 @@ describe.each([[undefined], ["  "]])("a contact and a job without a name, which 
     ["one of another company there", NOOR, "#/applications/app_1", referrers, ["? (Fern Bakery)"], { [NOOR]: { companyId: "co_2" } }],
     ["a contact among the interviewers", NOOR, "#/interviews/iv_1", () => !!screen.getByRole("button", { name: "?" }), true],
     ["one without a company there", NOOR, "#/interviews/iv_1", () => !!screen.getByRole("button", { name: "?" }), true, ALONE],
-    ["a contact on the dashboard", NOOR, "#/", () => all(".agenda-item a"), ["?"], OVERDUE],
+    ["a contact on the dashboard", NOOR, "#/", () => all('[data-list="people"] a'), ["?"], OVERDUE],
     ["a job in Applications", JOB, "#/applications", () => all("tbody td:nth-child(2)"), ["?"]],
     ["a job on the board", JOB, "#/applications?view=board", () => all(".kanban-card > div:nth-child(2)"), ["?"]],
     ["a job in the drawer of its company", JOB, "#/companies/co_1", () => all(".drawer-body li a"), ["?", "Noor Haddad"]],
+    ["a job in the drawer of its round", JOB, "#/interviews/iv_1", () => all(".drawer-title"), ["Recruiter screen · Fernway · ?"]],
+    ["a round in its drawer", ROUND, "#/interviews/iv_1", () => all(".drawer-title"), ["? · Fernway · Baker"]],
   ])("read ?: %s", async (_, path, hash, look, is, others) => quietly(async () => {
-    await open(hash, path, path === NOOR ? { name: none, ...others?.[NOOR] } : { title: none }, others);
+    await open(hash, path, { [NAMED[path]]: none, ...others?.[path] }, others);
     expect(look()).toEqual(is);
   }));
 
-  it.each([[NOOR, "Delete contact", "Delete ??"], [JOB, "Delete application", "Delete ? at Fernway?"]])("read ? in the question before %s is deleted", async (path, button, question) => quietly(async () => {
-    await open(`#/${path}`, path, { [path === NOOR ? "name" : "title"]: none });
+  it("read ? on each tab of the drawer of the job", async () => quietly(async () => {
+    await open("#/applications/app_1", JOB, { title: none });
+    const seen = () => [screen.getByRole("tab", { selected: true }).textContent, all(".drawer-title")], tabs = all("[role=tab]");
+    const looks = [seen()];
+    for (const name of tabs.slice(1)) { fireEvent.click(screen.getByRole("tab", { name: name! })); looks.push(seen()); }
+    expect([tabs.length, looks]).toEqual([5, tabs.map((name) => [name, ["Fernway · ?"]])]);
+  }));
+
+  it.each([[NOOR, "Delete contact", "Delete ??"], [JOB, "Delete application", "Delete ? at Fernway?"], [ROUND, "Delete round", "Delete this ? round?"]])("read ? in the question before %s is deleted", async (path, button, question) => quietly(async () => {
+    await open(`#/${path}`, path, { [NAMED[path]]: none });
     fireEvent.click(screen.getByRole("button", { name: button }));
     expect(await screen.findByText(question)).toBeTruthy();
   }));

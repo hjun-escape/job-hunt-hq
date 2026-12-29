@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
@@ -168,8 +168,8 @@ describe("SettingsPage", () => {
     const del = () => screen.getByRole<HTMLButtonElement>("button", { name: "Delete applied" });
     expect([del().disabled, del().title]).toEqual([true, "Every job is measured by this stage; archive it instead"]);
     // The write looks too. Nobody can press the button, so its handler is called here.
-    const { onClick } = Object.entries(del()).find(([name]) => name.startsWith("__reactProps"))?.[1] as { onClick(): void };
-    await act(async () => onClick());
+    const { onClick } = Object.entries(del()).find(([name]) => name.startsWith("__reactProps"))?.[1] as { onClick(e: object): void };
+    await act(async () => onClick({ detail: 1, currentTarget: del() }));
     expect(screen.getByText('"Applied" was not deleted: every job is measured by this stage. Archive it instead.')).toBeTruthy();
     const stored = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists;
     expect((await stored()).statuses.map((s) => s.id)).toContain("applied");
@@ -180,6 +180,169 @@ describe("SettingsPage", () => {
     expect([del().disabled, del().title]).toEqual([false, "Delete"]);
     fireEvent.click(del());
     await waitFor(async () => expect((await stored()).levels).toEqual([]));
+  });
+
+  it("takes a press anywhere in the cell of the box Archived, whose name stays", async () => {
+    const db = await open("#/settings");
+    const box = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Archive ghosted" });
+    const cell = box().closest("td") as HTMLElement;
+    const [label, ...others] = cell.childNodes;
+    expect([cell.className, box().labels?.[0], others]).toEqual(["tick-cell", label, []]); // app.css has the label fill such a cell
+    fireEvent.click(label);
+    await waitFor(async () => expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses.find((s) => s.id === "ghosted")?.archived).toBe(true));
+    await waitFor(() => expect(box().checked).toBe(true));
+  });
+
+  describe("the table of a list, whose names stay in place while it is moved", () => {
+    const FRAME = { left: 17, width: 358 }, NAMES = 164;
+    /** The boxes of a row after its name, each with where it begins in the table and how wide it is. */
+    const BOXES: [label: string, left: number, width: number][] = [["Color", 174, 84], ["Group", 278, 84], ["Rank", 382, 70], ["Archive", 520, 13], ["Move up", 577, 38], ["Move down", 619, 38], ["Delete", 667, 66]];
+    const frame = () => document.querySelector<HTMLElement>(".keep-names")!;
+    const box = (name: string, id = "interviewing") => screen.getByLabelText<HTMLElement>(`${name} ${id}`);
+    /** Places everything as a phone of 390 px does, the boxes so many px further on. jsdom lays nothing out. */
+    const layOut = (names = NAMES, further = 0) => {
+      const places = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this === frame()) return { left: FRAME.left, right: FRAME.left + FRAME.width, width: FRAME.width } as DOMRect;
+        if (this === this.closest("tr")?.cells[0]) return { left: FRAME.left + 1, right: FRAME.left + 1 + names, width: names } as DOMRect;
+        const of = BOXES.find(([label]) => this.getAttribute("aria-label")?.startsWith(`${label} `));
+        const [, begins, width] = of ?? ["", 10, 144], left = FRAME.left + 1 + begins + (of ? further - frame().scrollLeft : 0);
+        return { left, right: left + width, width } as DOMRect;
+      });
+      onTestFinished(() => places.mockRestore());
+    };
+    /** How much of the box lies under the names or outside the frame, with its ring: that of a button reaches 4 px around it. */
+    const hidden = (el: Element, names = NAMES) => { const { left, right } = el.getBoundingClientRect(); return [Math.max(0, FRAME.left + 1 + names + 4 - left), Math.max(0, right + 4 - (FRAME.left + FRAME.width - 1))]; };
+    const reach = (el: HTMLElement, by: "Tab" | "press") => {
+      if (by === "Tab") fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" }); else fireEvent.pointerDown(el);
+      act(() => el.focus());
+      expect(document.activeElement).toBe(el);
+    };
+
+    it("moves a box that the keyboard has reached clear of the names and of the edge, forwards and backwards", async () => {
+      await open("#/settings");
+      layOut();
+      const all = BOXES.map(([label]) => label);
+      for (const label of [...all, ...all.reverse()]) {
+        reach(box(label), "Tab");
+        expect(hidden(box(label)), label).toEqual([0, 0]);
+      }
+      // One that is in sight already moves nothing, and neither does a name, which never goes away.
+      const at = frame().scrollLeft;
+      reach(box("Color", "saved"), "Tab");
+      expect(frame().scrollLeft).toBe(at);
+      frame().scrollLeft = 300;
+      reach(box("Label"), "Tab");
+      expect(frame().scrollLeft).toBe(300);
+    });
+
+    it("moves on by the next whole px for a box at a place that is none, since Safari leaves out what is less", async () => {
+      await open("#/settings");
+      layOut(NAMES, 0.4);
+      const moves = ["Group", "Rank", "Archive", "Delete"].map((label) => {
+        const before = frame().scrollLeft, [, over] = hidden(box(label));
+        reach(box(label), "Tab");
+        return [label, over % 1 > 0, frame().scrollLeft - before === Math.ceil(over)];
+      });
+      expect(moves).toEqual(moves.map(([label]) => [label, true, true]));
+    });
+
+    it("leaves nothing on the window that listens for it once the page is left", async () => {
+      const added = vi.spyOn(window, "addEventListener"), removed = vi.spyOn(window, "removeEventListener");
+      onTestFinished(() => { added.mockRestore(); removed.mockRestore(); });
+      const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((done) => { setTimeout(done, 0); }); });
+      await open("#/settings");
+      await go("#/prep");
+      expect(frame()).toBeNull();
+      added.mockClear(); removed.mockClear();
+      await go("#/settings");
+      expect(frame()).not.toBeNull();
+      const HEARD = ["pointerdown", "blur", "pointercancel", "keydown"], came = added.mock.calls.filter(([type]) => HEARD.includes(type));
+      expect(new Set(came.map(([type]) => type))).toEqual(new Set(HEARD));
+      await go("#/prep");
+      const stay = came.filter(([type, listener]) => !removed.mock.calls.some((one) => one[0] === type && one[1] === listener));
+      expect([frame(), stay.map(([type]) => type)]).toEqual([null, []]);
+    });
+
+    it("shows where a box begins when it is wider than what the names leave", async () => {
+      await open("#/settings");
+      layOut(270);
+      frame().scrollLeft = 0;
+      reach(box("Group"), "Tab");
+      const beside = box("Group").getBoundingClientRect().left - (FRAME.left + 1 + 270);
+      expect(beside).toBeGreaterThanOrEqual(4); expect(beside).toBeLessThanOrEqual(6);
+      expect(hidden(box("Group"), 270)[1]).toBeGreaterThan(0);
+    });
+
+    it("moves nothing after a press, also where the box gets the focus only with the click of its label", async () => {
+      await open("#/settings");
+      layOut();
+      for (const [label, at] of [["Color", 60], ["Group", 0], ["Rank", 0], ["Archive", 440]] as const) {
+        frame().scrollLeft = at;
+        expect(Math.max(...hidden(box(label))), label).toBeGreaterThan(0);
+        reach(box(label), "press");
+        expect(frame().scrollLeft, label).toBe(at);
+        act(() => box(label).blur());
+        // The words around it take the press, and the browser hands the focus on after it has ended.
+        fireEvent.pointerDown(box(label).closest("td")!); fireEvent.pointerUp(box(label).closest("td")!);
+        act(() => box(label).focus());
+        expect(frame().scrollLeft, label).toBe(at);
+      }
+      // The next key counts again. So do the arrows above the keyboard of a phone, which send none, also after the table was moved by hand.
+      frame().scrollLeft = 0;
+      reach(box("Group"), "Tab");
+      expect(hidden(box("Group"))).toEqual([0, 0]);
+      reach(box("Color"), "press");
+      for (const move of [() => {}, () => { fireEvent.pointerDown(frame()); fireEvent.pointerCancel(frame()); }]) {
+        frame().scrollLeft = 0;
+        move();
+        act(() => box("Rank").focus());
+        expect(hidden(box("Rank"))).toEqual([0, 0]);
+        act(() => box("Rank").blur());
+      }
+    });
+
+    it("gives the browser no reason to move a box for text after a press, until the next key", async () => {
+      await open("#/settings");
+      // Chromium brings the cursor of such a box out from below the names by itself, as far as the stylesheet says for the keyboard.
+      const asked = () => frame().style.getPropertyValue("scroll-padding-left");
+      expect(asked()).toBe("");
+      fireEvent.pointerDown(box("Rank"));
+      expect(asked()).toBe("0px");
+      act(() => box("Rank").focus());
+      expect(asked()).toBe("0px"); // the browser does so only now
+      fireEvent.keyDown(box("Rank"), { key: "1" });
+      expect(asked()).toBe("");
+    });
+
+    it("hears the press and the window from the moment on that the table is there", async () => {
+      layOut();
+      const heard = new Promise<unknown[]>((done) => {
+        // Runs right after React has put the table on the page, before it has run what it leaves for later.
+        const seen = new MutationObserver(() => {
+          if (!frame()) return;
+          seen.disconnect();
+          fireEvent.pointerDown(box("Rank"));
+          const asked = frame().style.getPropertyValue("scroll-padding-left");
+          fireEvent.keyDown(box("Rank"), { key: "Tab" });
+          fireEvent.blur(window);
+          fireEvent.focusIn(box("Rank"));
+          done([asked, frame().scrollLeft]);
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+      });
+      await open("#/settings");
+      expect(await heard).toEqual(["0px", 0]);
+    });
+
+    it("moves nothing when the window has the focus back, which can be with a press on the table", async () => {
+      await open("#/settings");
+      layOut();
+      reach(box("Rank"), "Tab");
+      frame().scrollLeft = 0;
+      fireEvent.blur(window);
+      fireEvent.focusIn(box("Rank"));
+      expect(frame().scrollLeft).toBe(0);
+    });
   });
 
   it("offers no group on the other side of lost for a stage that a job or its activity names", async () => {
@@ -1142,8 +1305,8 @@ describe("SettingsPage", () => {
         await act(() => db.doc(`applications/${id}`).set(job as unknown as Record<string, unknown>));
       }
       await go("#/");
-      const counts = [...screen.getByRole("region", { name: "Funnel" }).querySelectorAll(".funnel-count")].map((count) => count.textContent?.split(" ·")[0]);
-      expect(counts.slice(2, 5)).toEqual(["Applied: 3 reached", "Phone call: 3 reached", "Screening: 0 reached"]);
+      const counts = within(screen.getByRole("region", { name: "Applications by stage" })).getAllByRole("link").map((link) => link.getAttribute("aria-label"));
+      expect(counts.slice(2, 5)).toEqual(["Applied, 0 now, 3 got this far", "Phone call, 3 now, 3 got this far", "Screening, 0 now, 0 got this far"]);
     });
 
     it("offers a stage no way back to open once a job is at it as a won one, where that job would no longer count as applied to", async () => {
@@ -1191,12 +1354,13 @@ describe("SettingsPage", () => {
         const after = async () => {
           const groups = await Promise.all(["applied", "preparing"].map(page.status));
           await go("#/");
-          const counts = [...screen.getByRole("region", { name: "Funnel" }).querySelectorAll(".funnel-count")].map((count) => count.textContent?.split(" ·")[0]);
+          const stages = within(screen.getByRole("region", { name: "Applications by stage" })).getAllByRole("link", { name: /got this far/ });
+          const counts = stages.map((stage) => stage.getAttribute("aria-label")?.replace(/, \d+ now/, ""));
           return [groups.map((s) => [s?.group, s?.stageRank]), appliedOn(one, await page.stored()), counts.filter((count) => /^(Applied|Preparing)/.test(count ?? "")), toasts()];
         };
         return { ...page, after };
       }
-      const back = (day: object) => [[["open", 3], ["lost", 2]], day, ["Applied: 1 reached"], []];
+      const back = (day: object) => [[["open", 3], ["lost", 2]], day, ["Applied, 1 got this far"], []];
 
       it.each(jobs)("can be set back to open with a job %s, which then counts as applied to", async (_, extra, day) => {
         const { slow, after } = await lost(extra);

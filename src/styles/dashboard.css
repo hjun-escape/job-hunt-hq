@@ -1,0 +1,379 @@
+/* The dashboard, as the owner picked it: docs/superpowers/specs/2026-12-25-dashboard-calm-list-mockup.html. Every name begins
+   with d-, so nothing in here reaches another page. app.css holds what all pages share. */
+
+/* ---------- the ground: app.css has another one, for the other pages ---------- */
+.d-page, .d-foot {
+  --gap: 14px;
+  --control-h: calc(1lh + 12px); /* 32 px. It grows with the text, as a row does, so that two buttons never meet */
+  --row-pad: 9px;
+  max-width: 1360px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all; /* Korean breaks between words */
+  overflow-wrap: anywhere;
+}
+.d-page { margin-top: -16px; } /* the list begins right at the line of the top bar */
+/* :where() weighs nothing, so any class says more than these, also .btn. */
+:where(.d-page, .d-foot) :is(h2, p, ul, ol) { margin: 0; padding: 0; }
+:where(.d-page, .d-foot) :is(ul, ol) { list-style: none; }
+:where(.d-page, .d-foot) a { color: inherit; text-decoration: none; }
+:where(.d-page, .d-foot) :is(button, input) { font: inherit; color: inherit; }
+:is(.d-page, .d-foot) :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+
+/* ---------- one list, and from 1360 px one slim side column ---------- */
+.d-list, .d-side, .d-foot { container: list / inline-size; min-width: 0; }
+/* What glides to a new place lies above the rest, so that a press meets what is seen. For a page that is scrolled down useGlide.ts does
+   what overflow-anchor would, but in the drawing itself: later, all would jump once more. */
+.d-rows > li, .d-group-head, .d-facts, .d-facts > li, .d-starts, .d-starts > li, .d-foot { position: relative; }
+.d-page, .d-foot { overflow-anchor: none; }
+.d-group { margin-top: 32px; }
+.d-group-head { display: flex; align-items: baseline; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-strong); }
+.d-group-head h2 { scroll-margin-top: 16px; font-size: var(--fs-section); line-height: 24px; font-weight: 600; }
+.d-group-head h2:focus { outline: none; } /* it takes the focus only so that reading goes on there */
+.d-count { flex: none; font-size: var(--fs-section); font-weight: 600; color: var(--text-muted); }
+.d-is-late { color: var(--danger); }
+.d-aside { margin-left: auto; font-size: var(--fs-small); color: var(--text-muted); text-align: right; }
+
+/* ---------- rows: label, task, company, role, when, button. Every row of the page has these columns ---------- */
+/* What holds a day, a time, a number or a button is as wide as its letters need, in em. 1em is 14 px at the usual size of the
+   text, so "82em / 14" is 82 px there, and grows with it. The widths of the list, far below, are in em too: with larger text the
+   page looks like one with less room.
+   A phone that makes text larger by itself lets em stand, and only ch and lh grow with its letters. So what must not be cut has a
+   second width in ch, which at the usual size is just below the one in em, in any font. */
+.d-row, .d-fold, .d-fact { --k: calc(82em / 14); }
+.d-row, .d-fold {
+  --t: calc(166em / 14); --w: max(calc(76em / 14), 8.5ch); --a: max(calc(104em / 14), 9.88ch + 16px);
+  position: relative; isolation: isolate; display: grid; column-gap: var(--gap); align-items: baseline; padding: var(--row-pad) 0;
+  grid-template-columns: var(--k) minmax(var(--t), 1.7fr) calc(118em / 14) minmax(0, 1fr) var(--w) var(--a);
+}
+.d-far { --w: max(calc(132em / 14), 14.8ch); } /* two clocks, or "Applied 25 days ago" */
+.d-row::before { content: ""; position: absolute; top: 0; left: calc(var(--k) + var(--gap)); right: 0; border-top: 1px solid var(--border); }
+.d-first::before, .d-fold::before { left: 0; border-color: var(--line-run); }
+.d-rows > li:first-child::before { display: none; }
+.d-row::after { content: ""; position: absolute; inset: 1px -8px; z-index: -1; border-radius: var(--radius); }
+.d-key { grid-column: 1; font-size: var(--fs-small); font-weight: 500; }
+.d-row:not(.d-first) .d-key { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* for a screen reader, in whole words */
+.d-what { grid-column: 2; min-width: 0; }
+.d-ago { display: none; }
+.d-task { font-weight: 500; }
+.d-t, .d-role, .d-co { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } /* the whole text is on the application */
+.d-task::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--radius); } /* the whole row is the link */
+.d-task:focus-visible { outline: none; }
+.d-task:focus-visible::before { outline: 2px solid var(--accent); inset: 1px -8px; }
+.d-row:focus-within, .d-fold:focus-within { z-index: 1; }
+.d-note, .d-note > span { display: block; }
+.d-note { font-size: var(--fs-small); color: var(--text-muted); }
+.d-clash { color: var(--warn); font-weight: 500; }
+.d-org { display: contents; }
+.d-co { grid-column: 3; }
+.d-role { grid-column: 4; font-size: var(--fs-small); color: var(--text-muted); }
+.d-time { grid-column: 5; display: flex; flex-direction: column; align-items: flex-end; text-align: right; } /* "128 days late" goes over the left edge and not into the button */
+.d-when { white-space: nowrap; }
+.d-there { font-size: var(--fs-small); color: var(--text-muted); }
+.d-act { grid-column: -2 / -1; position: relative; z-index: 2; display: flex; align-items: center; align-self: start; height: 1lh; }
+.d-no-key .d-what { grid-column: 1 / 3; }
+.d-no-key::before { left: 0; }
+.d-quiet .d-role { grid-column: 3 / 5; }
+.d-quiet .d-when { font-size: var(--fs-small); color: var(--text-muted); white-space: normal; } /* "System design, 12 days ago" */
+
+/* The button of a row: a circle and a word, quiet until the pointer is on the row. */
+.d-do { display: inline-flex; align-items: center; gap: 6px; flex: none; height: var(--control-h); margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); white-space: nowrap; cursor: pointer; }
+.d-do svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--control); stroke-width: 1.5; }
+.d-do .d-tick { opacity: 0; stroke: currentColor; }
+.d-do:focus-visible { outline-offset: 0; color: var(--text); }
+.d-do:focus-visible svg { stroke: currentColor; }
+.d-do:focus-visible .d-tick { opacity: 1; }
+.d-do:active { background: var(--pressed); }
+.d-prep { font-size: var(--fs-small); color: var(--text-muted); white-space: nowrap; }
+.d-none { color: var(--text); font-weight: 500; }
+
+/* ---------- today: size and space carry it, not a filled button ---------- */
+.d-big { grid-template-columns: minmax(0, 1fr) auto; padding: 20px 0; }
+.d-big::before { left: 0; border-color: var(--line-run); }
+.d-big .d-key, .d-big .d-time { display: none; }
+.d-big .d-what { grid-column: 1; }
+.d-big .d-task { font-size: var(--fs-lead); line-height: 34px; font-weight: 600; letter-spacing: -0.012em; }
+.d-long .d-task { font-size: var(--fs-title); line-height: 28px; letter-spacing: 0; }
+.d-lead { display: block; margin-bottom: 4px; font-size: var(--fs-small); color: var(--text-muted); }
+.d-big .d-org { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; grid-column: 1; margin-top: 2px; font-size: var(--fs-section); line-height: 24px; color: var(--text-muted); }
+.d-big .d-co, .d-big .d-role { display: inline; font-size: inherit; }
+.d-big .d-co { font-weight: 500; color: var(--text); }
+.d-big .d-co:not(:last-child)::after { content: ","; font-weight: 400; color: var(--text-muted); }
+.d-big .d-act { grid-row: 1 / span 2; align-self: center; height: auto; }
+.d-big .d-do { justify-content: center; gap: 8px; min-width: calc(136em / 14); height: calc(1lh + 20px); margin: 0; border: 1px solid var(--control); color: var(--text); font-weight: 500; }
+.d-big .d-do svg { width: 16px; height: 16px; stroke: var(--accent); stroke-width: 1.75; }
+.d-big .d-do:active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.d-big .d-do:active svg { stroke: currentColor; }
+
+/* ---------- a finished row says so where it stands ---------- */
+/* It is as high as before, and its label and its words begin at its top, as those before them did. So does Undo, where the button
+   was. Where that stood lower, because it stands in the middle of its texts on a phone, Row.tsx moves Undo there. */
+.d-undo { align-content: start; color: var(--text-muted); }
+.d-undo .d-what { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; grid-column: 2 / 6; } /* Row.tsx says after how many lines the dots come */
+.d-undo.d-big .d-what, .d-undo.d-no-key .d-what { grid-column: 1 / -2; }
+.d-undo .d-do { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.d-undo.d-big { align-content: center; align-items: center; } /* its button stands in the middle at every number of lines */
+.d-undo.d-big .d-act { grid-row: 1; }
+.d-undo.d-big .d-do { text-decoration: none; }
+.d-undo.d-big .d-do:active { background: var(--pressed); border-color: var(--control); color: var(--text); }
+.d-undo.d-big .d-what { font-size: var(--fs-section); line-height: 24px; }
+.d-empty { padding: 20px 0; font-size: var(--fs-section); line-height: 24px; }
+
+/* ---------- what could change the day, and what other parts can start: one plain sentence each ---------- */
+.d-facts, .d-starts { padding-top: 12px; border-top: 1px solid var(--line-run); }
+.d-facts + .d-starts { padding-top: 0; border-top: 0; }
+.d-fact { position: relative; display: grid; grid-template-columns: var(--k) minmax(0, 1fr); column-gap: var(--gap); width: 100%; padding: 3px 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.d-label { font-size: var(--fs-small); font-weight: 500; }
+.d-said, .d-starts li > :first-child { text-wrap: pretty; }
+.d-fact b, .d-starts b { font-weight: 500; }
+/* The sentence is the first thing in its line. Behind it stand its buttons. */
+.d-starts li { display: flex; align-items: baseline; gap: 8px; }
+.d-starts li > :first-child { flex: 1; min-width: 0; padding: 3px 0; }
+.d-starts li:where(:has(:nth-child(2))) { padding-block: 2px; } /* or the buttons of two lines would touch */
+.d-starts li > :not(:first-child), .d-start-buttons > * { display: inline-flex; align-items: center; justify-content: center; min-height: var(--control-h); padding-block: 0; font-weight: 500; }
+
+/* ---------- a line that opens in place ---------- */
+.d-fold-what { grid-column: 1 / 3; font-weight: 500; }
+.d-fold-who { grid-column: 3 / 6; font-size: var(--fs-small); color: var(--text-muted); }
+.d-fold::before { content: ""; position: absolute; top: 0; right: 0; border-top: 1px solid var(--line-run); }
+/* It is as wide with "Hide" as with "Show", in any font. Else the words beside it would get another width, and other lines. */
+.d-fold .d-do { display: inline-grid; grid-template-columns: 14px auto; gap: 0 6px; align-content: center; }
+.d-fold .d-do::after { content: "Show"; grid-column: 2; height: 0; overflow: hidden; visibility: hidden; }
+.d-fold .d-do svg { stroke: currentColor; transition: transform 0.15s ease-out; }
+.d-fold .d-do[aria-expanded="true"] svg { transform: rotate(180deg); }
+.d-more { display: flex; align-items: center; min-height: 40px; padding: 0; border: 0; background: none; font-weight: 500; text-align: left; cursor: pointer; }
+.d-more-row { border-top: 1px solid var(--border); }
+
+/* ---------- interviews where the space is narrow: both clocks in one column, one above the other ---------- */
+.d-day { padding-top: 12px; font-size: var(--fs-small); font-weight: 500; }
+.d-iv { position: relative; isolation: isolate; display: grid; grid-template-columns: max(calc(40em / 14), 4.49ch) minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 5px 0; }
+.d-iv::after { content: ""; position: absolute; inset: 0 -8px; z-index: -1; border-radius: var(--radius); }
+.d-iv:focus-within { z-index: 1; }
+.d-iv .d-task:focus-visible::before { inset: 0 -8px; }
+.d-sub { grid-column: 2 / -1; }
+.d-sub, .d-clock { font-size: var(--fs-small); color: var(--text-muted); }
+.d-clock { white-space: nowrap; }
+
+/* ---------- applications by stage: one line each, and side by side where there is room ---------- */
+.d-stages { --head: calc(88em / 14); --between: 8px; padding-top: 6px; } /* 88 + 8 = where every task starts */
+.d-stages li { display: grid; grid-template-columns: minmax(0, calc(124em / 14)) calc(32em / 14) minmax(0, 1fr) calc(80em / 14); column-gap: 12px; align-items: center; padding: 4px 0; }
+.d-name, .d-got { color: var(--text-muted); }
+.d-now { font-weight: 500; }
+.d-now, .d-got { text-align: right; }
+.d-bar { height: 3px; background: var(--line-run); }
+.d-bar i { display: block; height: 3px; background: var(--control); }
+.d-zero .d-now { font-weight: 400; color: var(--text-muted); }
+.d-stages-head .d-now, .d-stages-head .d-got { font-size: var(--fs-small); font-weight: 500; color: var(--text); }
+.d-stages-head .d-bar { background: none; }
+.d-stages-note { margin-top: 12px; font-size: var(--fs-small); color: var(--text-muted); }
+
+/* The same by channel or by resume, as a table or as one line of text for each. */
+.d-pick { display: flex; gap: 4px; margin: -6px -8px -6px auto; }
+.d-pick label { position: relative; display: flex; align-items: center; padding: 6px 8px; border-radius: var(--radius); font-size: var(--fs-small); color: var(--text-muted); white-space: nowrap; cursor: pointer; }
+.d-pick input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.d-pick label:has(:checked) { color: var(--text); font-weight: 600; }
+.d-pick label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.d-split { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-small); }
+.d-split th, .d-split td { padding: 9px 8px 9px 0; border-top: 1px solid var(--border); font-weight: 400; text-align: left; vertical-align: top; }
+.d-split thead th { padding-top: 12px; border-top: 0; color: var(--text-muted); vertical-align: bottom; }
+.d-split th:first-child { width: 20%; }
+.d-split tbody th { font-size: var(--fs-body); font-weight: 500; }
+.d-split td b { font-size: var(--fs-body); font-weight: 500; }
+.d-split .d-zero b { font-weight: 400; color: var(--text-muted); }
+.d-split-list li { padding: 9px 0; border-top: 1px solid var(--border); }
+.d-split-list li:first-child { border-top: 0; }
+.d-split-list b { font-weight: 500; }
+.d-split-list, .d-tall .d-split { display: none; }
+.d-tall .d-split-list { display: block; } /* its many stages are too narrow for a table at any width */
+
+/* ---------- what stands in place of the lists ---------- */
+.d-boot { padding: 20px 0; } /* it begins where the lines below it do */
+.d-start { max-width: 520px; padding: 20px 0; }
+.d-start p { margin-bottom: 16px; font-size: var(--fs-section); line-height: 24px; }
+.d-start-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.d-start-buttons > * { min-height: 40px; padding-inline: 16px; }
+
+/* ---------- under the pointer. A touch screen would leave it there after a touch ---------- */
+@media (hover: hover) {
+  .d-row:has(.d-task:hover)::after, .d-iv:has(.d-task:hover)::after, .d-pick label:hover { background: var(--surface-2); }
+  .d-row:hover .d-do, .d-fold:hover .d-do { color: var(--text); }
+  .d-do:hover { background: var(--pressed); }
+  .d-do:hover svg { stroke: currentColor; }
+  .d-do:hover .d-tick { opacity: 1; }
+  .d-big .d-do:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .d-undo.d-big .d-do:hover { background: var(--pressed); border-color: var(--control); color: var(--text); }
+  .d-fact:hover .d-said, .d-starts a:first-child:hover, .d-more:hover { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px; }
+  a.d-name:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (hover: none) { .d-do { color: var(--text); } }
+
+/* ---------- the list, by the width it has. In em, see the rows above: the px beside each are those at the usual size of the text ---------- */
+@container list (min-width: 67.14em) { /* 940 px: room to spare goes between the columns */
+  .d-row, .d-fold { --k: calc(104em / 14); --w: max(calc(136em / 14), 15.2ch); --gap: 20px; grid-template-columns: var(--k) minmax(calc(170em / 14), 2fr) minmax(calc(120em / 14), 0.8fr) minmax(0, 1.2fr) var(--w) var(--a); }
+  .d-quiet { --w: calc(176em / 14); } /* "Applied about 25 days ago" */
+  .d-big { grid-template-columns: minmax(0, 1fr) auto; }
+  .d-fact { --k: calc(104em / 14); --gap: 20px; }
+  .d-stages { --head: calc(112em / 14); --between: 12px; }
+}
+@container list (min-width: 58.57em) { /* 820 px: the stages side by side, each name written once */
+  .d-group:not(.d-tall) > .d-stages { display: grid; grid-template-columns: var(--head) repeat(var(--stages), minmax(0, 1fr)); grid-template-rows: repeat(4, auto); column-gap: var(--between); padding-top: 12px; }
+  .d-group:not(.d-tall) > .d-stages li { grid-row: 1 / span 4; grid-template-columns: none; grid-template-rows: subgrid; align-items: stretch; padding: 0; font-size: var(--fs-small); }
+  .d-group:not(.d-tall) :is(.d-now, .d-got) { text-align: left; }
+  .d-group:not(.d-tall) .d-name { align-self: end; }
+  .d-group:not(.d-tall) .d-now { padding-top: 2px; line-height: 24px; }
+  .d-group:not(.d-tall) .d-stage .d-now { font-size: var(--fs-section); }
+  .d-group:not(.d-tall) .d-bar { margin: 8px 0 6px; }
+}
+/* 879 px. Nine stages just fit here. Less space between them, or "Interviewing" would break in the middle. */
+@container list (max-width: 62.79em) { .d-stages { --head: calc(92em / 14); --between: 4px; } }
+@container list (max-width: 67.08em) { /* 939 px */
+  .d-split th, .d-split td { padding-right: 4px; }
+  .d-split th:first-child { width: calc(100em / 13); } /* its letters have 13 px */
+}
+@container list (max-width: 58.5em) { /* 819 px */
+  .d-split { display: none; }
+  .d-split-list { display: block; }
+}
+@container list (max-width: 58.22em) or (max-width: 91ch) { /* 815 px: company over role */
+  .d-row, .d-fold { grid-template-columns: var(--k) minmax(var(--t), 1.4fr) minmax(0, 1fr) var(--w) var(--a); }
+  .d-row:not(.d-big) .d-org { display: block; grid-column: 3; }
+  .d-time { grid-column: 4; }
+  .d-undo .d-what { grid-column: 2 / 5; }
+  .d-fold-who { grid-column: 3 / 5; }
+  .d-quiet .d-role { font-size: var(--fs-body); }
+  .d-big { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@container list (max-width: 48.5em) or (max-width: 76ch) { /* 679 px: the label moves above its rows */
+  .d-row, .d-fold { --r: 1; grid-template-columns: minmax(var(--t), 1.4fr) minmax(0, 1fr) var(--w) var(--a); }
+  .d-first:not(.d-big, .d-no-key) { --r: 2; }
+  .d-row::before { left: 0; }
+  .d-key { grid-column: 1 / -1; padding: 2px 0 6px; }
+  .d-what, .d-no-key .d-what { grid-column: 1; }
+  .d-row:not(.d-big) .d-org { grid-column: 2; }
+  .d-time { grid-column: 3; }
+  .d-what, .d-org, .d-time, .d-act { grid-row: var(--r); }
+  .d-undo .d-what { grid-column: 1 / 4; }
+  .d-fold-what, .d-fold-who { grid-column: 1 / 4; }
+  .d-fold .d-act { grid-row: 1; }
+  .d-big { grid-template-columns: minmax(0, 1fr) auto; }
+  .d-big .d-org { grid-row: 2; }
+}
+@container list (max-width: 38.5em) or (max-width: 60ch) { /* 539 px: a phone, and the side column */
+  .d-row { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; padding: 11px 0; }
+  .d-what { display: contents; }
+  .d-task { grid-column: 1 / 3; grid-row: var(--r); }
+  .d-row:not(.d-big) .d-org { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; grid-column: 1 / 3; grid-row: calc(var(--r) + 1); font-size: var(--fs-small); color: var(--text-muted); }
+  .d-co, .d-role { display: inline; font-size: inherit; }
+  .d-co { color: var(--text); }
+  .d-co:not(:last-child)::after { content: ","; color: var(--text-muted); }
+  .d-time { grid-column: 1; grid-row: calc(var(--r) + 2); align-items: flex-start; font-size: var(--fs-small); }
+  .d-note { grid-column: 2; grid-row: calc(var(--r) + 2); }
+  .d-by-day .d-time { display: none; } /* the day is printed just above */
+  .d-by-day .d-note, .d-row:not(:has(.d-time)) .d-note { grid-column: 1 / 3; }
+  .d-act { grid-row: var(--r) / span 2; align-self: center; height: 40px; }
+  .d-undo .d-what, .d-undo.d-no-key .d-what { grid-column: 1 / 3; grid-row: var(--r); }
+  .d-undo .d-act { grid-row: var(--r); }
+  .d-undo .d-what, .d-undo .d-act { align-self: center; }
+
+  .d-big { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 14px 0 16px; }
+  .d-big .d-what { display: block; grid-column: 1 / -1; grid-row: 1; }
+  .d-big .d-org { align-self: center; margin: 0; }
+  .d-big .d-act { grid-row: 2; }
+  .d-big .d-do { min-width: 136px; } /* not in em: with larger text it would take the room from the role beside it */
+  .d-undo.d-big { align-content: stretch; } /* the words of the whole row begin where the task did, and Undo stands in the lower line */
+  .d-undo.d-big .d-what { display: -webkit-box; align-self: start; grid-column: 1; font-size: var(--fs-body); line-height: 20px; }
+  .d-undo.d-big .d-act { align-self: end; }
+  .d-undo.d-big .d-do { min-width: 0; padding: 0 14px; }
+
+  .d-person { padding: 7px 0; } /* the person and the days on one line */
+  .d-person .d-task { grid-column: 1; }
+  .d-person .d-time { display: none; }
+  /* Safari can end a line with words that must not break one space too far to the right, and cut its last letter. So the edge that
+     cuts stands a space further out. The third line is for a long company with a long role, or the days would be cut. */
+  .d-row.d-person .d-org { margin-right: -0.3em; padding-right: 0.3em; -webkit-line-clamp: 3; }
+  .d-person .d-co { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; } /* a long name must not push the days out */
+  .d-ago { display: inline; white-space: nowrap; }
+
+  .d-fold { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 9px 0; }
+  .d-fold-what, .d-fold-who { grid-column: 1; }
+  .d-fold .d-act { grid-row: 1 / span 2; }
+  .d-fact { --k: calc(72em / 14); --gap: 10px; }
+  .d-starts li { flex-wrap: wrap; } /* its buttons below the sentence */
+  .d-starts li > :first-child { flex-basis: 100%; }
+  .d-stages li { grid-template-columns: minmax(0, calc(124em / 14)) calc(28em / 14) minmax(0, 1fr) calc(80em / 14); }
+}
+@container list (max-width: 29.93em) { /* 419 px: the choice below its heading */
+  .d-group-head:has(.d-pick) { flex-wrap: wrap; }
+  .d-pick { flex-wrap: wrap; flex-basis: 100%; margin: 0 -8px -6px; }
+}
+/* 340 px: a small phone, and the side column. Beside the button there would be room for "1 more deadline passed, not applied", but not
+   for "0 more deadlines passed, not applied", and that second line would push the row away from under a second click. */
+@container list (max-width: 24.29em) {
+  .d-fold { padding-bottom: 12px; }
+  .d-fold-what { grid-column: 1 / -1; }
+  .d-fold .d-act { grid-row: 2; align-self: start; height: 1lh; }
+  .d-stages li { column-gap: 8px; } /* leaves the bars 32 px at 320 px */
+}
+/* 224 px, which only larger text brings: what stands side by side on a phone stands one below the other. */
+@container list (max-width: 16em) {
+  .d-group-head { flex-wrap: wrap; }
+  .d-row { grid-template-columns: auto minmax(0, 1fr); }
+  .d-act, .d-undo .d-act, .d-fold .d-act { grid-column: 1 / -1; grid-row: calc(var(--r) + 4); justify-self: start; height: auto; }
+  .d-note, .d-by-day .d-note { grid-column: 1 / -1; grid-row: calc(var(--r) + 3); }
+  .d-big .d-act { grid-row: 3; }
+  .d-undo.d-big .d-act { grid-row: 2; }
+  .d-big .d-org, .d-undo.d-big .d-what { grid-column: 1 / -1; }
+  .d-iv .d-prep { grid-column: 2 / -1; }
+  .d-fact { grid-template-columns: minmax(0, 1fr); }
+  .d-stages li { grid-template-columns: calc(32em / 14) minmax(0, 1fr) auto; }
+  .d-name { grid-column: 1 / -1; }
+}
+
+/* ---------- by the width of the window ---------- */
+@media (min-width: 1360px) {
+  .d-list { --gap: 16px; }
+  .d-stages { --head: calc(90em / 14); --between: 8px; }
+  .d-page { display: grid; grid-template-columns: minmax(0, 1fr) clamp(288px, 288em / 14, 36%); column-gap: 32px; }
+  .d-side .d-group:first-child { margin-top: 16px; }
+  .d-facts { padding-bottom: 4px; }
+}
+@media (min-width: 1524px) { .d-stages { --head: calc(112em / 14); --between: 12px; } }
+@media (max-width: 720px) {
+  .d-row, .d-iv { min-height: 44px; }
+  .d-fold { --row-pad: 12px; } /* nothing but one line and a button of 44 px beside it */
+  .d-do, .d-big .d-do { height: 44px; color: var(--text); }
+  /* With larger text "Mark applied" gets two lines, or the page would be wider than the window: "3 days ago" beside it stays in one.
+     In a list of people nothing like that stands beside the button, and "Contacted" would break in its middle. */
+  .d-row:not(.d-big, .d-person) .d-do { flex: 0 1 auto; height: auto; min-height: 44px; white-space: normal; text-align: left; }
+  .d-big .d-task { font-size: 24px; line-height: 30px; }
+  .d-long .d-task { font-size: 18px; line-height: 25px; }
+  .d-facts, .d-starts { padding-top: 6px; }
+  .d-fact { min-height: 44px; align-content: start; padding: 5px 0; }
+  .d-starts li { flex-wrap: wrap; min-height: 44px; padding-block: 0 5px; }
+  .d-starts li > :first-child { flex-basis: 100%; padding: 5px 0 0; }
+  .d-starts a:first-child { min-height: 44px; margin-bottom: -5px; padding-bottom: 5px; } /* the whole line */
+  .d-starts li > :not(:first-child), .d-start-buttons > * { min-height: 44px; }
+  .d-more { width: 100%; min-height: 44px; }
+  .d-pick label { min-height: 44px; }
+  .d-pick { margin-block: -10px; }
+  .d-stages li { padding: 0; }
+  .d-stages-head { min-height: 28px; }
+  a.d-name { display: flex; align-items: center; min-height: 44px; }
+  /* 540 px. The button reaches over the space above and below in its row, and the row makes room for the rest of it, also below a
+     label. So it never lies over the button of another row. Its word stays level with the task. */
+  @container list (min-width: 38.57em) and (min-width: 60.001ch) {
+    /* The button is a word here, with the circle and a gap before it. Interviews and the rows of Easy to forget have none, or "Done", which
+       fits as it is: they leave the room to the role. A line that opens has the column of its rows, so those among the tasks are named. */
+    .d-row:not(.d-far), .d-fold:is([data-fold="passed"], [data-fold="later"], [data-fold="undated"]) { --a: max(calc(112em / 14), 10.2ch + 20px); }
+    .d-row:not(.d-big) .d-act { height: auto; min-height: 1lh; }
+    .d-row:not(.d-big) .d-do { margin-block: calc(-1 * var(--row-pad)); padding-bottom: max(0px, 44px - 2 * var(--row-pad) - 1lh); }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .d-fold .d-do svg { transition: none; } }
+/* The system puts its own colours over ours, and what is only a ground would be gone. What is chosen has the same as in app.css. */
+@media (forced-colors: active) {
+  .d-bar { forced-color-adjust: none; background: GrayText; }
+  .d-bar i { background: CanvasText; }
+  .d-pick label:has(:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .d-pick label:has(:checked):has(:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
+}

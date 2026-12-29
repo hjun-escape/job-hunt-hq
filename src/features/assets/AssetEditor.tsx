@@ -1,20 +1,22 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { downloadFileName, saveStoredFile, uploadDocument, validateDocument } from "../../capabilities/files";
 import { assetUsage, fileOf, formatBytes, isAssetReferenced } from "../../domain/assets";
 import { formatDay } from "../../domain/dates";
 import { screenRate } from "../../domain/funnel";
-import { companyName, nameOf, tagsOf } from "../../domain/stage";
+import { appLabel, missingRecord, notAllHere, recordAt } from "../../domain/notLoaded";
+import { nameOf, tagsOf } from "../../domain/stage";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { asFarAsKnown, maySayNone } from "../../store/store";
 import { useCapability } from "../../store/useCapability";
 import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
 import { MultiPick } from "../../ui/MultiPick";
 import { SelectField, TextArea, TextField } from "../../ui/fields";
+import { giveFocusBack } from "../../ui/giveFocusBack";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { useSaver } from "../../ui/useSaver";
-import { NOT_ARRIVED } from "../settings/PickListEditor";
 import { useFileStatus } from "./useFileStatus";
 
 export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }) {
@@ -30,22 +32,34 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const asset = state.assets[id];
+  /** Whether the file is on its way out. Its button stays until the storage has answered. */
+  const isLeaving = useRef(false);
+  /** How often the storage has answered to that. */
+  const [answers, setAnswers] = useState(0);
+  // The button goes with the file, and a browser puts the focus nowhere then. Safari gives none to a button that was pressed with
+  // the mouse, so there the record has it. The box for the next file gets it, and without that box the record. Somebody who has
+  // gone on to another box meanwhile stays there.
+  useEffect(() => {
+    if (answers > 0 && (document.activeElement ?? document.body).matches("body, .drawer")) giveFocusBack(fileInput.current);
+  }, [answers]);
+  const asset = recordAt(state.assets, id);
   const file = asset && fileOf(asset);
   const fileStatus = useFileStatus(file?.assetId);
-  if (!asset) return <Drawer open title="Asset not found" onClose={onClose}><p className="muted">This asset no longer exists.</p></Drawer>;
+  if (!asset) {
+    const { title, why } = missingRecord(state, "assets", id);
+    return <Drawer open title={title} onClose={onClose}><p className="muted">{why}</p></Drawer>;
+  }
 
   const apps = Object.values(state.applications);
   const usage = assetUsage(id, apps);
   const referenced = isAssetReferenced(id, apps);
   /** Until then, nobody can say that no application uses this. */
-  const known = state.fromServer.applications;
+  const known = maySayNone(state, "applications");
   const ro = repo.readOnly;
   const pl = settings.pickLists;
   const screened = screenRate(usage.asResume, settings);
   type AssetPatch = Partial<AssetDoc> | ((current: AssetDoc) => Partial<AssetDoc>);
   const patch = (p: AssetPatch) => run(() => (typeof p === "function" ? repo.modify("assets", id, p) : repo.update("assets", id, p)));
-  const appLabel = (a: { companyId: string; title: string }) => `${companyName(state.companies, a.companyId)} · ${a.title}`;
 
   const onPick = async (file: File | undefined) => {
     setProblem(null);
@@ -77,10 +91,14 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
     }
   };
   const removeFile = async () => {
-    if (!file) return;
+    if (!file || isLeaving.current) return;
     const ok = await confirm({ title: "Remove this file?", message: `${file.assetId ? `${file.fileName} is deleted from storage.` : `Only its name is stored here, ${file.fileName}.`} The asset record stays.`, confirmLabel: "Remove" });
     if (!ok) return;
-    if (await patch({ file: undefined }) && file.assetId) {
+    isLeaving.current = true;
+    const isGone = await patch({ file: undefined });
+    isLeaving.current = false;
+    setAnswers((n) => n + 1);
+    if (isGone && file.assetId) {
       try { await assets?.delete(file.assetId); } catch { toast.show("The file record was cleared but storage could not delete it yet.", "error"); }
     }
   };
@@ -97,7 +115,7 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
 
   return (
     <Drawer open title={nameOf(asset)} onClose={onClose}
-      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || referenced || ro || (!!file && assets === undefined)} title={!known && !ro ? NOT_ARRIVED : referenced ? "Unlink it from applications first" : undefined} onClick={() => void removeRecord()}>Delete asset</button></>}>
+      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || referenced || ro || (!!file && assets === undefined)} title={!known && !ro ? notAllHere(state) : referenced ? "Unlink it from applications first" : undefined} onClick={() => void removeRecord()}>Delete asset</button></>}>
       <div className="grid-2">
         <SelectField label="Kind" value={asset.kindId} options={pl.assetKinds} onChange={(v) => (v ? patch({ kindId: v }) : false)} allowEmpty={false} disabled={ro} />
         <TextField label="Name" value={asset.name} onCommit={(v) => (v.trim() ? patch({ name: v.trim() }) : false)} disabled={ro} />
@@ -135,13 +153,13 @@ export function AssetEditor({ id, onClose }: { id: string; onClose: () => void }
       <TextArea label="Notes" rows={4} value={asset.notes} onCommit={(v) => patch({ notes: v })} disabled={ro} />
 
       <h3>Used by</h3>
-      {usage.asResume.length + usage.asCoverLetter.length === 0 ? <p className="muted">{known ? "No application uses this yet. Pick it as the resume or cover letter on an application." : NOT_ARRIVED}</p> : (
+      {usage.asResume.length + usage.asCoverLetter.length === 0 ? <p className="muted">{known ? "No application uses this yet. Pick it as the resume or cover letter on an application." : notAllHere(state)}</p> : (
         <ul>
-          {usage.asResume.map((a) => <li key={`r-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(a)}</a> <span className="muted">· resume</span></li>)}
-          {usage.asCoverLetter.map((a) => <li key={`c-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(a)}</a> <span className="muted">· cover letter</span></li>)}
+          {usage.asResume.map((a) => <li key={`r-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(state, a)}</a> <span className="muted">· resume</span></li>)}
+          {usage.asCoverLetter.map((a) => <li key={`c-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(state, a)}</a> <span className="muted">· cover letter</span></li>)}
         </ul>
       )}
-      {screened ? <p className="muted">{`Screen-rate ${Math.round(screened.rate * 100)}%: ${screened.reached} of ${usage.asResume.length} applications using this resume reached Screening.`}</p> : null}
+      {screened ? <p className="muted">{asFarAsKnown(state, `Screen-rate ${Math.round(screened.rate * 100)}%: ${screened.reached} of ${usage.asResume.length} applications using this resume reached Screening.`, "applications")}</p> : null}
     </Drawer>
   );
 }

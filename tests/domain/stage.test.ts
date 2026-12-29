@@ -3,7 +3,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { appliedOn, reachedApplied } from "../../src/domain/appliedOn";
 import { dayAndTime, dayAsInstant, dayIn, dayLabel, dayOf, daysFrom, formatDay, placeOf, readDate, shortDay } from "../../src/domain/dates";
 import { moveToGroup } from "../../src/domain/pickLists";
-import { byCompany, byStage, companyName, hasStep, highestRank, isWaiting, jobOf, movesInOrder, movesOf, progressOf, stageIdsOf, stageRules, stagesOf, stepText, tagsOf, tellsAll, type StageRules } from "../../src/domain/stage";
+import { byCompany, byStage, companyName, hasStep, highestRank, isWaiting, jobOf, movesInOrder, movesOf, progressOf, stageIdsOf, stageRules, stagesOf, stepText, tagsOf, tellsAll, versionedName, type StageRules } from "../../src/domain/stage";
 import { appendActivity, applyStatusChange, listOf, rankOf } from "../../src/domain/status";
 import type { ActivityEntry, Application, Settings, StatusEntry } from "../../src/domain/types";
 import { app, appliedArchived, at, atTime, byDay, now, onDay, person, records, round, settings, stages, step, TZ, withoutApplied } from "./made";
@@ -436,6 +436,12 @@ describe("the name of a company on a page", () => {
     const { companies } = records([app("Noru Bank")]);
     expect([companyName(companies, "Noru-Bank"), companyName(companies, "gone"), companyName(companies, ""), companyName(companies, undefined), companyName({}, "gone")]).toEqual(["Noru Bank", "?", "?", "?", "?"]);
   });
+});
+
+it.each<[unknown, unknown, string]>([
+  ["Backend resume", "v2", "Backend resume (v2)"], ["Backend resume", 3, "Backend resume (3)"], ["Backend resume", " ", "Backend resume"], ["Backend resume", undefined, "Backend resume"], ["", "v1", "? (v1)"], [undefined, null, "?"],
+])("a resume with the name %j and the version %j is called %j", (name, version, is) => {
+  expect(versionedName({ name, version })).toBe(is);
 });
 
 describe("a job as a row", () => {

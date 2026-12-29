@@ -32,7 +32,8 @@ function applyStep(repo: Repository, step: RestoreStep): Promise<unknown> {
 
 /** Spec §8: sequential writes with progress; resource_exhausted backs off and continues; quota_exceeded stops and reports. */
 export function runRestore(repo: Repository, steps: RestoreStep[], opts: RestoreOptions = {}): Promise<RestoreResult> {
-  return repo.restore(() => runSteps(repo, steps, opts));
+  const brings = new Set(steps.flatMap((step) => (step.kind === "write" ? `${step.collection}/${step.doc.id}` : [])));
+  return repo.restore(brings, () => runSteps(repo, steps, opts));
 }
 
 async function runSteps(repo: Repository, steps: RestoreStep[], opts: RestoreOptions): Promise<RestoreResult> {

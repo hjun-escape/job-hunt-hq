@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
@@ -329,6 +329,41 @@ describe("ApplicationDetail", () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
     expect(screen.getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("keeps the chosen tab in view where the line of tabs is moved sideways", async () => {
+    // A line of 280 px with tabs of 90 px each. The ring around a tab needs 4 px beside it.
+    const places = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const line = this.closest('[role="tablist"]'), n = this === line || !line ? 0 : [...line.children].indexOf(this);
+      const left = this === line || !line ? 10 : 14 + 90 * n - line.scrollLeft, width = this === line ? 280 : 90;
+      return { left, right: left + width, width } as DOMRect;
+    });
+    onTestFinished(() => places.mockRestore());
+    const line = () => screen.getByRole("tablist");
+    /** How far the chosen tab lies outside the line, on the left and on the right. */
+    const outside = () => { const [box, one] = [line(), screen.getByRole("tab", { selected: true })].map((el) => el.getBoundingClientRect()); return [Math.max(0, box.left + 4 - one.left), Math.max(0, one.right + 4 - box.right)]; };
+    const press = (name: string) => { fireEvent.click(screen.getByRole("tab", { name })); return [line().scrollLeft, outside()]; };
+    await open();
+    expect([line().scrollLeft, outside()]).toEqual([0, [0, 0]]);
+    expect(press("Interviews")).toEqual([0, [0, 0]]); // it is in view already
+    expect(press("Notes")).toEqual([178, [0, 0]]);
+    expect(press("Activity")).toEqual([178, [0, 0]]);
+    expect(press("Interviews")).toEqual([90, [0, 0]]);
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Interviews" }), { key: "End" });
+    expect([line().scrollLeft, outside()]).toEqual([178, [0, 0]]);
+    // Somebody moves it to see the others, and it stays there until a tab is chosen or the window changes.
+    line().scrollLeft = 0;
+    fireEvent.change(screen.getByLabelText("Tier"), { target: { value: "A" } });
+    await waitFor(() => expect(document.querySelector(".save-indicator")!.textContent).toBe("Saved")); // the record is drawn again
+    expect(line().scrollLeft).toBe(0);
+    fireEvent(window, new Event("resize"));
+    expect([line().scrollLeft, outside()]).toEqual([178, [0, 0]]);
+    // The way back opens the record at the tab that was chosen there.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("tablist")).toBeNull());
+    act(() => window.history.back());
+    await screen.findByRole("tablist");
+    expect([screen.getByRole("tab", { selected: true }).textContent, line().scrollLeft, outside()]).toEqual(["Notes", 178, [0, 0]]);
   });
 
   it("shows the save indicator after logging a note", async () => {

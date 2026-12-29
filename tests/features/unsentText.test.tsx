@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
@@ -177,7 +177,7 @@ describe("text for something new", () => {
 
   it("the form of a new application: can still be reached and copied when the storage fails, and is not sent", async () => {
     const { db, slow, fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
-    press("New application");
+    press("Add job");
     const typed = { "Role title": "Platform Engineer", Company: "Tidewater", "Posting URL": "https://example.com/jobs/1" };
     for (const [label, text] of Object.entries(typed)) type(label, text);
     await fail();
@@ -189,18 +189,18 @@ describe("text for something new", () => {
     expect(await names(db, "companies", "name")).toEqual(["Acme"]);
   });
 
-  const opener = () => screen.getByText<HTMLButtonElement>("New application", { selector: "button" });
+  const opener = () => screen.queryByText("Add job", { selector: "button" });
   it.each(["Role title", "Company", "Posting URL"])("the form of a new application: can be opened again after the storage failed while a text stands in its box %s", async (label) => {
     const { fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
-    press("New application");
+    press("Add job");
     type(label, "Tidewater");
     await fail();
     fireEvent.click(screen.getByLabelText("Close"));
     await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
-    expect(opener().disabled).toBe(false);
+    expect(opener()).toBeTruthy();
     await go("#/");
     await go("#/applications");
-    press("New application");
+    press("Add job");
     const labels = ["Role title", "Company", "Posting URL"];
     expect(labels.map((one) => stateOf(box(one)))).toEqual(labels.map((one) => (one === label ? "read-only" : "switched off")));
     expect(box(label).value).toBe("Tidewater");
@@ -208,13 +208,13 @@ describe("text for something new", () => {
 
   it("the form of a new application: cannot be opened after the storage failed when there is no text in it", async () => {
     const { fail } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
-    press("New application");
+    press("Add job");
     fireEvent.change(document.querySelector("#qa-channel")!, { target: { value: "referral" } });
     fireEvent.click(screen.getByLabelText("Close"));
     await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
-    expect(opener().disabled).toBe(false);
+    expect(opener()).toBeTruthy();
     await fail();
-    expect(opener().disabled).toBe(true);
+    expect(opener()).toBeNull();
   });
 
   it("comes back once there is room when something newer was typed before the save failed", async () => {
@@ -308,7 +308,7 @@ describe("text for something new", () => {
     const { db, slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
     const settings = await read<Settings>(db, "settings/main");
     const { countries, channels } = settings.pickLists;
-    press("New application");
+    press("Add job");
     type("Role title", "Platform Engineer");
     type("Company", "Acme");
     type("Country", countries[1].id);
@@ -317,7 +317,7 @@ describe("text for something new", () => {
     const archive = <T extends { id: string }>(list: T[]) => list.map((e) => (e.id === list[1].id ? { ...e, archived: true } : e));
     await act(() => put(db, "settings/main", { ...settings, pickLists: { ...settings.pickLists, countries: archive(countries), channels: archive(channels) } }));
     await go("#/applications");
-    press("New application");
+    press("Add job");
     const shown = [box("Country").value, box("Channel").value];
     expect(shown).toEqual([countries[0].id, channels[0].id]);
     press("Create");
@@ -329,26 +329,28 @@ describe("text for something new", () => {
 
   it("shows a new application's form as it was left, and keeps what is typed while it is being saved", async () => {
     const { slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
-    press("New application");
+    press("Add job");
     type("Role title", "Platform Engineer");
     type("Company", "Acme");
     await go("#/");
     await go("#/applications");
-    press("New application");
+    press("Add job");
     expect([box("Role title").value, box("Company").value]).toEqual(["Platform Engineer", "Acme"]);
     press("Create");
-    type("Posting URL", "https://a.example");
+    type("Role title", "Site Engineer");
     await act(slow.release);
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/applications\/app_/));
-    press("New application");
-    expect(box("Posting URL").value).toBe("https://a.example");
+    press("Add job");
+    // The new record is open too.
+    const form = screen.getAllByRole("dialog").find((dialog) => dialog.textContent?.startsWith("Add job"))!;
+    expect(within(form).getByLabelText<HTMLInputElement>("Role title").value).toBe("Site Engineer");
   });
 
   it("does not add a new application twice when its form comes back before it is saved", async () => {
     const { db, slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
     const create = () => screen.getByText<HTMLButtonElement>("Create", { selector: "button" });
-    const comeBack = async () => { await go("#/"); await go("#/applications"); press("New application"); };
-    press("New application");
+    const comeBack = async () => { await go("#/"); await go("#/applications"); press("Add job"); };
+    press("Add job");
     type("Role title", "Platform Engineer");
     type("Company", "Fresh Co");
     press("Create");

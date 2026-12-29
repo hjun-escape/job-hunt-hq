@@ -31,8 +31,8 @@ It covers the United States and Canada only, and it is not legal advice.
 
 ## Features
 
-- **Dashboard:** counts by open status, what's due this week, what's overdue, upcoming interviews, contacts waiting on a follow-up, and a funnel chart of stage conversion overall or grouped by channel or resume version.
-- **Applications:** a table with a column chooser and filters for country, status, tier, channel, sponsorship and tag, or a board view you can drag cards on (or move with the "Move to" select); quick-add for a new application; detail tabs including Claude drafting and requirement extraction.
+- **Dashboard:** what to do today, what is late and what is next, with one click to mark a job applied, a step done or a person contacted, and Undo; the next interviews, in your own time zone and in the interview's; what is easy to forget; and how far applications get, overall or by channel or resume version.
+- **Applications:** a table with a column chooser and filters for country, status, tier, channel, sponsorship and tag, or a board view you can drag cards on (or move with the "Move to" select); an "Add job" button on every page; detail tabs including Claude drafting and requirement extraction.
 - **Companies:** a company directory with a per-country sponsorship policy matrix and linked applications.
 - **Contacts:** recruiters, referrers, interviewers and references, with follow-up-due tracking and referral status.
 - **Interviews:** interview rounds grouped by upcoming and past, with scheduling and per-round prep checklists.
@@ -57,7 +57,7 @@ An artifact is private until you share it, and keeping it private is the safe de
 
 - **What stays private:** contacts, assets (resume records), answers and the profile are visible only to you and Editors. Their tabs are hidden for everyone else, and the server returns nothing for those records.
 - **What everyone it is shared with can see:** everything else, including free text on those records: application notes and next actions, and interview notes, meeting links and interviewer names.
-- **What they can change:** nothing. The server refuses it, whatever they try, and the page switches off the buttons and fields for it, the ones that ask Claude included. Long texts can still be reached with the keyboard, scrolled and copied. A line above each page and in each open record says why nothing can be changed.
+- **What they can change:** nothing. The server refuses it, whatever they try, and the page hides or switches off the buttons and fields for it, the ones that ask Claude included. Long texts can still be reached with the keyboard, scrolled and copied. A line above each page and in each open record says why nothing can be changed.
 - **To let somebody change records,** make them an Editor. Editors then see the private pages too.
 
 **A copy that is already online needs the new rule.** The rule is the one with the path `""` in `capabilities.json`. A copy that was put online without it does not get it by itself: everybody who can open that copy can change and delete its applications, companies, interviews, prep items and settings. A copy from before version 0.3.4 also leaves contacts, assets, answers and the profile open. Until the rule is in place, you can turn sharing off, so that nobody but you can open the tracker. Not sure which one you have? Do step 4 first. To put the rule in place:
@@ -65,7 +65,7 @@ An artifact is private until you share it, and keeping it private is the safe de
 1. Get the new version: run `git pull` and `npm install` in your clone of this repository.
 2. Stop `npm run dev` first if it is running, because it writes its own builds into the same folder. Then run `npm run build`.
 3. Ask Claude Code to put it online under the same link as before, for example: "Publish dist/index.html to my tracker at this link, as a new version of it, with dist/app.js and dist/app.css as app.js and app.css, and the capabilities in capabilities.json." Give it the link. A new link would be a second, empty tracker, and the old one would stay open to changes.
-4. Ask Claude Code to read back the rules of the tracker that is online, for example: "Show me the database rules of my tracker at this link, as they are online now." Check that the one with the path `""` says `"write": "admin"`. The page cannot show you this: its buttons are off for a viewer with the rule and without it, and the version number does not tell either. If you turned sharing off, you can turn it on again now.
+4. Ask Claude Code to read back the rules of the tracker that is online, for example: "Show me the database rules of my tracker at this link, as they are online now." Check that the one with the path `""` says `"write": "admin"`. The page cannot show you this: its buttons are gone or off for a viewer with the rule and without it, and the version number does not tell either. If you turned sharing off, you can turn it on again now.
 
 Preview what a viewer sees locally at `dev.html?viewer`. It has the records you entered at `dev.html`, and its storage follows the rules in `capabilities.json`: it does not hand out what they hide, and it refuses a change that they do not allow.
 
@@ -168,6 +168,7 @@ Stop `npm run dev` before building to publish: its watcher writes development bu
 ## How it was built
 
 - Spec: [`docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`](docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md)
+- Dashboard as it is now: [`docs/superpowers/specs/2026-12-25-dashboard-calm-list-design.md`](docs/superpowers/specs/2026-12-25-dashboard-calm-list-design.md)
 - Plans: [`docs/superpowers/plans/`](docs/superpowers/plans/): foundation, records, insights and hardening, each built test-first with Claude Code and reviewed before merging.
 
 ## License

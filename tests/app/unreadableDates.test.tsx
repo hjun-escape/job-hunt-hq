@@ -89,11 +89,13 @@ describe("records with dates that cannot be read", () => {
   it("keeps the good entries on the dashboard and leaves the bad ones out", async () => {
     await open("#/");
     const links = (region: string) => within(screen.getByRole("region", { name: region })).queryAllByRole("link").map((a) => a.textContent);
-    expect(links("Overdue")).toEqual(["Acme · Good role"]);
-    expect(links("Due this week")).toEqual([]);
-    expect(links("Upcoming interviews")).toEqual(["Acme · Good role"]);
+    const words = (region: string) => screen.getByRole("region", { name: region }).textContent;
+    expect(links("Due today")).toEqual(["Call back"]);
+    expect([links("Due next"), words("Due next")]).toEqual([[], expect.stringContaining("6 with no date")]);
+    expect([links("Interviews"), words("Interviews")]).toEqual([["Coding interview"], expect.stringContaining("Mon, Jan 5, 2099")]);
+    expect(words("Easy to forget")).toContain("7 interviews with no time yet");
     // No date at all reads as "never contacted", which is a reason to follow up.
-    expect(links("Follow-ups")).toEqual(["Contact 4", "Good contact"]);
+    expect(links("People to contact")).toEqual(["Contact 4", "Good contact"]);
   });
 
   it("shows the text that was stored, so it can be seen and fixed", async () => {

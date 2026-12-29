@@ -1,9 +1,10 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { createFakeDb, type FakeDb } from "../../src/capabilities/fakeDb";
 import { defaultSettings } from "../../src/domain/defaults";
+import { buildCompany, buildContact } from "../../src/domain/factories";
 import { COLLECTIONS, type CollectionName, type Company, type Settings } from "../../src/domain/types";
 import { Repository } from "../../src/store/repository";
-import { arrived, createStore, type Store } from "../../src/store/store";
+import { arrived, asFarAsKnown, createStore, mayCallEmpty, maySayNone, moreMayCome, whenEmpty, whenNone, type Store, type StoreState } from "../../src/store/store";
 import { retryOnce, startSync, type SyncHandle } from "../../src/store/sync";
 import { newKey, ownGone, removing } from "../../src/store/rowKeys";
 import { gapDb, listAnswer, shown } from "./gapDb";
@@ -118,6 +119,24 @@ describe("startSync", () => {
     const h = startSync(createFakeDb(), store, { homeTz: "Asia/Seoul", now: () => NOW, canEdit });
     await allHere(h, store);
     expect(store.getState().settledOnServer).toEqual({ settings: true, profile: true });
+    h.stop();
+  });
+
+  it("knows which of the settings and the profile came from the browser's own copy, and does not take what it has written itself for that", async () => {
+    const db = createFakeDb(), store = createStore(), hears = new Map<string, (answer: unknown) => void>();
+    const deaf = { ...db, doc: (path: string) => ({ ...db.doc(path), onSnapshot: (next: (answer: unknown) => void) => { hears.set(path, next); return () => {}; } }) } as unknown as DB;
+    const h = startSync(deaf, store, { homeTz: "UTC", now: () => NOW });
+    const known = () => { const { heldByCopy, settledOnServer } = store.getState(); return [heldByCopy, settledOnServer]; }, each = (settings: boolean, profile: boolean) => ({ settings, profile });
+    expect(known()).toEqual([each(false, false), each(false, false)]);
+    hears.get("settings/main")!(shown({ ...defaultSettings("UTC", NOW) }, true));
+    expect(known()).toEqual([each(true, false), each(false, false)]);
+    // The storage says that it has no profile. The page writes the usual one and sees that at once, before the storage has it.
+    hears.get("profile/main")!({ id: "main", exists: false, data: () => undefined, metadata: { fromCache: false, hasPendingWrites: false } });
+    await landed();
+    hears.get("profile/main")!(shown((await db.doc("profile/main").get()).data()!, true, true));
+    expect([store.getState().profile?.workAuth.KR, ...known()]).toEqual([expect.anything(), each(true, false), each(false, false)]);
+    hears.get("settings/main")!(shown({ ...defaultSettings("UTC", NOW) }, false));
+    expect(known()).toEqual([each(true, false), each(true, false)]);
     h.stop();
   });
 
@@ -467,6 +486,47 @@ describe("startSync", () => {
   });
 });
 
+describe("a list that sends nothing at all", () => {
+  /** A storage that is silent for some paths until `speak`, and the timers of the page. */
+  async function boot(...silent: string[]) {
+    const real = createFakeDb(), waiting = new Map<string, () => void>(), timers: { fn: () => void; ms: number }[] = [];
+    await real.doc("settings/main").set(defaultSettings("America/Toronto", NOW) as unknown as Record<string, unknown>);
+    await real.doc("profile/main").set({ name: "Noor Haddad" });
+    await real.doc("companies/co_1").set({ id: "co_1", name: "Fernway" });
+    const mute = <T extends { onSnapshot: unknown }>(path: string, ref: T): T => (!silent.includes(path) ? ref : {
+      ...ref, onSnapshot: (...args: unknown[]) => { waiting.set(path, () => (ref.onSnapshot as (...all: unknown[]) => void)(...args)); return () => {}; },
+    });
+    const db = { doc: (path: string) => mute(path, real.doc(path)), collection: (name: string) => mute(name, real.collection(name)) } as unknown as DB;
+    const store = createStore(), errors: string[] = [];
+    const handle = startSync(db, store, { homeTz: "America/Toronto", now: () => NOW, onError: (e) => errors.push(e.code), timer: (fn, ms) => { const one = { fn, ms }; timers.push(one); return () => { timers.splice(timers.indexOf(one), 1); }; } });
+    const settle = () => new Promise<void>((done) => { setTimeout(done, 0); });
+    await settle();
+    return { store, errors, timers, handle, speak: async (path: string) => { waiting.get(path)!(); await settle(); }, seen: () => { const { ready, readOnly, fromServer } = store.getState(); return [ready, readOnly, COLLECTIONS.filter((name) => !fromServer[name])]; } };
+  }
+  const ring = (timers: { fn: () => void }[]) => { const [{ fn }] = timers.splice(0, 1); fn(); };
+
+  it("keeps the page closed for 15 seconds, and then the page opens without it and takes it in once it comes", async () => {
+    const { store, errors, timers, handle, speak, seen } = await boot("companies", "prep");
+    expect([seen(), timers.map(({ ms }) => ms)]).toEqual([[false, false, ["companies", "prep"]], [15_000]]);
+    ring(timers); await handle.ready;
+    expect([seen(), store.getState().companies, errors]).toEqual([[true, false, ["companies", "prep"]], {}, []]);
+    await speak("companies");
+    expect([seen(), Object.keys(store.getState().companies), timers.length]).toEqual([[true, false, ["prep"]], ["co_1"], 0]);
+  });
+  it("leaves no timer behind once all lists are there, or the page is left", async () => {
+    const one = await boot("prep"); await one.speak("prep");
+    expect([one.seen(), one.timers.length]).toEqual([[true, false, []], 0]);
+    const other = await boot("prep"); other.handle.stop();
+    expect(other.timers.length).toBe(0);
+  });
+  it("opens nothing before the settings and the profile are there", async () => {
+    const { timers, speak, seen } = await boot("settings/main", "prep");
+    expect([seen()[0], timers.length]).toEqual([false, 0]);
+    await speak("settings/main"); expect([seen()[0], timers.length]).toEqual([false, 1]);
+    ring(timers); expect(seen()).toEqual([true, false, ["prep"]]);
+  });
+});
+
 describe("retryOnce", () => {
   it("re-attaches once when the listener errors synchronously and stop() tears down the live listener", () => {
     const events: string[] = [];
@@ -574,6 +634,102 @@ describe("a list that has not arrived", () => {
     expect(known()).toEqual([true, true, false, ["co_1"]]);
     tell(false);
     expect(known()).toEqual([true, true, true, []]);
+  });
+
+  it("can be called empty once it has arrived, but one that lost its last record here only once the storage has answered", async () => {
+    const { db, store, tell } = await slow("companies", {}, [fernway]), repo = new Repository(db, store);
+    const says = () => [whenEmpty(store.getState(), "companies", "None yet."), mayCallEmpty(store.getState(), "companies")];
+    const NOT_YET = ["The companies have not arrived yet.", false];
+    expect(says()).toEqual(["None yet.", true]);
+    await repo.remove("companies", "co_1");
+    expect([Object.keys(store.getState().companies), arrived(store.getState(), "companies"), says()]).toEqual([[], true, NOT_YET]);
+    await repo.create("companies", buildCompany({ name: "Oakline" }, "co_2", NOW));
+    expect(says()).toEqual(["None yet.", true]);
+    await repo.remove("companies", "co_2");
+    store.setState({ readOnly: true });
+    expect(says()).toEqual(["The companies could not be loaded.", false]);
+    tell(false);
+    expect(says()).toEqual(["None yet.", true]);
+  });
+
+  it("lets nobody say that something is not in it before the storage has answered for each list that they look in, nor while a restore runs", async () => {
+    const { store, tell } = await slow("companies", {}, [fernway]);
+    const none = () => { const s = store.getState(); return [maySayNone(s, "companies"), maySayNone(s, "contacts", "companies"), maySayNone(s, "contacts", "answers")]; };
+    // The copy has a company, which is not all of them.
+    expect([none(), mayCallEmpty(store.getState(), "companies")]).toEqual([[false, false, true], true]);
+    tell(false);
+    expect(none()).toEqual([true, true, true]);
+    store.setState({ restoring: true });
+    expect(none()).toEqual([false, false, false]);
+    store.setState({ restoring: false });
+    expect(none()).toEqual([true, true, true]);
+  });
+
+  it("is not called empty while a restore runs, whoever has answered and whatever is in it", async () => {
+    const { store, tell } = await slow("companies", {}, [fernway]);
+    const says = () => { const s = store.getState(); return [mayCallEmpty(s, "companies"), mayCallEmpty(s, "contacts"), whenEmpty(s, "contacts", "None yet."), whenEmpty(s, "contacts", "None yet.", "people")]; };
+    const RUNS = [false, false, "A restore is running. The contacts show here as they come back.", "A restore is running. The people show here as they come back."];
+    expect(says()).toEqual([true, true, "None yet.", "None yet."]);
+    store.setState({ restoring: true });
+    expect(says()).toEqual(RUNS);
+    tell(false, fernway);
+    expect(says()).toEqual(RUNS);
+    store.setState({ restoring: false });
+    expect(says()).toEqual([true, true, "None yet.", "None yet."]);
+  });
+
+  it("says that more may come: of the list where that has nothing, and of what matches where it has records", async () => {
+    const { store, tell } = await slow("companies");
+    const more = () => { const s = store.getState(); return [moreMayCome(s, "companies"), moreMayCome(s, "contacts"), moreMayCome(s, "contacts", "companies")]; };
+    // Without a contact there is none, whatever a search has to look in.
+    expect(more()).toEqual(["The companies have not arrived yet.", "", ""]);
+    tell(true, fernway);
+    store.setState({ contacts: { c_1: buildContact({ name: "Noor Haddad", relationshipId: "peer" }, "c_1", NOW) } });
+    const SO_FAR = "No matches so far. Not all records have arrived yet.";
+    expect(more()).toEqual([SO_FAR, "", SO_FAR]);
+    store.setState({ restoring: true });
+    expect([more(), moreMayCome(store.getState(), "answers")]).toEqual([[SO_FAR, SO_FAR, SO_FAR], "A restore is running. The answers show here as they come back."]);
+    store.setState({ restoring: false });
+    tell(false, fernway);
+    expect(more()).toEqual(["", "", ""]);
+  });
+
+  it("lets a page that looks for something in it say that there is nothing only as far as the storage has said so", async () => {
+    const NONE = "No bakery here.", SO_FAR = "No bakery here so far.", LOST = "No bakery here in what could be loaded.";
+    /** What a page says before the answer, once the storage has failed, and while a restore runs. */
+    const said = (store: Store, say: (state: StoreState) => string) => [{}, { readOnly: true }, { restoring: true }].map((patch) => say({ ...store.getState(), ...patch }));
+    const inPlace = (state: StoreState) => whenNone(state, "companies", NONE, { called: "bakeries" }), beside = (state: StoreState) => whenNone(state, "contacts", NONE, { others: ["companies"] });
+    const alone = (state: StoreState) => asFarAsKnown(state, NONE, "contacts", "companies"), other = (state: StoreState) => asFarAsKnown(state, NONE, "contacts");
+    const BACK = "A restore is running. The bakeries show here as they come back.", CONTACTS = "A restore is running. The contacts show here as they come back.";
+    // Without a record it is the list itself that is missing.
+    const empty = await slow("companies");
+    expect(said(empty.store, inPlace)).toEqual(["The bakeries have not arrived yet.", "The bakeries could not be loaded.", BACK]);
+    expect([alone, beside, other].map((say) => said(empty.store, say))).toEqual([[SO_FAR, LOST, SO_FAR], [SO_FAR, LOST, CONTACTS], [NONE, NONE, SO_FAR]]);
+    const { store, tell } = await slow("companies", {}, [fernway]);
+    expect(said(store, inPlace)).toEqual([SO_FAR, "The latest companies could not be loaded.", BACK]);
+    expect([alone, beside, other].map((say) => said(store, say))).toEqual([[SO_FAR, LOST, SO_FAR], [SO_FAR, LOST, CONTACTS], [NONE, NONE, SO_FAR]]);
+    tell(false, fernway);
+    expect([inPlace, alone, beside].map((say) => said(store, say))).toEqual([[NONE, NONE, BACK], [NONE, NONE, SO_FAR], [NONE, NONE, CONTACTS]]);
+  });
+
+  it("has a record whose deletion is refused at every moment either in it or among those that went", async () => {
+    const { db, store, tell } = await slow("companies", { "companies/co_1": fernway }, [fernway]);
+    const seen = new Set<string>();
+    store.subscribe(() => { const s = store.getState(); seen.add([!!s.companies.co_1 && "here", s.gone.companies.has("co_1") && "gone"].filter(Boolean).join(" and ")); });
+    // On the platform the view leaves the record out before the deletion is done.
+    const refusing = { ...db, doc: (path: string) => ({ ...db.doc(path), delete: async () => { tell(true); throw { code: "quota_exceeded", message: "" }; } }) } as unknown as FakeDb;
+    await expect(new Repository(refusing, store).remove("companies", "co_1")).rejects.toMatchObject({ code: "quota_exceeded" });
+    expect([[...seen], store.getState().companies.co_1.name, store.getState().gone.companies.size]).toEqual([["here and gone", "gone", "here"], "Fernway", 0]);
+  });
+
+  it("is not called empty while its copy was empty too, also when something was added here", async () => {
+    const { db, store, tell } = await slow("companies");
+    const says = () => whenEmpty(store.getState(), "companies", "None yet.");
+    expect(says()).toBe("The companies have not arrived yet.");
+    await new Repository(db, store).createCompany({ name: "Oakline" });
+    expect(says()).toBe("The companies have not arrived yet.");
+    tell(false);
+    expect(says()).toBe("None yet.");
   });
 
   it("counts the cached records of the list that the tracker waited for last", async () => {

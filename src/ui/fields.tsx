@@ -7,6 +7,7 @@ import { boxText, HALF_TYPED, lookAgain, readBox } from "./halfTyped";
 import { namingChoice, useChosen, useDropDown } from "./useChosen";
 import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
+import { useGoOn } from "./useGoOn";
 import { isEnter, lockedBox, useUnsentHere } from "./useUnsent";
 
 /** A hint that comes and goes. It takes no room, since that may be in the middle of a click on something below. */
@@ -278,6 +279,7 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
   const [draft, setDraft, sendDraft, readDraft] = useUnsentHere(label, "");
   /** The person has typed since this box came on screen or last sent a tag. */
   const typed = useRef(false);
+  const goOn = useGoOn();
   const add = () => {
     if (disabled) return;
     typed.current = false;
@@ -300,7 +302,7 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
         {value.map((t) => (
           <span key={t} className="chip chip-gray">
             {t}
-            <button type="button" className="chip-x" aria-label={`Remove ${t}`} disabled={disabled} onClick={() => onChange((current) => current.filter((x) => x !== t))}>×</button>
+            <button type="button" className="chip-x" aria-label={`Remove ${t}`} disabled={disabled} onClick={(e) => { goOn(e, { add: "input" }); onChange((current) => current.filter((x) => x !== t)); }}>×</button>
           </span>
         ))}
         <input id={id} value={draft} placeholder={hintFor(placeholder, disabled)} list={suggestions ? listId : undefined}

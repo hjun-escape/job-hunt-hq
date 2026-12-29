@@ -18,7 +18,7 @@ import { aSecondLater, pressEverything, settle, snapshot, type Stop } from "./pr
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const TZ = "America/Toronto";
-/** The Monday on which the tracker is looked at. What is overdue, due this week or over hangs on it. */
+/** The Monday on which the tracker is looked at. What is late, due next or over hangs on it. */
 const TODAY = "2027-01-11T15:00:00.000Z";
 
 const RECORDS = {
@@ -38,18 +38,21 @@ const RECORDS = {
   }, "app_1", NOW),
   // The one field that only a closed application has.
   "applications/app_2": buildApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "rejected" }, "app_2", NOW),
-  // Overdue in both ways, and without a tier.
+  // Late in both ways, and without a tier.
   "applications/app_3": buildApplication({
     companyId: "co_1", title: "Platform Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved",
     nextAction: "Ask about the team", nextActionDue: "2027-01-08", deadline: makeDeadline("2027-01-09", TZ, true),
   }, "app_3", NOW),
-  // Due this week in both ways.
+  // Due in the next days in both ways.
   "applications/app_4": buildApplication({
     companyId: "co_1", title: "Site Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved", tier: "B",
     nextAction: "Finish the letter", nextActionDue: "2027-01-13", deadline: makeDeadline("2027-01-14", TZ, true),
   }, "app_4", NOW),
   // Only what every application has.
   "applications/app_5": buildApplication({ companyId: "co_1", title: "Test Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved" }, "app_5", NOW),
+  // What the dashboard keeps in a line that opens: only a deadline, which has passed, and only a step, without a date.
+  "applications/app_6": buildApplication({ companyId: "co_1", title: "Release Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved", deadline: makeDeadline("2027-01-08", TZ, true) }, "app_6", NOW),
+  "applications/app_7": buildApplication({ companyId: "co_1", title: "Cloud Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved", nextAction: "Write to the team lead" }, "app_7", NOW),
   "interviews/iv_1": buildInterview({
     applicationId: "app_1", roundTypeId: "coding", scheduledAt: makeZoned("2027-01-12T10:00", TZ), meetingUrl: "https://example.com/meet",
     prepChecklist: [{ id: "ck_1", text: "Read the posting again", done: false }], interviewerContactIds: ["ct_1"],
@@ -81,7 +84,8 @@ async function open(canEdit: boolean, records: Record<string, unknown> = RECORDS
   };
   window.location.hash = "#/";
   render(<App capabilities={caps} />);
-  await screen.findByText("Total");
+  await screen.findByRole("heading", { name: "Today" });
+  await settle();
   return { asked, sample };
 }
 
@@ -116,6 +120,10 @@ const GONE = ["/applications/gone", "/companies/gone", "/interviews/gone", "/pre
 /** Every screen that somebody who may only look can open. A drawer is looked at without the page below it. */
 const STOPS: Stop[] = [
   page("/"),
+  { name: "/ opened", open: async () => {
+    await visit("/");
+    for (const name of screen.queryAllByRole("button", { name: /^Show: / }).map(nameOf)) await press(name);
+  } },
   { name: "/applications", open: async () => { await visit("/applications"); await press("Columns"); } },
   page("/applications?view=board"),
   ...["Overview", "Interviews", "Answers", "Activity", "Notes"].map((name) => tab("/applications/app_1", name)),
@@ -135,46 +143,68 @@ const STOPS: Stop[] = [
   page("/search?q=fernway"),
 ];
 
-/** What a viewer may use on each of them: everything that only looks. */
-const TOP = "input Search everything";
+/** What a viewer may use on each of them: everything that only looks. The first two are on every page. */
+const TOP = ["button More", "input Search everything"];
 const FILTERS = [
   "button Table view", "button Board view", "input Search", "input Include closed",
   ...["country", "status", "tier", "channel", "sponsorship", "tag"].map((by) => `select Filter by ${by}`),
 ];
 const DETAIL = ["Close", "Overview", "Interviews", "Answers", "Activity", "Notes"].map((name) => `button ${name}`);
+/** The lines of the dashboard that open, as they are there with these records. */
+const LINES = ["1 more deadline passed, not applied", "1 with no date", "1 not applied yet, nothing planned", "1 past interview with no result"];
+const DASHBOARD = [...TOP, "input All", "input By channel"];
 const MAY: Record<string, string[]> = {
-  "/": [TOP, "input All", "input By channel", "input By resume version"],
+  "/": [...DASHBOARD, ...LINES.map((line) => `button Show: ${line}`)],
+  "/ opened": [...DASHBOARD, ...LINES.map((line) => `button Hide: ${line}`)],
   "/applications": [
-    TOP, ...FILTERS, "button Columns",
+    ...TOP, ...FILTERS, "button Columns",
     ...["Where", "Status", "Tier / score", "Deadline", "Next action", "Channel", "Updated"].flatMap((name) => [`input Show ${name} column`, `button ${name}`]),
     "button Company", "button Role",
   ],
-  "/applications?view=board": [TOP, ...FILTERS],
+  "/applications?view=board": [...TOP, ...FILTERS],
   "/applications/app_1 Overview": DETAIL,
   "/applications/app_1 Interviews": DETAIL,
   "/applications/app_1 Answers": DETAIL,
   "/applications/app_1 Activity": DETAIL,
   "/applications/app_1 Notes": DETAIL,
   "/applications/app_2": DETAIL,
-  "/companies": [TOP, "input Search", ...["Company", "HQ", "Industry", "Applications", "Updated"].map((name) => `button ${name}`)],
+  "/companies": [...TOP, "input Search", ...["Company", "HQ", "Industry", "Applications", "Updated"].map((name) => `button ${name}`)],
   "/companies/co_1": ["button Close"],
   "/companies/co_2": ["button Close"],
   "/interviews": [
-    TOP, "button 2027-01-12 (Tue) 10:00 EST Fernway · Backend Engineer Coding interview pending",
+    ...TOP, "button 2027-01-12 (Tue) 10:00 EST Fernway · Backend Engineer Coding interview pending",
     "button Not scheduled (deleted application) Final pending", "button 2027-01-06 (Wed) 10:00 EST Fernway · Backend Engineer Recruiter screen pending",
     ...["When", "Application", "Round", "Outcome"].map((name) => `button ${name}`),
   ],
   "/interviews/iv_1": ["button Close"],
   "/interviews/iv_3": ["button Close"],
   "/prep": [
-    TOP, "input Search", ...["kind", "pattern", "difficulty"].map((by) => `select Filter by ${by}`),
+    ...TOP, "input Search", ...["kind", "pattern", "difficulty"].map((by) => `select Filter by ${by}`),
     ...["Title", "Kind", "Difficulty", "Confidence", "Attempts", "Last attempted", "Updated"].map((name) => `button ${name}`),
   ],
   "/prep/pr_1": ["button Close", "button Edit", "button Preview"],
   "/prep/pr_1 Preview": ["button Close", "button Edit", "button Preview"],
   ...Object.fromEntries(GONE.map((path) => [path, ["button Close"]])),
-  "/settings": [TOP, "select List", "button Download backup (JSON)", "select Collection to export", "button Export CSV"],
-  "/search?q=fernway": [TOP],
+  "/settings": [...TOP, "select List", "button Download backup (JSON)", "select Collection to export", "button Export CSV"],
+  "/search?q=fernway": [...TOP],
+};
+
+/** What only an editor has in the top bar and on the dashboard. A viewer does not have it at all, not even switched off. */
+const ADD = "button Add job";
+const ON_DASHBOARD = [
+  ADD, "button People 1 to contact, Noor Haddad first.", "button Contacted: Noor Haddad, Fernway", "input By resume",
+  ...["Done: Ask about the team, Fernway, Platform Engineer", "Done: Finish the letter, Fernway, Site Engineer", "Mark applied: Apply before the deadline, Fernway, Site Engineer"].map((name) => `button ${name}`),
+];
+const EDITOR: Record<string, string[]> = {
+  "/": ON_DASHBOARD,
+  "/ opened": [...ON_DASHBOARD, "button Mark applied: Deadline passed, Fernway, Release Engineer", "button Done: Write to the team lead, Fernway, Cloud Engineer"],
+  "/applications": [ADD],
+  "/applications?view=board": [ADD],
+  "/companies": [ADD],
+  "/interviews": [ADD],
+  "/prep": [ADD],
+  "/settings": [ADD],
+  "/search?q=fernway": [ADD],
 };
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement | HTMLElement;
@@ -214,7 +244,9 @@ async function walk(stops = STOPS) {
 }
 
 const without = (all: string[], these: string[]) => all.filter((one) => !these.includes(one));
-const listed = Object.entries(MAY).flatMap(([name, controls]) => controls.map((control) => `${name}: ${control}`));
+const byStop = (list: Record<string, string[]>) => Object.entries(list).flatMap(([name, controls]) => controls.map((control) => `${name}: ${control}`));
+const listed = byStop(MAY);
+const forEditors = byStop(EDITOR);
 const allowed = Object.values(MAY).flat();
 
 /** Uses the control as a person would who tries it out. */
@@ -246,10 +278,12 @@ describe("somebody who may only look", () => {
 
   it("has something in every list of the dashboard that shows a viewer anything", async () => {
     await open(false);
-    const kinds = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("listitem").map((item) => item.querySelector(".muted")?.textContent);
-    expect(kinds("Overdue")).toEqual(["Next action: Ask about the team", "Deadline passed, not applied"]);
-    expect(kinds("Due this week")).toEqual(["Coding interview", "Next action: Finish the letter", "Deadline"]);
-    expect(kinds("Upcoming interviews")).toEqual(["2027-01-12 (Tue) 10:00 EST"]);
+    const says = (name: string, what: string) => within(screen.getByRole("region", { name })).getAllByRole("listitem").map((item) => item.querySelector(what)?.textContent).filter(Boolean);
+    expect(says("Due today", ".d-task")).toEqual(["Ask about the team"]);
+    expect(says("Late", ".d-fold-what")).toEqual(["1 more deadline passed, not applied"]);
+    expect([says("Due next", ".d-task"), says("Due next", ".d-fold-what")]).toEqual([["Finish the letter", "Apply before the deadline"], ["1 with no date"]]);
+    expect([says("Interviews", ".d-key"), says("Interviews", ".d-task")]).toEqual([["Tue, Jan 12"], ["Coding interview"]]);
+    expect(says("Easy to forget", ".d-fold-what")).toEqual(["1 not applied yet, nothing planned", "1 past interview with no result"]);
   });
 
   it("finds every control that changes something switched off, and all others switched on", async () => {
@@ -262,10 +296,14 @@ describe("somebody who may only look", () => {
 
   it("finds nothing else switched on in a tracker that is still empty", async () => {
     const { asked } = await open(false, {});
+    // All that the page itself shows, below the top bar and the line for a viewer.
+    expect(document.querySelector(".d-page")?.textContent).toBe("No applications yet.");
     const pages = STOPS.filter((stop) => !stop.inDrawer);
     const { on } = await walk(pages);
-    // Without a round there is no list of them, and so nothing to open or to sort.
-    const here = listed.filter((one) => pages.some(({ name }) => one.startsWith(`${name}: `)) && !one.startsWith("/interviews: button "));
+    // Without a round there is no list of them, and so nothing to open or to sort. Without an application the dashboard is that
+    // sentence, so it has neither the choice between the stages nor a line that opens.
+    const gone = byStop(Object.fromEntries(["/interviews", "/", "/ opened"].map((path) => [path, without(MAY[path], TOP)])));
+    const here = without(listed, gone).filter((one) => pages.some(({ name }) => one.startsWith(`${name}: `)));
     expect(without(on, here), "switched on, and not in the list of what a viewer may use").toEqual([]);
     expect(without(here, on), "a viewer may use it, and it is gone or switched off").toEqual([]);
     expect(asked).toEqual([]);
@@ -286,10 +324,12 @@ describe("somebody who may only look", () => {
       // An editor reads the interviewer's name there.
       "/interviews/iv_1: button Hidden from you",
     ]);
+    expect(without(forEditors, editor.on), "only an editor has it, and it is gone or switched off").toEqual([]);
+    expect(forEditors.filter((one) => [...viewer.on, ...viewer.off].includes(one)), "only an editor has it, and a viewer sees it").toEqual([]);
     // The rest is on for an editor, and in the same place for both. Only a card cannot be dragged at all, and what
     // belongs to a hidden record or to the file store is not there.
-    expect(without([...editor.on, ...editor.off], [...viewer.on, ...viewer.off])).toEqual([
-      "Platform Engineer 2027-01-09 (Sat)", "Site Engineer B 2027-01-14 (Thu)", "Test Engineer", "Backend Engineer A 2027-02-01 (Mon)",
+    expect(without([...editor.on, ...editor.off], [...viewer.on, ...viewer.off, ...forEditors])).toEqual([
+      "Platform Engineer 2027-01-09 (Sat)", "Site Engineer B 2027-01-14 (Thu)", "Test Engineer", "Release Engineer 2027-01-08 (Fri)", "Cloud Engineer", "Backend Engineer A 2027-02-01 (Mon)",
     ].map((card) => `/applications?view=board: article Fernway ${card}`).concat(
       ["Copy Why us", "Detach Why us", "Copy Why now", "Detach Why now"].map((name) => `/applications/app_1 Answers: button ${name}`),
       ["/interviews/iv_1: button Noor Haddad", "/interviews/iv_3: button Noor Haddad (Fernway)", "/settings: button Refresh storage usage"],
@@ -373,6 +413,10 @@ describe("somebody who may only look", () => {
 });
 
 describe("what somebody who may only look reads", () => {
+  // The title of the dashboard says the time, and one of these reads that page twice.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(TODAY) }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   /** The words of a drawer or of the page, without its line. */
   const words = () => (screen.queryByRole("dialog") ?? screen.getByRole("main")).textContent ?? "";
   const chosen = (label: string) => screen.getByLabelText<HTMLSelectElement>(label).selectedOptions[0].text;
@@ -380,7 +424,7 @@ describe("what somebody who may only look reads", () => {
 
   const NEW = { "settings/main": RECORDS["settings/main"], "companies/co_1": RECORDS["companies/co_2"], "applications/app_1": buildApplication({ companyId: "co_1", title: "Test Engineer", countryId: "CA", channelId: "linkedin", statusId: "rejected" }, "app_1", NOW) };
   const EMPTY: [string, Stop, string, string][] = [
-    ["the table of applications", page("/applications"), "No applications match.", ' Add one with "New application".'],
+    ["the table of applications", page("/applications"), "No applications match.", ' Add one with "Add job".'],
     ["the rounds", page("/interviews"), "No interview rounds yet.", " Add one for an open application."],
     ["the prep items", page("/prep"), "No prep items yet.", " Track coding problems, system design topics and behavioral stories here."],
     ["the rounds of an application", tab("/applications/app_1", "Interviews"), "No rounds yet.", " Add the recruiter screen as soon as it's booked."],
@@ -437,7 +481,7 @@ describe("what somebody who may only look reads", () => {
       const found: string[] = [];
       for (const stop of stops) {
         await stop.open();
-        for (const el of document.querySelectorAll(".muted, .empty, .field-hint")) if (ASKS.test(el.textContent ?? "")) found.push(`${stop.name}: ${el.textContent}`);
+        for (const el of document.querySelectorAll(".muted, .empty, .table-empty, .field-hint")) if (ASKS.test(el.textContent ?? "")) found.push(`${stop.name}: ${el.textContent}`);
         for (const el of document.querySelectorAll<HTMLElement>("[title]")) if (ASKS.test(el.title)) found.push(`${stop.name}: ${keyOf(el)}, with the tip ${el.title}`);
         // In a box that is there to be read a hint would look like its text, and "1.36" like a rate that is stored.
         for (const el of document.querySelectorAll<HTMLInputElement>("[placeholder]")) if (el.readOnly || (el.disabled && !NAMES.includes(el.placeholder))) found.push(`${stop.name}: ${el.placeholder}`);
@@ -495,7 +539,9 @@ describe("what somebody who may only look reads", () => {
 
   it("reads that contacts are hidden, not that there are none", async () => {
     await open(false);
-    expect(screen.getByRole("region", { name: "Follow-ups" }).textContent).toBe("Follow-upsContacts are hidden from you.");
+    // The dashboard has no place for them, and so no word about them either.
+    expect(screen.queryByRole("region", { name: "People to contact" })).toBeNull();
+    expect(words()).not.toMatch(/contact|people/i);
     for (const company of ["co_1", "co_2"]) {
       await visit(`/companies/${company}`);
       expect(screen.getByRole("heading", { name: /^Contacts/ }).textContent).toBe("Contacts");
@@ -504,10 +550,13 @@ describe("what somebody who may only look reads", () => {
     }
   });
 
-  it("reads in the funnel that a resume is hidden, not that it was deleted", async () => {
+  it("has no By resume, and reads nothing about resumes under the stages", async () => {
     await open(false);
-    fireEvent.click(screen.getByLabelText("By resume version"));
-    expect(within(screen.getByRole("region", { name: "Funnel" })).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Hidden from you", "No resume linked"]);
+    const stages = () => screen.getByRole("region", { name: "Applications by stage" });
+    expect(within(stages()).getAllByRole("radio").map(nameOf)).toEqual(["All", "By channel"]);
+    fireEvent.click(screen.getByLabelText("By channel"));
+    expect(within(stages()).getAllByRole("rowheader").map((row) => row.textContent)).toEqual(["LinkedIn"]);
+    expect(stages().textContent).not.toMatch(/resume|hidden|deleted/i);
   });
 
   it.each(["/contacts", "/contacts/ct_1", "/contacts/gone", "/assets/as_1", "/answers/an_1", "/profile"])("reads at %s that the page is hidden, whether or not there is such a record", async (path) => {
@@ -517,7 +566,7 @@ describe("what somebody who may only look reads", () => {
     expect(words()).toContain("Only the owner and Editors of this tracker can open it.");
     expect(words()).not.toContain("Nothing at");
     expect(screen.getByRole("link", { name: "Go to the dashboard" }).getAttribute("href")).toBe("#/");
-    expect(controlsOf({}).filter((el) => !isOff(el)).map(keyOf)).toEqual([TOP]);
+    expect(controlsOf({}).filter((el) => !isOff(el)).map(keyOf)).toEqual(TOP);
     expect(asked).toEqual([]);
     cleanup();
     await open(true);
@@ -571,7 +620,8 @@ describe("what somebody who may only look reads", () => {
     window.history.replaceState(null, "", "/dev.html?viewer#/");
     try {
       render(<App capabilities={createCapabilities()} />);
-      await screen.findByText("Total");
+      await screen.findByRole("heading", { name: "Today" });
+      await settle();
       expect(await read()).toEqual(online);
     } finally {
       window.history.replaceState(null, "", "/");
@@ -581,9 +631,9 @@ describe("what somebody who may only look reads", () => {
   it("is the only one who reads it: to an editor a missing record is missing", async () => {
     const { "contacts/ct_1": _contact, "assets/as_1": _resume, "assets/as_2": _letter, "answers/an_1": _why, "answers/an_2": _now, ...rest } = RECORDS;
     await open(true, rest);
-    expect(screen.getByRole("region", { name: "Follow-ups" }).textContent).toBe("Follow-upsNo one is waiting on you.");
-    fireEvent.click(screen.getByLabelText("By resume version"));
-    expect(screen.getByRole("region", { name: "Funnel" }).textContent).toContain("Deleted resume");
+    expect(screen.getByRole("region", { name: "People to contact" }).textContent).toBe("People to contactNo one to contact.");
+    fireEvent.click(screen.getByLabelText("By resume"));
+    expect(screen.getByRole("region", { name: "Applications by stage" }).textContent).toContain("Deleted resume");
     await visit("/applications/app_1");
     // A select shows what is stored, also when that is deleted.
     expect(["Resume version", "Cover letter", "Referrer", "Recruiter"].map(chosen)).toEqual(["as_1", "as_2", "ct_1", "ct_1"]);
@@ -615,7 +665,7 @@ describe("the line for somebody who may only look", () => {
   const show = async (db: DB | null, canEdit: boolean) => {
     window.location.hash = "#/";
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db), user: Promise.resolve({ canEdit: async () => canEdit }) }} />);
-    await screen.findByText("Total");
+    await screen.findByRole("heading", { name: "Today" });
     await settle();
   };
   const lines = (root: ParentNode = document) => [...root.querySelectorAll(".banner")].map((el) => el.textContent);
@@ -630,7 +680,15 @@ describe("the line for somebody who may only look", () => {
       expect(lines(), key).toEqual([LINE]);
       const line = screen.getByRole("note");
       expect(line.textContent).toBe(LINE);
-      expect(line.compareDocumentPosition(screen.getByRole("heading", { level: 1 }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      const heading = screen.getByRole("heading", { level: 1 });
+      if (path === "/") {
+        // The title of the dashboard is in the top bar. The line comes right below that, before all that the page itself shows.
+        const [bar, below, page] = screen.getByRole("main").children;
+        const search = screen.getByRole("search");
+        expect([bar.contains(search), bar.contains(heading), below === line, !!page]).toEqual([true, true, true, true]);
+        // Who reads from the top, or goes by Tab, comes to the title first. In a small window it is drawn below the search.
+        expect(heading.compareDocumentPosition(search)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      } else expect(line.compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     }
     expect(screen.queryByRole("alert")).toBeNull();
     expect(asked).toEqual([]);

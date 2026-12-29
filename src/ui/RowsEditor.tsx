@@ -6,6 +6,7 @@ import { DateField, SelectField, TextField } from "./fields";
 import { ToastContext } from "./Toast";
 import { handedOver, handOver } from "./typedText";
 import type { CommitOutcome } from "./useDraft";
+import { useGoOn } from "./useGoOn";
 import { NothingSaved } from "./useSaver";
 import { DraftPlace, useUnsentHere } from "./useUnsent";
 
@@ -35,6 +36,7 @@ const hasLanded = (outcome: CommitOutcome): Promise<boolean> => Promise.resolve(
 export function RowsEditor<T extends object>({ label, rows, columns, blank, onChange, disabled, addLabel = "Add row", rowLabel }: Props<T>) {
   const place = useContext(DraftPlace);
   const toast = useContext(ToastContext);
+  const goOn = useGoOn(), ADD = ".rows > .btn";
   const [lost, setLost] = useUnsentHere<Record<string, { text: string; cell: string }>>(`${label} not saved`, {});
   const shown = useRef(rows);
   // Lists of the store have their keys. A parent may also pass new ones of its own.
@@ -98,7 +100,7 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
                   return <TextField key={c.key} {...cell} draftName={c.key} onCommit={save} placeholder={c.placeholder} />;
                 })}
               </div>
-              <button type="button" className="btn ghost" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => remove(key)}>Remove</button>
+              <button type="button" className="btn ghost" aria-label={`Remove ${name}`} disabled={disabled} onClick={(e) => { goOn(e, { entry: ".rows-row", add: ADD }); remove(key); }}>Remove</button>
             </div>
           </DraftPlace>
         );
@@ -107,7 +109,7 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
         <div key={id} className="banner banner-warn row" role="alert">
           <span>{`This list changed elsewhere while you were typing. Not saved: "${text}" (${cell}).`}</span>
           <button type="button" className="btn" aria-label={`Copy ${cell}`} onClick={() => void toast?.copy(text)}>Copy</button>
-          <button type="button" className="btn" aria-label={`Dismiss ${cell}`} onClick={() => setLost(({ [id]: _dismissed, ...rest }) => rest)}>Dismiss</button>
+          <button type="button" className="btn" aria-label={`Dismiss ${cell}`} onClick={(e) => { goOn(e, { entry: ".banner", add: ADD }); setLost(({ [id]: _dismissed, ...rest }) => rest); }}>Dismiss</button>
         </div>
       ))}
       <button type="button" className="btn" disabled={disabled} onClick={add}>{addLabel}</button>

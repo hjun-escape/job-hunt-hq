@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { navigate } from "../../app/router";
 import { formatSlot, prepDone, roundsFor } from "../../domain/interviews";
+import { missingList } from "../../domain/notLoaded";
 import type { Application, ColorToken, Interview } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { maySayNone } from "../../store/store";
 import { Chip, PickChip } from "../../ui/Chip";
 import { Field } from "../../ui/fields";
 import { useSaver } from "../../ui/useSaver";
@@ -18,6 +20,8 @@ export function InterviewsTab({ app }: { app: Application }) {
   const openTypes = pl.roundTypes.filter((r) => !r.archived);
   const [type, setType] = useState(openTypes[0]?.id ?? "");
   const rounds = roundsFor(app.id, Object.values(state.interviews), settings.homeTz);
+  // The list can have rounds of other jobs, so its being there says nothing about this one.
+  const none = !maySayNone(state, "interviews") ? `No rounds so far. ${missingList(state, "interviews")}` : repo.readOnly ? "No rounds yet." : "No rounds yet. Add the recruiter screen as soon as it's booked.";
   const add = () => {
     if (!type) return;
     void run(async () => {
@@ -35,7 +39,7 @@ export function InterviewsTab({ app }: { app: Application }) {
         </Field>
         <button type="button" className="btn primary" onClick={add} disabled={!type || repo.readOnly || status === "saving"}>Add round</button>
       </div>
-      {rounds.length === 0 ? <p className="muted">No rounds yet.{repo.readOnly ? null : " Add the recruiter screen as soon as it's booked."}</p> : (
+      {rounds.length === 0 ? <p className="muted">{none}</p> : (
         <ul className="activity">
           {rounds.map((iv) => (
             <li key={iv.id}>

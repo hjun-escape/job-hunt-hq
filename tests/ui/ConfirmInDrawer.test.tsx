@@ -30,4 +30,21 @@ describe("Confirm rendered inside a Drawer", () => {
     expect(results).toEqual([false]);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("covers every drawer that is open for as long as it is, and gives the focus back to what asked", async () => {
+    render(
+      <ConfirmProvider>
+        <Drawer open title="Lower" onClose={() => {}}>One</Drawer>
+        <Harness onClose={() => {}} onResult={() => {}} />
+      </ConfirmProvider>,
+    );
+    const covered = () => screen.getAllByRole("dialog").map((drawer) => drawer.parentElement!.hasAttribute("inert"));
+    const asker = screen.getByText("ask");
+    asker.focus();
+    fireEvent.click(asker);
+    await screen.findByRole("alertdialog");
+    expect(covered()).toEqual([true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect([covered(), document.activeElement]).toEqual([[false, false], asker]);
+  });
 });

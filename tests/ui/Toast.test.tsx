@@ -32,6 +32,22 @@ it("a message goes by itself, but one with a text to copy stays until it is dism
   }
 });
 
+it("a message that came in the same moment as another one stays for its own time", () => {
+  vi.useFakeTimers();
+  const drawn = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    const { show } = mount();
+    act(() => { show("Saved."); show("Could not save.", "error"); });
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(messages()).toEqual(["Could not save."]);
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(messages()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    drawn.mockRestore();
+  }
+});
+
 it.each([["", false], [" in strict mode", true]])("leaves no timer behind when the messages go with their page, nor for one that comes after that%s", (_, strict) => {
   vi.useFakeTimers();
   const warned = vi.spyOn(console, "error");

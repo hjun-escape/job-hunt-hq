@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateTime } from "luxon";
-import { overdue } from "../../src/domain/agenda";
 import { makeDeadline } from "../../src/domain/dates";
 import { defaultSettings } from "../../src/domain/defaults";
 import { buildApplication } from "../../src/domain/factories";
+import { tasksOf } from "../../src/domain/tasks";
 import { DeadlineField } from "../../src/features/applications/DeadlineField";
 import type { Deadline } from "../../src/domain/types";
 import { ToastProvider } from "../../src/ui/Toast";
@@ -72,7 +72,7 @@ describe("DeadlineField with a deadline from an import", () => {
     const deadline = makeDeadline("2026-12-25", "America/Vancouver", true);
     expect(onCommit.mock.calls).toEqual([[deadline]]);
     const job = buildApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "saved", deadline: onCommit.mock.calls[0][0] }, "app_1", CREATED);
-    const late = (local: string) => overdue({ applications: { app_1: job }, companies: {}, contacts: {}, interviews: {} }, defaultSettings("America/Vancouver", CREATED), DateTime.fromISO(local, { zone: "America/Vancouver" })).length;
+    const late = (local: string) => tasksOf({ applications: { app_1: job }, companies: {}, contacts: {}, interviews: {} }, defaultSettings("America/Vancouver", CREATED), DateTime.fromISO(local, { zone: "America/Vancouver" })).filter((t) => t.over).length;
     expect(["2026-12-24T23:30", "2026-12-25T00:30", "2026-12-25T09:00", "2026-12-25T23:30", "2026-12-26T00:00"].map(late)).toEqual([0, 0, 0, 0, 1]);
   });
 

@@ -1,14 +1,16 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { createFakeAssets } from "../../src/capabilities/fakeAssets";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
+import { uploadDocument } from "../../src/capabilities/files";
 import { absentCapabilities } from "../../src/capabilities/types";
-import { defaultSettings } from "../../src/domain/defaults";
+import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildAsset } from "../../src/domain/factories";
 import { Repository } from "../../src/store/repository";
 import type { AssetDoc } from "../../src/domain/types";
+import { heldDb } from "../store/gatedDb";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 type Db = ReturnType<typeof createFakeDb>;
@@ -73,6 +75,71 @@ describe("Assets", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(async () => expect((await db.doc("assets/as_1").get()).data()).not.toHaveProperty("file"));
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("does not ask about a file again while it is on its way out, and does so when it could not go", async () => {
+    const real = createFakeDb(), assets = createFakeAssets(), held = heldDb(real);
+    const file = await uploadDocument(assets, new File([new Uint8Array(20)], "Backend_Resume.pdf", { type: "application/pdf" }));
+    await put(real, "settings/main", defaultSettings("America/Toronto", NOW));
+    await put(real, "profile/main", defaultProfile(NOW));
+    await put(real, "assets/as_1", buildAsset({ kindId: "resume", name: "Backend resume", file }, "as_1", NOW));
+    window.location.hash = "#/assets/as_1";
+    render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(held.db), assets: Promise.resolve(assets) }} />);
+    const again = async () => { fireEvent.click(screen.getByRole("button", { name: "Remove file" })); await act(async () => {}); return screen.queryByRole("alertdialog") !== null; };
+    const remove = () => act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove" })); });
+    await screen.findByRole("button", { name: "Remove file" });
+    expect(await again()).toBe(true);
+    await remove();
+    expect(await again()).toBe(false);
+    await act(() => held.release(false));
+    expect([await again(), (await assets.list()).usage.files]).toEqual([true, 1]);
+    await remove();
+    expect(await again()).toBe(false);
+    await act(() => held.release());
+    expect([screen.queryByRole("alertdialog"), await screen.findByLabelText("Upload file")]).toEqual([null, expect.anything()]);
+    await waitFor(async () => expect((await assets.list()).usage.files).toBe(0));
+  });
+
+  describe("once \"Remove file\" was confirmed, the focus", () => {
+    const held = (name: string) => screen.getByRole("button", { name });
+    /** The record with its file on the way out of a storage that has not answered yet. The person asked with the focus on `from`. */
+    async function removing(from: () => HTMLElement = () => held("Remove file")) {
+      const real = createFakeDb(), assets = createFakeAssets(), slow = heldDb(real);
+      const file = await uploadDocument(assets, new File([new Uint8Array(20)], "Backend_Resume.pdf", { type: "application/pdf" }));
+      await put(real, "settings/main", defaultSettings("America/Toronto", NOW));
+      await put(real, "profile/main", defaultProfile(NOW));
+      await put(real, "assets/as_1", buildAsset({ kindId: "resume", name: "Backend resume", file }, "as_1", NOW));
+      window.location.hash = "#/assets/as_1";
+      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db), assets: Promise.resolve(assets) }} />);
+      await screen.findByRole("button", { name: "Remove file" });
+      from().focus();
+      await act(async () => { fireEvent.click(held("Remove file")); });
+      await act(async () => { fireEvent.click(held("Remove")); });
+      expect(document.activeElement).toBe(from());
+      return { real, answer: (ok?: boolean) => act(() => slow.release(ok)) };
+    }
+
+    it.each([["the button", undefined], ["the record, as after a click in Safari, which gives a button none", () => screen.getByRole("dialog")]])("goes from %s to the box for the next file, as soon as the old one is gone", async (_from, from) => {
+      const { answer } = await removing(from);
+      await answer();
+      expect([screen.queryByRole("button", { name: "Remove file" }), document.activeElement]).toEqual([null, screen.getByLabelText("Upload file")]);
+    });
+    it("stays where the person has gone meanwhile", async () => {
+      const { answer } = await removing();
+      screen.getByLabelText("Notes").focus(); await answer();
+      expect([screen.queryByRole("button", { name: "Remove file" }), document.activeElement]).toEqual([null, screen.getByLabelText("Notes")]);
+    });
+    it("stays on the button when the file could not go", async () => {
+      const { answer } = await removing();
+      await answer(false);
+      expect(document.activeElement).toBe(held("Remove file"));
+    });
+    it("is on the record where that has no such box, because another window has deleted it meanwhile", async () => {
+      const { real, answer } = await removing();
+      await act(() => real.doc("assets/as_1").delete()); await answer(false);
+      expect([screen.queryByLabelText("Upload file"), document.activeElement]).toEqual([null, screen.getByRole("dialog")]);
+      expect(screen.getByRole("dialog").textContent).toContain("Asset not found");
+    });
   });
 
   it("rejects a Word file with a message and never uploads it", async () => {

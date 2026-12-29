@@ -1,68 +1,137 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+/* A page that gets shorter than the window while somebody types in a search loses its scroll bar, and all of it would get wider. */
+html { scrollbar-gutter: stable; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 #root { min-height: 100vh; }
 h1, h2, h3 { margin: 0 0 8px; font-weight: 600; }
 h1 { font-size: 20px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
 a { color: var(--accent); }
 .main { padding: 16px; }
 /* layout */
-.shell { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
-.nav { background: var(--surface); border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; }
-.brand { font-weight: 700; padding: 8px 10px 14px; }
-.nav-item { color: var(--text); text-decoration: none; padding: 8px 10px; border-radius: var(--radius); }
-.nav-item:hover { background: var(--surface-2); }
-.nav-item.active { background: var(--accent); color: var(--accent-text); }
-.main { padding: 20px 24px; min-width: 0; }
+/* The first link, out of sight until the keyboard is on it. */
+.skip { position: absolute; left: 12px; top: -60px; z-index: 60; background: var(--raised); color: var(--text); padding: 12px 14px; border: 1px solid var(--control); border-radius: var(--radius); }
+.skip:focus { top: 12px; }
+.shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
+/* A phone on its side is lower than the menu, so it scrolls, and leaves room for the ring around what has the focus. */
+.nav { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: hidden auto; scrollbar-width: thin; border-right: 1px solid var(--border); padding: 20px 12px; }
+.nav, .nav-rest { scroll-padding-block: 8px; }
+.brand { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 20px; padding: 0 10px; font-weight: 600; }
+.brand svg { flex: none; width: 17px; height: 17px; fill: var(--accent); }
+/* With larger letters or a scroll bar beside them the words can be wider than the column. */
+.brand span, .nav-item { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nav-item { display: block; width: 100%; margin-bottom: 2px; padding: 7px 10px; border: 0; border-radius: var(--radius); background: none; color: var(--text-muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.nav-item:hover { color: var(--text); }
+@media (min-width: 721px) { .nav-item:hover { background: var(--surface-2); } } /* on a phone it would stay after a touch */
+.nav-item.active { color: var(--text); font-weight: 600; }
+/* On a phone these open above the bar with "More". Else they stand in the column like the ones before them. */
+.nav-rest { display: contents; }
+.nav-more { display: none; }
+.main { padding: 0 32px 48px; min-width: 0; }
+.main:focus { outline: none; } /* it takes the focus only so that reading begins there */
+.main:only-child { grid-column: 1 / -1; padding-top: 20px; } /* after a crash there is neither a menu nor a top bar */
+/* top bar: the same on every page */
+.topbar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; max-width: 1360px; margin-bottom: 16px; padding: 20px 0 12px; border-bottom: 1px solid var(--line-strong); }
+/* The search box gives way to it, and its digits have one width, so that no minute of the day moves anything. */
+.topbar .title { flex: 1 0 auto; display: flex; align-items: baseline; gap: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.topbar h1 { margin: 0; font-size: var(--fs-title); line-height: 28px; letter-spacing: -0.005em; }
+.topbar form { position: relative; width: 352px; min-width: 0; }
+.topbar form svg { position: absolute; left: 10px; top: 50%; margin-top: -7px; width: 14px; height: 14px; stroke: var(--text-muted); fill: none; stroke-width: 1.5; pointer-events: none; }
+.topbar input { height: 36px; padding: 0 10px 0 32px; text-overflow: ellipsis; }
+.topbar input:focus { outline-offset: 0; border-color: transparent; }
+.topbar .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; font-weight: 500; white-space: nowrap; }
+.topbar .btn svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .boot { padding: 40px; color: var(--text-muted); }
 .empty { padding: 40px; color: var(--text-muted); text-align: center; }
 .banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; overflow-wrap: anywhere; }
 .banner-warn { background: var(--chip-amber); color: var(--chip-amber-text); }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
-.card-label { color: var(--text-muted); font-size: 12px; }
-.card-value { font-size: 24px; font-weight: 600; }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
-.toast { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius); padding: 10px 14px; max-width: 360px; }
+/* Above the foot of an open drawer, or one that stays covers its button. This also wins on a phone, so it is the same there. */
+body:has(.drawer-foot) .toasts { bottom: 72px; }
+.toast { background: var(--raised); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius); padding: 10px 14px; max-width: 360px; }
 .toast p { margin: 0; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; } /* it may give back a long text */
 .toast .row { margin-top: 8px; }
 .toast-error { border-color: var(--danger); }
 .toast-success { border-color: var(--ok); }
 /* controls */
-input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 7px 9px; width: 100%; }
+input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--control); border-radius: var(--radius); padding: 7px 9px; width: 100%; }
+/* A browser puts its own arrow at the edge of the box and takes no padding for it, so the arrow is ours. Whatever may meet a
+   drop-down from here on sets `background-color`: the short `background` would take the arrow away. A text that does not fit is cut,
+   and Safari would count all of it as part of the page without `overflow`. */
+select { min-height: calc(1.45em + 16px); appearance: none; -webkit-appearance: none; padding-right: 28px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 9px center; overflow: hidden; text-overflow: ellipsis; }
+/* Chrome gives a box that it has filled in by itself a ground of its own without a picture. There the arrow is the browser's. So is
+   the height of its line, which is less than ours: the least height above makes up for that. */
+select:autofill { appearance: auto; -webkit-appearance: auto; padding-right: 9px; background-image: none; }
+input[type="radio"], input[type="checkbox"] { width: auto; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 textarea { resize: vertical; }
+/* A browser's own colour for a hint has only 4 to 1 in dark. */
+input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
 /* Takes no change. Only the ground is muted: the text is there to be read, and a browser would pale it, Safari with
    -webkit-text-fill-color, which wins over `color`. */
-input:disabled, select:disabled, textarea:disabled, input[readonly], textarea[readonly] { background: var(--surface-2); color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
+input:disabled, select:disabled, textarea:disabled, input[readonly], textarea[readonly] { background-color: var(--surface-2); color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
 /* Safari pales the parts of a date by themselves: only a rule for each of them reaches them, none for the box or for
    what is around them. */
 input:disabled::-webkit-datetime-edit-year-field, input:disabled::-webkit-datetime-edit-month-field, input:disabled::-webkit-datetime-edit-day-field,
 input:disabled::-webkit-datetime-edit-hour-field, input:disabled::-webkit-datetime-edit-minute-field, input:disabled::-webkit-datetime-edit-ampm-field,
 input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-datetime-edit-text { color: var(--text); -webkit-text-fill-color: currentcolor; opacity: 1; }
-.btn { font: inherit; padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
-.btn:hover { background: var(--surface-2); }
+.btn { font: inherit; padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--control); background: var(--surface); color: var(--text); cursor: pointer; }
+.btn.ghost { border-color: transparent; background: transparent; }
+/* All of these weigh the same, so the last one counts: a press over the pointer, and the blue and the red button over both.
+   A button that is switched off shows neither. That condition stands in :where(), where it adds no weight. */
+.btn:hover:where(:not(:disabled, [aria-disabled="true"])) { background: var(--surface-2); }
+.btn:active:where(:not(:disabled, [aria-disabled="true"])) { background: var(--pressed); }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); }
-.btn.ghost { border-color: transparent; background: transparent; }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+/* With a gap, or a blue ring could not be seen on the blue button. */
+.btn:focus-visible, .rating-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
-.field-label { font-size: 12px; color: var(--text-muted); }
-.field-hint { font-size: 12px; color: var(--text-muted); }
+.field-label { font-size: 13px; color: var(--text-muted); }
+.field-hint { font-size: 13px; color: var(--text-muted); }
 /* Stands in the margin under its field and takes no room: its height and margins make up for each other and the gap,
    and a width of 0 widens no column. */
 .field-note { width: 0; min-width: 100%; height: 16px; margin: -3px 0 -17px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* A single row at the end of a section has room for two lines: the margin of its fields and the padding of the section. */
-@media (min-width: 721px) { .last-row .field-note { height: 28px; margin-bottom: -29px; line-height: 14px; white-space: normal; } }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 16px; }
+/* A single row at the end of a section has room for notes of two lines: the margin of its fields, the padding of the
+   section and a little more. On a phone, where its fields stand one below the other, the gap makes it. The 2 px to the left
+   are for a second line that begins with a j: its foot would be cut off. */
+.last-row { row-gap: 24px; padding-bottom: 8px; }
+.last-row .field-note { height: 32px; margin: -3px 0 -33px -2px; padding-left: 2px; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .muted { color: var(--text-muted); }
+/* For a screen reader alone. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.toolbar { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their tick box */
+/* A date with a tick box beside it. The date keeps the room it needs, and in a narrow column the words of the tick box
+   break, upwards from the lower edge of the date. The note stands where it would in its field, but below both. */
+.step-due { position: relative; display: flex; gap: 8px; align-items: end; align-self: start; }
+.step-due .field { flex: 1 0 140px; min-width: 140px; } /* the least width too, or Safari makes the column too narrow for the two */
+.step-due .field-note { position: absolute; top: calc(100% - 12px); left: 0; }
+.step-due label.row { min-height: 38px; margin-bottom: 16px; }
+.toolbar { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 12px 0; }
 .toolbar .field { margin-bottom: 0; min-width: 140px; }
-.section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
+/* A box for text gives way before what stands behind it falls into a second line. A phone that makes text larger lets em stand, and
+   ch grows with the letters. So each of these widths is that in em at the usual size, in any font, and with larger letters the one in
+   ch, with which the hint can still be read. */
+.toolbar .text-field { flex: 1 1 max(10em, 26ch - 92px); max-width: max(14.5em, 22.8ch); }
+.toolbar input { text-overflow: ellipsis; }
+/* The last part of a bar with filters, the count and a tick box, is not worth a hint that cannot be read. A browser fills a line with
+   one part after the other, each where its room is free. So this one asks for 3.5em more than it needs, and what comes behind it gives
+   them back: in a line with it, the search has at least 13.5em. With larger letters it asks for its room by itself, and these are enough.
+   Not in a bar of less than 30em, such as on a phone: there the two never meet in one line, and the room asked for would only push the
+   count below the last filter. */
+.filters > :last-child { margin-right: clamp(0px, (100% - max(30em, 47ch)) * 999, 3.5em); }
+.filters::after { content: ""; margin-left: calc(-8px - clamp(0px, (100% - max(30em, 47ch)) * 999, 3.5em)); }
+/* As wide for 5 as for 9999, so that nothing beside it moves while somebody types. */
+.shown { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shown::after { content: "9999 shown"; display: block; height: 0; overflow: hidden; visibility: hidden; }
+.section { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
 /* chips */
-.chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 13px; white-space: nowrap; }
+/* What an import has stored in place of a day can be a sentence. Its round ends are no higher than those of one line. */
+.chip-text { border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
 .chip-gray { background: var(--chip-gray); color: var(--chip-gray-text); }
 .chip-blue { background: var(--chip-blue); color: var(--chip-blue-text); }
 .chip-purple { background: var(--chip-purple); color: var(--chip-purple-text); }
@@ -70,26 +139,50 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 .chip-red { background: var(--chip-red); color: var(--chip-red-text); }
 .chip-amber { background: var(--chip-amber); color: var(--chip-amber-text); }
 .chip-x { border: 0; background: transparent; cursor: pointer; color: inherit; padding: 0 2px; }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 6px; background: var(--surface); }
+.chip-x:disabled { visibility: hidden; } /* it keeps its place, so nothing moves when a tag can no longer be taken off */
+.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--control); border-radius: var(--radius); padding: 4px 6px; background: var(--surface); }
 .tags:has(input:disabled), .tags:has(input[readonly]) { background: var(--surface-2); }
 .tags input { border: 0; padding: 4px; min-width: 120px; flex: 1; }
-.tags input:focus { outline: none; }
+.tags:has(input:focus) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tags input:focus { outline: none; } /* the whole box has it */
 .rating { display: flex; gap: 4px; }
-.rating-dot { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 12px; }
+.rating-dot { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--control); background: var(--surface); cursor: pointer; font-size: 13px; }
+.rating-dot:disabled { cursor: not-allowed; color: var(--text-muted); } /* a browser's own is too pale to read */
 .rating-dot.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 /* table */
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .table { width: 100%; border-collapse: collapse; }
 .table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .table .field { margin-bottom: 8px; }
+/* The table can be wider than its frame. The sentence of an empty one is as wide as the frame without the edges of a cell, and stays
+   in view while the headings are scrolled. Only the frame of an empty one is measured: WebKit lays such a frame out first without
+   what is in it, and with many rows the page would be short for that moment and lose the place that Back has gone to. */
+.table-wrap:has(.table-empty) { container-type: inline-size; }
+.table-empty { position: sticky; left: 10px; width: calc(100cqw - 20px); color: var(--text-muted); text-align: left; overflow-wrap: anywhere; }
 .table input[type="number"] { width: 70px; }
-.table th { font-size: 12px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+/* So that both can be read, also on a phone: there the table is moved sideways in its frame. The longest of the usual stages,
+   "Online assessment", takes 142 px. */
+.table select { min-width: 84px; }
+.table input[type="text"] { min-width: 144px; }
+.table th { font-size: 13px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+/* The names stay in sight while the table is moved, because one press on Delete takes an entry away. Each cell has its own line below it,
+   or that of the names would move away. The names are 144 px wide at least, and a cell has 20 beside that. */
+.keep-names { scroll-padding-left: 164px; }
+.keep-names .table { border-collapse: separate; border-spacing: 0; }
+.keep-names .table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background-color: var(--surface); }
+/* A tick box alone in its cell. Its label fills the cell, so a press anywhere in it counts. The box stands in the middle under
+   its heading, and level with the boxes of its row, which stand at the top. */
+.tick-cell { position: relative; }
+.tick-cell label { position: absolute; inset: 0; display: flex; align-items: start; justify-content: center; padding-top: 16px; }
 .th-sort { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; }
 .table tr.clickable { cursor: pointer; }
 .table tr.clickable:hover { background: var(--surface-2); }
 .table tr.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .table tr.selected { background: var(--surface-2); }
 /* drawer & modal */
+/* What floats stands on --raised, and there the thin line of the page cannot be seen in dark. Every new part that floats
+   belongs in this list, or its thin line is lost. */
+.toast, .modal, .drawer, .chooser-menu, .nav-rest { --border: var(--line-run); }
 .drawer-backdrop, .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 30; display: flex; justify-content: flex-end; }
 .modal-backdrop { align-items: center; justify-content: center; z-index: 60; }
 /* What the extra step of a question says stands above the backdrop, at the top. The box is in the middle. Its buttons begin
@@ -97,24 +190,31 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
    cover none of them. The newest is always whole. */
 .modal-backdrop.with-step ~ .toasts { top: 8px; right: 0; bottom: auto; left: 0; width: fit-content; max-width: calc(100% - 16px); max-height: 38%; margin: 0 auto; justify-content: flex-end; z-index: 70; }
 .modal-backdrop.with-step ~ .toasts p { max-height: 20vh; }
-.drawer { width: min(640px, 100%); height: 100%; background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; box-shadow: var(--shadow); }
+.drawer { width: min(640px, 100%); height: 100%; background: var(--raised); border-left: 1px solid var(--border); display: flex; flex-direction: column; box-shadow: var(--shadow); }
 .drawer.wide { width: min(880px, 100%); }
-.drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.drawer-title { font-weight: 600; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.drawer-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; } /* or a long name would push the button out of the window */
 .drawer-body { padding: 16px; overflow-y: auto; flex: 1; }
-.drawer-foot { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--surface); display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.drawer-foot { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--raised); display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+/* A long name breaks in a chip and in a list too, or it would stand outside the drawer, or outside the page. */
+.drawer .chip { white-space: normal; overflow-wrap: anywhere; }
+.drawer li, .search-results li { overflow-wrap: anywhere; }
 .drawer:focus { outline: none; }
-.modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: min(440px, 92vw); max-height: calc(100% - 16px); overflow-y: auto; box-shadow: var(--shadow); }
+.modal { background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: min(440px, 92vw); max-height: calc(100% - 16px); overflow-y: auto; box-shadow: var(--shadow); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
-.save-indicator { font-size: 12px; color: var(--text-muted); min-width: 80px; }
+.save-indicator { font-size: 13px; color: var(--text-muted); min-width: 80px; }
 .save-failed { color: var(--danger); }
 .save-saved { color: var(--ok); }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-.tab { font: inherit; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; cursor: pointer; color: var(--text-muted); }
+/* Where the tabs do not fit, their line is moved sideways, and what moves cuts off what lies outside it. So there are 4 px around them
+   for the ring of the one with the focus, and the thin line right below them is that of the panel. They lie over it: a scroll bar that
+   takes room stands where the line is, and hides it. */
+.tabs { isolation: isolate; display: flex; gap: 4px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: thin; }
+.tab-panel { border-top: 1px solid var(--border); padding-top: 14px; }
+.tab { flex: none; white-space: nowrap; font: inherit; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; cursor: pointer; color: var(--text-muted); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .activity { list-style: none; padding: 0; margin: 0; }
 .activity li { padding: 6px 0; border-bottom: 1px solid var(--border); }
-.chip-toggle { font: inherit; cursor: pointer; border: 1px solid transparent; }
+.chip-toggle { font: inherit; cursor: pointer; border: 1px solid var(--control); }
 .chip-toggle[aria-pressed="true"] { border-color: var(--accent); }
 /* Not pale: for somebody who may only look a chip can be all that says who interviews. */
 .chip-toggle:disabled { opacity: 1; cursor: not-allowed; }
@@ -124,74 +224,122 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 .markdown h3, .markdown h4 { margin: 12px 0 6px; }
 .markdown code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
 .slots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.slot { font: inherit; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(180px, 1fr) 2fr auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; }
-.slot:hover { background: var(--surface-2); }
+.slot { font: inherit; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(180px, 1fr) 2fr auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; }
+.slot:hover:where(:not(:disabled, [aria-disabled="true"])) { background: var(--surface-2); }
+.slot:active:where(:not(:disabled, [aria-disabled="true"])) { background: var(--pressed); }
+/* With larger text a time and a chip would be wider than the window, so their words can break. So can a very long name of the company
+   between them. It gets only what the chips leave, though, and that could be room for one letter in a line, so it has a least width. */
+.slot-when, .slot > .row { min-width: 0; overflow-wrap: anywhere; }
+.slot > :where(:nth-child(2)) { min-width: 7em; overflow-wrap: anywhere; }
+.slot .chip { white-space: normal; overflow-wrap: anywhere; }
 .slot-when { font-variant-numeric: tabular-nums; }
 .checklist { list-style: none; margin: 0 0 8px; padding: 0; }
 .checklist li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); }
 .checklist .done { text-decoration: line-through; color: var(--text-muted); }
-.rows-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--border); }
+/* The button goes below the boxes where larger letters leave no room beside them. */
+.rows-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.rows-row > .grid-3 { flex: 1 1 0; }
 .rows-row .btn { margin-top: 20px; }
 .rows > .banner { margin: 8px 0; }
 .zoned-row > input { flex: 2 1 180px; }
 .zoned-row > select { flex: 2 1 170px; }
 .zoned-row + .field-hint { min-height: 1.45em; } /* there also when empty, so that nothing moves when it fills */
-/* dashboard */
-.dashboard-grid { gap: 14px; align-items: start; }
-.agenda { list-style: none; padding: 0; margin: 0; }
-.agenda-item { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.agenda-item:last-child { border-bottom: 0; }
-.funnel { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-.funnel-row { display: grid; grid-template-columns: 140px 1fr auto; gap: 10px; align-items: center; }
-.funnel-label { font-size: 13px; }
-.funnel-track { display: block; height: 14px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
-.funnel-bar { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
-.funnel-count { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.funnel-group h3 { margin: 12px 0 6px; }
+/* what is wrong with a backup file */
 .problems { margin: 8px 0; padding-left: 18px; color: var(--chip-red-text); background: var(--chip-red); border-radius: var(--radius); padding: 8px 8px 8px 26px; }
 /* applications: board and column chooser */
 .chooser { position: relative; }
-.chooser-menu { position: absolute; right: 0; z-index: 20; margin-top: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; box-shadow: var(--shadow); display: grid; gap: 4px; min-width: 200px; }
+.chooser-menu { position: absolute; right: 0; z-index: 20; margin-top: 4px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; box-shadow: var(--shadow); display: grid; gap: 4px; min-width: 200px; }
 .kanban { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; align-items: flex-start; }
-.kanban-col { flex: 0 0 230px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; min-height: 120px; }
+.kanban-col { flex: 0 0 230px; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; min-height: 120px; }
 .kanban-col.over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .kanban-head { margin: 0 0 8px; font-size: 14px; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; margin-bottom: 8px; cursor: grab; }
 .kanban-card.selected { border-color: var(--accent); }
 .kanban-card:focus-visible { outline: 2px solid var(--accent); }
-.kanban-move { margin-top: 6px; font-size: 12px; padding: 4px 6px; }
-.kanban-empty { font-size: 12px; text-align: center; margin: 12px 0; }
+.kanban-move { min-height: calc(1.45em + 10px); margin-top: 6px; font-size: 13px; padding: 4px 24px 4px 6px; background-position: right 6px center; }
+.kanban-empty { font-size: 13px; text-align: center; margin: 12px 0; }
 /* search */
-.topbar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
-.topbar input { max-width: 340px; }
 .search-results ul { margin: 0; padding-left: 18px; }
 .search-results li { padding: 3px 0; }
 .ai-panel { margin-top: 10px; }
 .ai-panel fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
 .ai-panel legend { padding: 0 4px; }
 .ai-panel h4 { margin: 10px 0 4px; }
-.url-field { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
-.url-open { margin-bottom: 16px; }
+.url-field { display: grid; grid-template-columns: 1fr auto; align-items: end; }
+.url-open { margin: 0 0 16px 6px; } /* no gap of the grid: that would stay where there is no link */
+/* Smaller windows. */
+@media (max-width: 1429px) {
+  .shell { grid-template-columns: 152px minmax(0, 1fr); }
+  .nav { padding-inline: 8px; }
+  .main { padding: 0 24px 48px; }
+}
+@media (max-width: 899px) {
+  .shell { grid-template-columns: 132px minmax(0, 1fr); }
+  .nav-item { padding-inline: 8px; }
+  .brand { gap: 6px; margin-right: -8px; padding: 0 0 0 8px; } /* up to the line of the column, or it would not be whole */
+  .main { padding: 0 20px 40px; }
+  .topbar { flex-wrap: wrap; }
+  .topbar .title { order: 3; flex-basis: 100%; min-width: 0; padding-top: 4px; white-space: normal; }
+  .topbar form { flex: 1; width: auto; }
+}
+/* With forced colours, as in the contrast themes of Windows, the system puts its own over all of ours and gives a transparent
+   edge one too. So what is chosen gets the ground that the system has for what is chosen. No mark is an outline: that is what
+   says where the focus is. An open row and an open card have none, because their record lies over the page and says which one it
+   is. The ring that a browser draws has nearly the colour of that ground and no gap, so on what is chosen it cannot be told. */
+@media (forced-colors: active) {
+  /* Our arrow is a picture and would keep its colour. The browser's own takes that of the system, and needs no padding. */
+  select { appearance: auto; -webkit-appearance: auto; padding-right: 9px; background-image: none; }
+  .kanban-move { padding-right: 6px; }
+  .nav-item.active, .tab.active, .chip-toggle[aria-pressed="true"], .btn[aria-pressed="true"], .rating-dot.on { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .nav-item.active:focus-visible, .tab.active:focus-visible, .chip-toggle[aria-pressed="true"]:focus-visible, .btn[aria-pressed="true"]:focus-visible, .rating-dot.on:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+/* An item fills the bar of a phone, so its ring lies inside it: the lower side would be outside the window. On the chosen one it
+   has the colour of the text there. */
+@media (forced-colors: active) and (max-width: 720px) {
+  .nav > .nav-item:focus-visible { outline-offset: -4px; }
+  .nav > .nav-item.active:focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
+}
 /* Mobile: the bottom nav is fixed at z-index 40; drawers must sit above it and leave room for it. Kept last so it wins the cascade. */
 @media (max-width: 720px) {
-  .shell { grid-template-columns: 1fr; }
-  .nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-top: 1px solid var(--border); padding: 6px; z-index: 40; }
+  html { scroll-padding-bottom: 60px; } /* what gets the focus stops above the bar */
+  .shell { display: block; }
+  .nav { position: fixed; inset: auto 0 0 0; z-index: 40; display: grid; grid-auto-flow: column; gap: 4px; height: auto; padding: 0 4px env(safe-area-inset-bottom); overflow: visible; background: var(--bg); border-right: 0; border-top: 1px solid var(--line-strong); }
+  .nav:has(.nav-rest.open) { z-index: 51; } /* a message that stays must not cover what was just opened */
   .brand { display: none; }
-  .nav-item { white-space: nowrap; font-size: 13px; }
-  .main { padding: 14px; padding-bottom: 72px; }
+  /* The columns share what is left over. Where the words are too large for the bar, the longest is cut first, and More never:
+     its column is as wide as its word at least, because it cuts nothing itself. */
+  .nav-item { width: auto; height: 52px; margin: 0; padding: 0; border-radius: 0; font-size: var(--fs-small); line-height: 52px; text-align: center; }
+  .nav-more { display: block; overflow: visible; }
+  /* Five words fit the bar at one size only, so these keep theirs where a phone makes text larger. It would make the line height larger
+     too, and the words would slide down. Those behind More grow, and their boxes with them. */
+  .nav > .nav-item, .nav-more { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .nav-rest { position: absolute; right: 0; bottom: 100%; left: 0; display: none; grid-template-columns: repeat(auto-fill, minmax(max(34%, 10ch), 1fr)); max-height: calc(100vh - 100%); max-height: calc(100dvh - 100%); overflow-y: auto; padding: 8px; background: var(--raised); border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.1); }
+  .nav-rest.open { display: grid; }
+  .nav-rest .nav-item { height: auto; min-height: 48px; padding: 12px 8px; font-size: var(--fs-section); line-height: 1.5; text-align: left; }
+  .main { padding: 0 16px calc(84px + env(safe-area-inset-bottom)); }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  label.row { min-height: 44px; } /* a press on the words counts too */
+  .step-due label.row { min-height: 44px; padding-top: 6px; } /* its words stay level with the date */
+  .tick-cell { height: 45px; } /* 44 for the label, and the line below it */
   .drawer-backdrop { z-index: 45; }
   /* One that stays must not cover the nav, and several not the page: they scroll, by a finger on any of them. What shows
      between and beside them can be pressed. Above a question they are as in any other window. */
-  .toasts { bottom: 72px; max-height: 38%; overflow-y: auto; pointer-events: none; }
+  .toasts { bottom: 72px; margin-bottom: env(safe-area-inset-bottom); max-height: 38%; overflow-y: auto; pointer-events: none; }
   .toast { pointer-events: auto; }
   .toast p { max-height: 20vh; }
   .modal-backdrop.with-step ~ .toasts { overflow-y: visible; }
   .zoned-row + .field-hint { min-height: 2.9em; } /* a time in two zones takes two lines */
   .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .slot { grid-template-columns: 1fr; }
-  .funnel-row { grid-template-columns: 1fr; gap: 2px; }
+  .slot > * { min-width: 0; overflow-wrap: anywhere; }
+  .tabs { gap: 0; }
+  .tab { padding: 8px 7px; }
   .kanban-col { flex-basis: 82vw; }
-  .topbar form { flex: 1; }
-  .topbar input { max-width: none; }
+  /* The button can stand at the left edge, where nothing as wide as the menu can hang from its right side. So the menu keeps to the
+     right side of the page, where the button is in most windows. */
+  .chooser { position: static; }
+  .chooser-menu { right: 16px; left: 16px; width: fit-content; margin-left: auto; }
+  .topbar { gap: 8px; padding: 12px 0 8px; }
+  .topbar input, .topbar .btn { height: 44px; }
+  .topbar input { font-size: 16px; } /* or a phone zooms in when it gets the focus */
 }

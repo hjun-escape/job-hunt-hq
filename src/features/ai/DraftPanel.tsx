@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { buildDraftPrompt, cutNote, profileSummary, shown } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
+import { isOnItsWay } from "../../domain/notLoaded";
 import type { Answer, Application } from "../../domain/types";
 import { useApp, useAppState, useProfile } from "../../store/context";
+import { whenEmpty } from "../../store/store";
 import { useConfirm } from "../../ui/Confirm";
 import { Field } from "../../ui/fields";
 import { useToast } from "../../ui/Toast";
@@ -64,7 +66,12 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
   const sample = useSample(sampleCapability, [text, (next) => change({ text: next })]);
   const bank = Object.values(state.answers).sort((a, b) => a.title.localeCompare(b.title));
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
-  const canSave = !!text.trim() && !busy && !repo.readOnly && !saving;
+  const isCompanyComing = isOnItsWay(state, "companies", app?.companyId);
+  /** Why Draft is held back, else empty: Claude would write a poorer text without what has not come in yet. */
+  const waits = ticked.some((id) => isOnItsWay(state, "answers", id)) ? (state.readOnly ? "The ticked answers could not be loaded." : "Waiting for the ticked answers.")
+    : isCompanyComing ? (state.readOnly ? "The company could not be loaded." : "Waiting for the company.") : "";
+  // Without a question the company gives the new answer its title.
+  const canSave = !!text.trim() && !busy && !repo.readOnly && !saving && !(isCompanyComing && !asked);
 
   const draftInput = {
     question: asked, company, role: app?.title ?? "the role",
@@ -127,7 +134,7 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
       </div>
       <fieldset className="field">
         <legend className="field-label">Sources from the bank</legend>
-        {bank.length === 0 ? <p className="muted">The bank is empty; Claude will only use the job description and your background.</p> : bank.map((a) => (
+        {bank.length === 0 ? <p className="muted">{whenEmpty(state, "answers", "The bank is empty; Claude will only use the job description and your background.")}</p> : bank.map((a) => (
           <label key={a.id} className="row">
             <input type="checkbox" aria-label={`Use ${shown(a.title)}`} checked={ticked.includes(a.id)} disabled={busy}
               onChange={(e) => change({ ticked: e.target.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id) })} />
@@ -136,9 +143,9 @@ export function DraftPanel({ app, answer, sample: sampleCapability, onClose, gua
         ))}
       </fieldset>
       <div className="row">
-        <button type="button" className="btn primary" onClick={() => void draft()} disabled={!sample.available || !asked || busy || sample.rateLimited || overBy > 0}>Draft</button>
+        <button type="button" className="btn primary" onClick={() => void draft()} disabled={!sample.available || !asked || busy || sample.rateLimited || overBy > 0 || !!waits}>Draft</button>
         {busy ? <button type="button" className="btn" onClick={sample.stop}>Stop</button> : null}
-        <span className="muted" aria-live="polite">{sample.phase === "thinking" ? "Thinking…" : sample.phase === "streaming" ? "Writing…" : sample.truncated ? "Cut short — ask for a shorter answer." : ""}</span>
+        <span className="muted" aria-live="polite">{sample.phase === "thinking" ? "Thinking…" : sample.phase === "streaming" ? "Writing…" : waits !== "" ? waits : sample.truncated ? "Cut short — ask for a shorter answer." : ""}</span>
       </div>
       {overBy > 0 ? <p className="field-hint danger-text" role="status">{`Prompt is ${Math.ceil(overBy / 1024)} KB over the limit — untick sources or shorten the job description.`}</p> : null}
       {sampleCapability !== undefined && !sample.available ? <p className="muted">Claude drafting is not available in this view.</p> : null}

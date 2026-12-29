@@ -89,6 +89,24 @@ describe("runRestore", () => {
     expect(said).toEqual([false, true, ...Array<boolean>(written).fill(true), false]);
   });
 
+  it("takes what it brings for gone no longer, though the page saw it go before, and nothing else", async () => {
+    const { store, repo } = await boot();
+    const gone = () => (["applications", "companies"] as const).map((list) => [...store.getState().gone[list]]);
+    const oakline = buildCompany({ name: "Oakline" }, "co_2", NOW);
+    await repo.create("companies", oakline);
+    for (const id of ["co_1", "co_2"]) await repo.remove("companies", id);
+    await repo.remove("applications", "app_1");
+    expect(gone()).toEqual([["app_1"], ["co_1", "co_2"]]);
+    const running = runRestore(repo, planRestore(backup(), store.getState(), "merge"));
+    expect(gone()).toEqual([[], ["co_2"]]);
+    await running;
+    expect([gone(), Object.keys(store.getState().companies)]).toEqual([[[], ["co_2"]], ["co_1"]]);
+    // One that it deletes is gone.
+    await repo.create("companies", oakline);
+    await runRestore(repo, planRestore(backup(), store.getState(), "replace"));
+    expect(gone()).toEqual([[], ["co_2"]]);
+  });
+
   it("stops with counts and a message on a non-retryable error instead of throwing", async () => {
     const { repo } = await boot((real) => ({
       ...real,

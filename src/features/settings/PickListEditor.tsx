@@ -1,15 +1,17 @@
-import { useContext, useLayoutEffect, useMemo, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { rawDate } from "../../domain/dates";
+import { notAllHere } from "../../domain/notLoaded";
 import { addEntry, addStage, groupsInUse, moveEntry, moveToGroup, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, stagePlaces, updateEntry, type StagePlace } from "../../domain/pickLists";
 import { APPLIED, textOf } from "../../domain/stage";
 import { COLLECTIONS, type ColorToken, type PickEntry, type PickListName, type StatusEntry } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
-import type { StoreState } from "../../store/store";
+import { maySayNone, type StoreState } from "../../store/store";
 import { DropDown, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { namingChoice, useChosen } from "../../ui/useChosen";
 import type { CommitOutcome } from "../../ui/useDraft";
+import { useGoOn } from "../../ui/useGoOn";
 import { NothingSaved, useSaver } from "../../ui/useSaver";
 import { DraftPlace, isEnter, lockedBox, useUnsent, useUnsentHere } from "../../ui/useUnsent";
 
@@ -18,9 +20,9 @@ const COLORS = asOptions(["gray", "blue", "purple", "green", "red", "amber"] sat
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
 const GROUPS: StatusEntry["group"][] = ["open", "won", "lost"];
 
-/** Before the storage itself has answered for every list, nobody can say that an entry is not in use. */
-export const allArrived = ({ fromServer }: StoreState): boolean => COLLECTIONS.every((name) => fromServer[name]);
-export const NOT_ARRIVED = "Not all records have arrived yet.";
+/** Before the storage itself has answered for every list, and while a restore still writes them, nobody can say that an entry is not in
+ * use. */
+export const allArrived = (state: StoreState): boolean => maySayNone(state, ...COLLECTIONS);
 
 /** What is in the row for a new entry. Only a stage has a place. */
 interface NewEntry {
@@ -35,6 +37,36 @@ function ArchiveBox({ entry, disabled, onChange }: { entry: PickEntry; disabled:
   return <input type="checkbox" aria-label={name} checked={shown} disabled={disabled} onChange={({ target: { checked } }) => choose(checked, namingChoice(name, () => onChange(checked)))} />;
 }
 
+/** The room beside a box for the ring that it has with the focus, and the line around the frame, in px. */
+const RING = 4, EDGE = 1;
+
+/** Moves a table so far that the box with the focus is clear of the names, which stay in place, and of the edge of the frame. Where
+ *  they leave too little room for it, it is clear of the names. After a press nothing may move: the person sees where they pressed. */
+function useShowFocused() {
+  const frame = useRef<HTMLDivElement>(null);
+  // The next focus is the one of a press, which with a label comes only at its end, or the one that the window gives back.
+  const still = useRef(false);
+  // Before anybody can see the table, and not a moment later: a press could come first.
+  useLayoutEffect(() => {
+    // The browser moves a table too, to show the cursor in a box for text, as far as `scroll-padding` says. That is for a key.
+    const stay = () => { still.current = true; frame.current?.style.setProperty("scroll-padding-left", "0px"); };
+    const go = () => { still.current = false; frame.current?.style.removeProperty("scroll-padding-left"); };
+    const heard = [["pointerdown", stay], ["blur", stay], ["pointercancel", go], ["keydown", go]] as const; // cancelled: the page is moved
+    for (const [event, listener] of heard) window.addEventListener(event, listener);
+    return () => { for (const [event, listener] of heard) window.removeEventListener(event, listener); };
+  }, []);
+  const onFocus = ({ currentTarget: table, target: box }: FocusEvent<HTMLElement>) => {
+    const pressed = still.current, name = box.closest("tr")?.cells[0];
+    still.current = false; // the arrows above the keyboard of a phone go on from here without a key
+    if (pressed || !name || name.contains(box)) return;
+    const [around, names, one] = [table, name, box].map((el) => el.getBoundingClientRect());
+    const under = names.right + RING - one.left, over = one.right + RING + EDGE - around.right;
+    if (under > 0) table.scrollLeft -= under;
+    else if (over > 0) table.scrollLeft += Math.min(Math.ceil(over), -under); // Safari leaves out what is less than a whole px
+  };
+  return { ref: frame, onFocus };
+}
+
 export function PickListEditor() {
   const { repo, store } = useApp();
   const state = useAppState();
@@ -42,6 +74,8 @@ export function PickListEditor() {
   const { status, run, erase } = useSaver();
   const place = useContext(DraftPlace);
   const toast = useToast();
+  const showFocused = useShowFocused();
+  const goOn = useGoOn();
   const [name, setName] = useUnsent<PickListName>("pick list", "statuses");
   const [typed, setTyped, sendTyped] = useUnsentHere<NewEntry | null>("new entry", null);
   const label = typed?.label ?? "";
@@ -88,7 +122,7 @@ export function PickListEditor() {
   const mustBeFree = (entry: PickEntry, not: "changed" | "deleted") => {
     const now = store.getState();
     const inUse = isStatus ? `a job is or was at this stage${isMeasure(entry.id) ? ", or has an applied date" : ""}.${not === "deleted" ? " Archive it instead." : ""}` : "a record uses it now.";
-    const why = !allArrived(now) ? "not all records have arrived yet." : referencedPickIds(now, name).has(entry.id) ? inUse : null;
+    const why = !allArrived(now) ? notAllHere(now).replace(/^./, (first) => first.toLowerCase()) : referencedPickIds(now, name).has(entry.id) ? inUse : null;
     if (why) throw new NothingSaved(`"${textOf(entry.label) || entry.id}" was not ${not}: ${why}`);
   };
   const regroup = (id: string, group: StatusEntry["group"]) => change(id, `Group ${id}`, (curList) => {
@@ -156,7 +190,7 @@ export function PickListEditor() {
             {NAMES.map((n) => <option key={n} value={n}>{PICK_LIST_LABELS[n]}</option>)}
           </select>
         </label>
-        <label className="field">
+        <label className="field text-field">
           <span className="field-label">New entry</span>
           <input value={label} placeholder="Label" {...lockedBox(ro, label)} onChange={(e) => type({ label: e.target.value })} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
@@ -173,7 +207,7 @@ export function PickListEditor() {
         <SaveIndicator status={status} />
       </div>
       {addError ? <p className="field-hint danger-text" role="alert" aria-label={`New entry ${addError.about} problem`}>{addError.text}</p> : null}
-      <div className="table-wrap">
+      <div className="table-wrap keep-names" {...showFocused}>
         <table className="table">
           <thead>
             <tr>
@@ -211,7 +245,7 @@ export function PickListEditor() {
                     {isStatus ? (
                       <>
                         <td>
-                          <DropDown aria-label={`Group ${e.id}`} value={s.group} options={asOptions(inUse || !known ? groupsInUse(s, list as StatusEntry[]) : GROUPS)} disabled={ro} title={ro ? undefined : !known ? NOT_ARRIVED : !inUse ? undefined : isMeasure(e.id) ? "Every job is measured by this stage. It can always be set back to open." : "In use by existing records or their history. Add a new stage and archive this one."}
+                          <DropDown aria-label={`Group ${e.id}`} value={s.group} options={asOptions(inUse || !known ? groupsInUse(s, list as StatusEntry[]) : GROUPS)} disabled={ro} title={ro ? undefined : !known ? notAllHere(state) : !inUse ? undefined : isMeasure(e.id) ? "Every job is measured by this stage. It can always be set back to open." : "In use by existing records or their history. Add a new stage and archive this one."}
                             onChange={(group) => regroup(e.id, group as StatusEntry["group"])} />
                         </td>
                         <td>
@@ -219,19 +253,21 @@ export function PickListEditor() {
                         </td>
                       </>
                     ) : null}
-                    <td><ArchiveBox entry={e} disabled={ro} onChange={(archived) => edit(e.id, `Archive ${e.id}`, { archived })} /></td>
+                    <td className="tick-cell">
+                      <label><ArchiveBox entry={e} disabled={ro} onChange={(archived) => edit(e.id, `Archive ${e.id}`, { archived })} /></label>
+                    </td>
                     <td>
                       {/* Locate the entry by id inside the updater, not by its rendered index `i`:
                           a click applied after a sibling move already shifted this list would
                           otherwise swap whatever now sits at index `i`, silently undoing or
                           misapplying the move. */}
-                      <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={ro || i === 0} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1))}>↑</button>
-                      <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={ro || i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
+                      <button type="button" className="btn ghost" aria-label={`Move up ${e.id}`} disabled={ro || i === 0} onClick={(ev) => { goOn(ev, { add: ev.currentTarget.nextElementSibling }); void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), -1)); }}>↑</button>
+                      <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={ro || i === list.length - 1} onClick={(ev) => { goOn(ev, { add: ev.currentTarget.previousElementSibling }); void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1)); }}>↓</button>
                     </td>
                     <td>
                       <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={isMeasure(e.id) || inUse || !known || ro}
-                        title={ro ? undefined : !known ? NOT_ARRIVED : isMeasure(e.id) ? "Every job is measured by this stage; archive it instead" : inUse ? "In use by existing records or their history; archive it instead" : "Delete"}
-                        onClick={() => remove(e.id, row)}>Delete</button>
+                        title={ro ? undefined : !known ? notAllHere(state) : isMeasure(e.id) ? "Every job is measured by this stage; archive it instead" : inUse ? "In use by existing records or their history; archive it instead" : "Delete"}
+                        onClick={(ev) => { goOn(ev, { entry: "tr", add: 'input[placeholder="Label"]' }); remove(e.id, row); }}>Delete</button>
                     </td>
                   </tr>
                 </DraftPlace>

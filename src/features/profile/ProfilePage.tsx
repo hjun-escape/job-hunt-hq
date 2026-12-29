@@ -37,7 +37,8 @@ export function ProfilePage() {
   const copySection = async (section: ProfileSection) => {
     if (await copyText(profileSectionText(profile, section))) { setCopied(section); setTimeout(() => setCopied(null), 1500); } else toast.show("Could not copy.", "error");
   };
-  const CopyButton = ({ section, label }: { section: ProfileSection; label: string }) => (
+  // No component: one that is made here would be another one with each drawing, and its button would lose the focus.
+  const copyButton = (section: ProfileSection, label: string) => (
     <span className="row"><button type="button" className="btn" onClick={() => void copySection(section)}>{label}</button>{copied === section ? <span className="muted">Copied</span> : null}</span>
   );
   const countries = settings.pickLists.countries;
@@ -58,7 +59,7 @@ export function ProfilePage() {
       <p className="muted">Your form-fill sheet: copy sections straight into applications. Never store passport, SIN, SSN or 주민번호 here — only where they live.</p>
 
       <div className="section">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2>Identity</h2><CopyButton section="identity" label="Copy identity" /></div>
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Identity</h2>{copyButton("identity", "Copy identity")}</div>
         <div className="grid-2">
           <TextField label="Full name" value={profile.name} onCommit={(v) => save({ name: v.trim() })} disabled={ro} />
           <TextField label="Email address" type="email" value={profile.email} onCommit={(v) => save({ email: v.trim() })} disabled={ro} />
@@ -68,19 +69,19 @@ export function ProfilePage() {
       </div>
 
       <div className="section">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2>Links</h2><CopyButton section="links" label="Copy links" /></div>
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Links</h2>{copyButton("links", "Copy links")}</div>
         <RowsEditor label="Links" rows={profile.links} columns={[{ key: "label", label: "Label", placeholder: "GitHub, LinkedIn, portfolio" }, { key: "url", label: "URL" }]} blank={() => ({ label: "", url: "" })} onChange={(fn) => save((cur) => ({ links: fn(cur.links) }))} disabled={ro} addLabel="Add link" />
       </div>
 
       <div className="section">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2>Education</h2><CopyButton section="education" label="Copy education" /></div>
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Education</h2>{copyButton("education", "Copy education")}</div>
         <RowsEditor<Education> label="Education" rows={profile.education}
           columns={[{ key: "school", label: "School" }, { key: "degree", label: "Degree" }, { key: "field", label: "Field" }, { key: "start", label: "Start", placeholder: "2019-09" }, { key: "end", label: "End", placeholder: "2023-05" }, { key: "gpa", label: "GPA" }, { key: "notes", label: "Notes" }]}
           blank={() => ({ school: "", degree: "", field: "", start: "", end: "" })} onChange={(fn) => save((cur) => ({ education: fn(cur.education) }))} disabled={ro} addLabel="Add education" />
       </div>
 
       <div className="section">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2>Employment</h2><CopyButton section="employment" label="Copy employment" /></div>
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Employment</h2>{copyButton("employment", "Copy employment")}</div>
         <RowsEditor<Employment> label="Employment" rows={profile.employment}
           columns={[{ key: "company", label: "Company" }, { key: "title", label: "Title" }, { key: "start", label: "Start", placeholder: "2023-06" }, { key: "end", label: "End", placeholder: "blank = present" }, { key: "location", label: "Location" }, { key: "summary", label: "Summary" }]}
           blank={() => ({ company: "", title: "", start: "", summary: "" })} onChange={(fn) => save((cur) => ({ employment: fn(cur.employment) }))} disabled={ro} addLabel="Add employment" />
@@ -112,7 +113,7 @@ export function ProfilePage() {
       {countries.map((c) => <WorkAuthSection key={c.id} countryId={c.id} countryLabel={c.label} save={save} />)}
 
       <div className="section">
-        <div className="row" style={{ justifyContent: "space-between" }}><h2>Voluntary self-identification</h2><CopyButton section="selfId" label="Copy self-identification" /></div>
+        <div className="row" style={{ justifyContent: "space-between" }}><h2>Voluntary self-identification</h2>{copyButton("selfId", "Copy self-identification")}</div>
         <p className="muted">Your answers to the voluntary questions on application forms, worded the way you would pick them. Leave a field blank to answer it yourself each time.</p>
         <NoteBox label="Self-identification note" value={profile.selfId?.note ?? ""} onCommit={(v) => save((cur) => ({ selfId: { ...cur.selfId, note: opt(v) } }))} disabled={ro} />
         <div className="grid-2">

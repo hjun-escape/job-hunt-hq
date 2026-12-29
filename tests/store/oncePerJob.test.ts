@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { browserTimeZone, defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildContact } from "../../src/domain/factories";
-import { funnel, funnelBy, openStages, screenRate } from "../../src/domain/funnel";
+import { openStages, screenRate } from "../../src/domain/funnel";
+import { splitBy, stageCounts } from "../../src/domain/stageCounts";
 import type { Settings } from "../../src/domain/types";
 import { Repository } from "../../src/store/repository";
 import { createStore } from "../../src/store/store";
@@ -32,8 +33,8 @@ it("asks how far a job got again for none of 300 when a contact is saved, and fo
   const draw = () => {
     looked.length = 0;
     const { applications, settings } = store.getState(), apps = Object.values(applications), by = settings as Settings;
-    const all = funnel(apps, openStages(by), by), groups = funnelBy(apps, openStages(by), "channel", by);
-    return [all.find((s) => s.id === "screening")?.reached, groups.size, screenRate(apps, by)?.reached, looked.length];
+    const all = stageCounts(apps, openStages(by), by), groups = splitBy(apps, by, "channel", {});
+    return [all.find((s) => s.id === "screening")?.got, groups.length, screenRate(apps, by)?.reached, looked.length];
   };
   expect([draw(), draw()]).toEqual([[200, 2, 200, 300], [200, 2, 200, 0]]);
   await repo.update("contacts", "ct_1", { notes: "Called back" });

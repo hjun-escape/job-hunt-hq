@@ -14,7 +14,8 @@ export interface SyncOptions {
   onError?: (e: DbError) => void;
   migrations?: Migration[];
   /** Spec §9: how long a singleton subscription may deliver only cache-only misses before the
-   * banner shows instead of "Connecting…" forever. Default 15000ms. */
+   * banner shows instead of "Connecting…" forever. Once both are there, it is also how long the page
+   * waits for a list that sends nothing before it opens without it. Default 15000ms. */
   definitiveTimeoutMs?: number;
   /** Injectable timer for the definitive-snapshot watchdog; defaults to setTimeout/clearTimeout.
    * Tests pass a synchronous fake so the timeout path is deterministic. */
@@ -109,6 +110,9 @@ function sentWrites() {
   };
 }
 
+/** The name of the limit for the lists, among those of the settings and the profile. */
+const LISTS = "lists";
+
 /** Subscribe the store to every collection plus the two singletons; seed defaults once when missing. */
 export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHandle {
   const now = opts.now ?? nowIso;
@@ -124,12 +128,21 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
     resolveReady = resolve;
   });
 
+  /** Whether the page has opened, and not by a failure. */
+  let isOpen = false;
+  const open = () => {
+    if (stopped || store.getState().ready) return;
+    settleDefinitive(LISTS);
+    isOpen = true;
+    store.setState({ ready: true });
+    resolveReady();
+  };
+  /** A list that sends nothing at all, not even an empty answer of the browser's own copy, does not keep the others from the person for
+   * ever: the page opens without it, and says of it that it has not arrived. It has to have the settings and the profile. */
   const markReady = (key: string) => {
     pending.delete(key);
-    if (pending.size === 0 && !store.getState().ready) {
-      store.setState({ ready: true });
-      resolveReady();
-    }
+    if (pending.size === 0) open();
+    else if (!pending.has("settings") && !pending.has("profile") && !store.getState().ready) arm(LISTS, open);
   };
   /** Terminal for the whole sync: at most one transition and one `onError` call, no matter
    * how many of the nine subscriptions hit a terminal error. If settings/profile never made
@@ -153,15 +166,18 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
 
   /** Spec §9: a cache-only miss should be followed by a definitive snapshot; if none arrives, show the banner instead of "Connecting…" forever. */
   const definitive = new Map<string, () => void>();
-  const armDefinitive = (key: string) => {
+  const arm = (key: string, then: () => void) => {
     if (definitive.has(key)) return;
-    definitive.set(key, timer(() => { definitive.delete(key); fail({ code: "unavailable", message: "Storage never became definitive." }); }, timeoutMs));
+    definitive.set(key, timer(() => { definitive.delete(key); then(); }, timeoutMs));
   };
+  const armDefinitive = (key: string) => arm(key, () => fail({ code: "unavailable", message: "Storage never became definitive." }));
   const settleDefinitive = (key: string) => { definitive.get(key)?.(); definitive.delete(key); };
-  /** What the page then holds of the settings or the profile is what the storage has, or its lack of it. */
-  const settledOnServer = (key: "settings" | "profile", { metadata }: DocumentSnapshot): Partial<StoreState> => {
-    const { settledOnServer: was } = store.getState();
-    return metadata.fromCache || was[key] ? {} : { settledOnServer: { ...was, [key]: true } };
+  /** What the page then holds of the settings or the profile is what the storage has, or its lack of it, or else what the browser's own
+   * copy has. What the page has written itself, such as the defaults, comes from no copy. */
+  const heardFrom = (key: "settings" | "profile", { metadata: { fromCache, hasPendingWrites } }: DocumentSnapshot): Partial<StoreState> => {
+    const { settledOnServer, heldByCopy } = store.getState();
+    if (!fromCache) return settledOnServer[key] ? {} : { settledOnServer: { ...settledOnServer, [key]: true } };
+    return hasPendingWrites || heldByCopy[key] ? {} : { heldByCopy: { ...heldByCopy, [key]: true } };
   };
 
   async function seed(path: string, build: () => Record<string, unknown>): Promise<void> {
@@ -193,7 +209,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("settings"); return; }
             settleDefinitive("settings");
-            if (!canEdit) { store.setState({ settings: defaultSettings(opts.homeTz, now()), ...settledOnServer("settings", snap) }); markReady("settings"); return; }
+            if (!canEdit) { store.setState({ settings: defaultSettings(opts.homeTz, now()), ...heardFrom("settings", snap) }); markReady("settings"); return; }
             void seed(SETTINGS_PATH, () => defaultSettings(opts.homeTz, now()) as unknown as Record<string, unknown>).catch(fail);
             return;
           }
@@ -208,7 +224,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           // Only on the page, so that somebody who may only look has whole settings too, and looking writes nothing. They stay the
           // page's own object while nothing in them has changed, since what is worked out by them is kept by that, see `stageRules`.
           const { settings: mine, heard } = store.getState(), settings = wholeSettings(migrated, defaultSettings(opts.homeTz, now()));
-          store.setState({ settings: sameJson(settings, mine) ? mine : settings, heard: { ...heard, settings: heard.settings + 1 }, ...settledOnServer("settings", snap) });
+          store.setState({ settings: sameJson(settings, mine) ? mine : settings, heard: { ...heard, settings: heard.settings + 1 }, ...heardFrom("settings", snap) });
           // The store already holds the migrated settings; a failed write just means the next page
           // load retries the migration, so report it without flipping the page read-only. A viewer
           // below Editor leaves the writing to the next editor who opens the page.
@@ -227,14 +243,14 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("profile"); return; }
             settleDefinitive("profile");
-            if (!canEdit) { store.setState({ profile: defaultProfile(now()), ...settledOnServer("profile", snap) }); markReady("profile"); return; }
+            if (!canEdit) { store.setState({ profile: defaultProfile(now()), ...heardFrom("profile", snap) }); markReady("profile"); return; }
             void seed(PROFILE_PATH, () => defaultProfile(now()) as unknown as Record<string, unknown>).catch(fail);
             return;
           }
           settleDefinitive("profile");
           const profile = wholeProfile(snap.data(), defaultProfile(now()));
           adoptDocument(store.getState().profile, profile);
-          store.setState({ profile, ...settledOnServer("profile", snap) });
+          store.setState({ profile, ...heardFrom("profile", snap) });
           markReady("profile");
         }, onError),
       { isStopped: () => stopped, fail },
@@ -334,9 +350,9 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
             waiting = unconfirmed;
             leaving = stillLeaving;
             const patch: Partial<StoreState> = { [name]: put, ...(isOwn ? {} : { heard: { ...before.heard, [name]: before.heard[name] + 1 } }) };
-            // Cached records are the browser's own copy until every list has answered: nobody can write before
-            // that, nor ever if one fails first. Afterwards the cache also shows what was added on this page.
-            const mark = !fromCache ? "fromServer" : snap.docs.length > 0 && pending.size > 0 ? "fromCopy" : null;
+            // Cached records are the browser's own copy until the page opens: nobody can write before that, nor ever if a list
+            // fails first. Afterwards the cache also shows what was added on this page.
+            const mark = !fromCache ? "fromServer" : snap.docs.length > 0 && pending.size > 0 && !isOpen ? "fromCopy" : null;
             if (mark && !before[mark][name]) patch[mark] = { ...before[mark], [name]: true }; // a known list stays known
             store.setState(patch);
             markReady(name);

@@ -3,10 +3,11 @@ import { appliedOn, reachedApplied } from "../../src/domain/appliedOn";
 import { addEntry, addStage, groupsInUse, moveEntry, moveToGroup, referencedPickIds, removeEntry, resetPickLists, slugId, stagePlaces, updateEntry, type StagePlace } from "../../src/domain/pickLists";
 import { buildApplication, buildCompany } from "../../src/domain/factories";
 import { defaultPickLists, defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { funnel, openStages } from "../../src/domain/funnel";
+import { openStages } from "../../src/domain/funnel";
 import { kanbanColumns } from "../../src/domain/kanban";
 import { emptyState } from "../../src/store/store";
 import { highestRank, stageRules } from "../../src/domain/stage";
+import { stageCounts } from "../../src/domain/stageCounts";
 import { applyStatusChange } from "../../src/domain/status";
 import type { Application, PickEntry, PickLists, StatusEntry } from "../../src/domain/types";
 
@@ -373,7 +374,7 @@ describe("a stage that goes to another group", () => {
 
       it("0, as many jobs as before got that far, also where it stands behind the lost ones in the list, which have no rank", () => {
         const jobs = ["saved", "rejected", "applied"].map((statusId) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId }, statusId, NOW));
-        const reached = (stages: StatusEntry[], id: string) => funnel(jobs, openStages(set(stages)), set(stages)).find((s) => s.id === id)?.reached;
+        const reached = (stages: StatusEntry[], id: string) => stageCounts(jobs, openStages(set(stages)), set(stages)).find((s) => s.id === id)?.got;
         for (const [id, from] of [["saved", typed({ saved: 0 })], ["old", old(list, "old", 0)], ["old", old(old(list, "old", 0), "old-2", 0)]] as const) {
           expect([id, reached(from, id), moved(id, "lost", from)]).toEqual([id, 2, ["lost", -1]]);
           for (const way of away) expect([id, way, reached(trip(from, id, ...way), id)]).toEqual([id, way, 2]);
@@ -383,7 +384,8 @@ describe("a stage that goes to another group", () => {
       /** The first open stages with their ranks, and how many of three jobs reached them that were rejected before they got anywhere. */
       const first = (count: number, stages: StatusEntry[]) => {
         const jobs = ["a", "b", "c"].map((id) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "rejected" }, id, NOW));
-        return funnel(jobs, openStages(set(stages)), set(stages)).slice(0, count).map((s) => [s.id, s.stageRank, s.reached]);
+        const open = openStages(set(stages));
+        return stageCounts(jobs, open, set(stages)).slice(0, count).map((s, i) => [s.id, open[i].stageRank, s.got]);
       };
       const spotted = frozen(addStage(trip(frozen([{ ...own("found"), group: "open", stageRank: 0 }, ...list]), "found", "lost"), own("spotted"), "first"));
 
@@ -570,7 +572,7 @@ describe("the lists after a reset", () => {
         const lists = reset(lost(rank), one), after = { ...defaultSettings("America/Toronto", NOW), pickLists: lists };
         expect(lists).toEqual(usual);
         expect(appliedOn(one, after)).toEqual(day);
-        expect(funnel([one], openStages(after), after).find((s) => s.id === "applied")?.reached).toBe(1);
+        expect(stageCounts([one], openStages(after), after).find((s) => s.id === "applied")?.got).toBe(1);
       }
     });
 

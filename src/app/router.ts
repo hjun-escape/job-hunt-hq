@@ -25,6 +25,19 @@ export function navigate(to: string): void {
   window.location.hash = to.startsWith("#") ? to : `#${to}`;
 }
 
+/** The name of the mark that each entry of the history gets, to know it again after Back and Forward. */
+const MARK = "jobHuntHqEntry";
+/** The mark of the entry that is open. A new one has none yet. */
+export const entryNow = (): unknown => window.history.state?.[MARK];
+
+/** Marks the entry that is open, if it has no mark yet, and gives its mark. */
+export function markEntry(): unknown {
+  try {
+    if (!entryNow()) window.history.replaceState({ ...window.history.state, [MARK]: Math.random() }, "");
+  } catch { /* Safari allows this 100 times in half a minute. An entry without a mark counts as a new one. */ }
+  return entryNow();
+}
+
 function onHashChange(changed: () => void): () => void {
   window.addEventListener("hashchange", changed);
   return () => window.removeEventListener("hashchange", changed);

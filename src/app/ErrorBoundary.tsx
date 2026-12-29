@@ -11,6 +11,7 @@ interface State {
  * Last-resort backstop for a render error that escapes the normal degraded-mode handling
  * (see sync.ts `fail`). Without this, an uncaught render error unmounts the whole root,
  * leaving a blank page with no explanation and no way to recover short of a manual refresh.
+ * What broke one page says nothing about another, so an address that changes, as with Back, is tried again.
  */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false };
@@ -18,6 +19,18 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(): State {
     return { hasError: true };
   }
+
+  componentDidMount(): void {
+    window.addEventListener("hashchange", this.tryAgain);
+  }
+
+  componentWillUnmount(): void {
+    window.removeEventListener("hashchange", this.tryAgain);
+  }
+
+  private tryAgain = (): void => {
+    if (this.state.hasError) this.setState({ hasError: false });
+  };
 
   componentDidCatch(error: unknown): void {
     console.error("Unhandled render error", error);

@@ -25,6 +25,8 @@ describe("degraded rendering", () => {
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(broken) }} />);
     const banner = await screen.findByRole("alert");
     expect(banner.textContent).toMatch(/unavailable/i);
-    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+    // That heading stands in the top bar, so it does not say that the page below it is there.
+    expect(screen.queryByText("Connecting to storage…")).toBeNull();
   });
 });

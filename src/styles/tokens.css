@@ -1,15 +1,20 @@
 :root {
   color-scheme: light;
-  --bg: #f7f7f5;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f0efeb;
-  --border: #d9d7d0;
+  --raised: #ffffff;        /* what floats: drawers, menus, messages */
+  --surface-2: #f6f5f2;     /* under the pointer. No blue text on it: that would be 4.17 to 1 */
+  --pressed: #e9e8e3;
+  --border: #ecebe6;        /* thin lines */
+  --line-run: #d6d4cd;      /* between groups */
+  --line-strong: #b9b7ae;   /* under headings */
+  --control: #8b8981;       /* edges of fields and buttons, at least 3 to 1 */
   --text: #1c1c1a;
-  --text-muted: #6b6a64;
+  --text-muted: #62615b;
   --accent: #2f6fed;
   --accent-text: #ffffff;
-  --danger: #c93b3b;
-  --warn: #b7791f;
+  --danger: #b3261e;
+  --warn: #8a5200;
   --ok: #2f855a;
   --danger-text: #ffffff;
   --chip-gray: #e4e3de; --chip-gray-text: #3a3a36;
@@ -18,15 +23,23 @@
   --chip-green: #d6f2e1; --chip-green-text: #1f5a38;
   --chip-red: #fbdada; --chip-red-text: #8a2323;
   --chip-amber: #fbe8c4; --chip-amber-text: #7a4b0b;
-  --radius: 8px;
+  --fs-lead: 28px;
+  --fs-title: 20px;
+  --fs-section: 16px;
+  --fs-body: 14px;
+  --fs-small: 13px;
+  --radius: 6px;
+  /* The arrow of a drop-down. Its colour is that of --text-muted, written out, because a picture cannot read a variable. */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%2362615b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2l4 4 4-4'/%3E%3C/svg%3E");
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #141413; --surface: #1e1e1c; --surface-2: #262624; --border: #3a3a36;
-    --text: #ecebe6; --text-muted: #a3a29a; --accent: #7aa2ff; --accent-text: #101010;
-    --danger: #f08c8c; --warn: #e0b060; --ok: #7fd1a0;
+    --bg: #141413; --surface: #141413; --raised: #252522; --surface-2: #1e1e1c; --pressed: #2f2f2b;
+    --border: #262623; --line-run: #3a3a35; --line-strong: #55544d; --control: #79786f;
+    --text: #ecebe6; --text-muted: #a9a89f; --accent: #7aa2ff; --accent-text: #101010;
+    --danger: #f2938f; --warn: #e3b562; --ok: #7fd1a0;
     --danger-text: #101010;
     --chip-gray: #33332f; --chip-gray-text: #d6d5cf;
     --chip-blue: #21365f; --chip-blue-text: #b9ccff;
@@ -35,13 +48,15 @@
     --chip-red: #4d2222; --chip-red-text: #f4b4b4;
     --chip-amber: #4a3a15; --chip-amber-text: #f2d59a;
     --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a9a89f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2l4 4 4-4'/%3E%3C/svg%3E");
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #141413; --surface: #1e1e1c; --surface-2: #262624; --border: #3a3a36;
-  --text: #ecebe6; --text-muted: #a3a29a; --accent: #7aa2ff; --accent-text: #101010;
-  --danger: #f08c8c; --warn: #e0b060; --ok: #7fd1a0;
+  --bg: #141413; --surface: #141413; --raised: #252522; --surface-2: #1e1e1c; --pressed: #2f2f2b;
+  --border: #262623; --line-run: #3a3a35; --line-strong: #55544d; --control: #79786f;
+  --text: #ecebe6; --text-muted: #a9a89f; --accent: #7aa2ff; --accent-text: #101010;
+  --danger: #f2938f; --warn: #e3b562; --ok: #7fd1a0;
   --danger-text: #101010;
   --chip-gray: #33332f; --chip-gray-text: #d6d5cf;
   --chip-blue: #21365f; --chip-blue-text: #b9ccff;
@@ -50,4 +65,5 @@
   --chip-red: #4d2222; --chip-red-text: #f4b4b4;
   --chip-amber: #4a3a15; --chip-amber-text: #f2d59a;
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a9a89f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2l4 4 4-4'/%3E%3C/svg%3E");
 }
