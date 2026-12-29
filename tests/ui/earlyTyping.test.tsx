@@ -23,10 +23,10 @@ function draw(field: ReactNode): Promise<HTMLInputElement> {
   document.body.append(host);
   const box = new Promise<HTMLInputElement>((found) => {
     const watcher = new MutationObserver(() => {
-      const input = host.querySelector<HTMLInputElement>("input, textarea");
+      const input = document.querySelector<HTMLInputElement>("input, textarea");
       if (input) { watcher.disconnect(); found(input); }
     });
-    watcher.observe(host, { childList: true, subtree: true });
+    watcher.observe(document.body, { childList: true, subtree: true });
   });
   root = createRoot(host);
   root.render(field);
