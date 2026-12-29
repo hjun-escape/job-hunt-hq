@@ -33,6 +33,8 @@ export function Drawer({ open, title, onClose, children, footer, wide, closeGuar
   }, [open, attempt]);
   useEffect(() => {
     if (!open) return;
+    // This runs some moments after the drawer is on the page. Whoever types in it already keeps the cursor.
+    if (asideRef.current?.contains(document.activeElement)) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     asideRef.current?.focus();
     return () => { previous?.focus(); };

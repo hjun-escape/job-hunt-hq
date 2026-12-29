@@ -295,6 +295,15 @@ describe("text for something new", () => {
     expect(await stored()).toEqual(["referral"]);
   });
 
+  it("leaves the box empty when only spaces are typed there, and saves nothing", async () => {
+    const { slow, stored } = await open(TAG);
+    const tags = box("Tags");
+    tags.focus();
+    act(() => { type("Tags", "  "); tags.blur(); });
+    await act(slow.release);
+    expect([box("Tags").value, await stored()]).toEqual(["", []]);
+  });
+
   it("adds a new application with the country and channel its form shows, also when the kept ones have been archived since", async () => {
     const { db, slow } = await open({ hash: "#/applications", fields: {}, more: {}, stored: async () => [] });
     const settings = await read<Settings>(db, "settings/main");

@@ -93,8 +93,10 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
  *
  * `send` empties the box at once, so that the next thing can be typed and a second Enter finds nothing to
  * add. What could not be saved comes back, but not into the middle of newer typing: it waits until the box
- * is empty. When the box has left the screen, or is about to because the record it was for is gone, the message holds the text. */
-export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (next: Next<T>) => void, send: (save: (value: T) => CommitOutcome) => void] {
+ * is empty. When the box has left the screen, or is about to because the record it was for is gone, the message holds the text.
+ *
+ * `read` gives what is in the box at this moment, which `value` does not when the page has not drawn it yet. */
+export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (next: Next<T>) => void, send: (save: (value: T) => CommitOutcome) => void, read: () => T] {
   const shared = useContext(UnsentContext);
   const [own] = useState(createUnsent);
   const store = name === null ? own : shared;
@@ -128,7 +130,7 @@ export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (ne
     });
   };
 
-  return [valueOf(box), set, send];
+  return [valueOf(box), set, send, () => valueOf(store.read(key))];
 }
 
 /** `useUnsent` for a box of the page or record that is open. */
