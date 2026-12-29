@@ -7,7 +7,7 @@ import { todayIso } from "../../domain/dates";
 import { flowOf, type FlowBand, type FlowStart } from "../../domain/flow";
 import { FLOW, layoutFlow, shapeOf, type FlowLayout, type PlacedBox } from "../../domain/flowLayout";
 import { companyLabel, isOnItsWay } from "../../domain/notLoaded";
-import { byCompany, byStage, highestRank, jobOf, stageRules, type Job, type StageRules } from "../../domain/stage";
+import { byCompany, byStage, highestRank, jobOf, progressOf, stageRules, type Job, type StageRules } from "../../domain/stage";
 import type { Application, Company, Settings } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
@@ -153,11 +153,17 @@ function usePageMoves(): PageMoves {
 }
 
 /** A job of a box, with all that says where it stands among the others. */
-interface Placed extends Job { isOpen: boolean; got: number; isUnnamed: boolean }
-/** The open jobs, the furthest stage first, and then the closed ones by how far they got. By their companies where that is the same, and
- * those whose company has not come in yet behind the others, as in a table. */
+interface Placed extends Job { part: number; got: number; isUnnamed: boolean }
+const IN_PROGRESS = 0, CLOSED = 1, WAITS = 2;
+const partOf = (app: Application, rules: StageRules): number => {
+  const progress = progressOf(app, rules);
+  return progress === null ? CLOSED : progress === "inProgress" ? IN_PROGRESS : WAITS;
+};
+/** The jobs that are past Applied, the furthest stage first, then the closed ones by how far they got. Below them stand those that still
+ * wait at Applied, of which there are often many with nothing to tell yet, and last the ones not applied to. By their companies where that
+ * is the same, and those whose company has not come in yet behind the others, as in a table. */
 const furthestFirst = (a: Placed, b: Placed): number =>
-  Number(b.isOpen) - Number(a.isOpen) || (a.isOpen ? byStage(a, b) : b.got - a.got) || Number(a.isUnnamed) - Number(b.isUnnamed) || byCompany(a, b);
+  a.part - b.part || (a.part === CLOSED ? b.got - a.got : byStage(a, b)) || Number(a.isUnnamed) - Number(b.isUnnamed) || byCompany(a, b);
 
 /** The jobs of a box, in the order of now. */
 function useJobs(box: PlacedBox): Placed[] {
@@ -167,7 +173,7 @@ function useJobs(box: PlacedBox): Placed[] {
     const rules = stageRules(settings), lists = { companies, fromServer, restoring, gone };
     const placed = (app: Application): Placed => ({
       ...jobOf(app, companies, rules), company: companyLabel(lists, app.companyId), isUnnamed: isOnItsWay(lists, "companies", app.companyId),
-      isOpen: rules.status(app.statusId)?.group === "open", got: highestRank(app, rules),
+      part: partOf(app, rules), got: highestRank(app, rules),
     });
     return box.apps.map(placed).sort(furthestFirst);
   }, [box, companies, fromServer, restoring, gone, settings]);
