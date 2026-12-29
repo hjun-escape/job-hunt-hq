@@ -5,6 +5,9 @@ export const HALF_TYPED = "half-typed";
 
 export const readBox = (box: HTMLInputElement): string => box.value || (box.validity.badInput ? HALF_TYPED : "");
 
+/** What a box holds, to give back to the person. The browser does not tell what was half typed. */
+export const boxText = (held: string): string => (held === HALF_TYPED ? "" : held);
+
 /** What the box holds by now, when the field last heard of `draft`. No event tells of a box that goes
  * from empty to half typed or back, so a field looks again before it acts on an empty one. `begun`: a digit
  * was typed in it since it was empty. */

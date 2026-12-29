@@ -1,9 +1,11 @@
 import type { DbLike } from "../capabilities/types";
 import { defaultProfile, defaultSettings } from "../domain/defaults";
 import { nowIso } from "../domain/ids";
-import { migrateSettings, type Migration } from "../domain/migrate";
-import { COLLECTIONS, type Profile, type Settings } from "../domain/types";
-import { adoptDocument } from "./rowKeys";
+import { sameJson } from "../domain/json";
+import { migrateSettings, versionOf, type Migration } from "../domain/migrate";
+import { COLLECTIONS, type Settings } from "../domain/types";
+import { whole, wholeProfile, wholeSettings } from "../domain/whole";
+import { adoptDocument, forgetRows } from "./rowKeys";
 import type { Store, StoreState } from "./store";
 
 export interface SyncOptions {
@@ -66,21 +68,45 @@ export function retryOnce(attach: (onError: (e: DbError) => void) => Unsubscribe
   return () => current?.();
 }
 
-export function hasSchema(snap: DocumentSnapshot): boolean {
-  return snap.exists && typeof snap.data()?.schemaVersion === "number";
-}
 /** An empty document counts as missing: taking a lease on a missing one may create it. Anything in it is
- * someone's profile, though, whatever else is wrong with it, and must never be replaced by an empty one. */
+ * someone's settings or profile, though, whatever else is wrong with it, and must never be replaced by the defaults. */
 export function hasContent(snap: DocumentSnapshot): boolean {
   return snap.exists && Object.keys(snap.data() ?? {}).length > 0;
 }
 
-/** A profile written by hand or by a tool may lack parts that the pages count on. What it has in place of a
- * list becomes the one entry of that list. */
-export function completeProfile(empty: Profile, stored: object | undefined): Profile {
-  const profile: Record<string, unknown> = { ...empty, ...stored };
-  for (const [name, part] of Object.entries(empty)) if (Array.isArray(part)) profile[name] = [profile[name] ?? []].flat();
-  return profile as unknown as Profile;
+/** A record as this page has saved it, without `body` when it was deleted, and all that stood there before. */
+interface Saved { body?: unknown; replaced: unknown[] }
+
+/** Whether a record from the cache is older than what this page has saved: it stood there before, or its time is an
+ * earlier one. The first does not go by the clock, since the one of another device can be ahead. A later change from a
+ * device whose clock is behind is taken for an older one, and waits until the storage itself answers. A deletion has no
+ * time, so nothing from the cache counts as newer. */
+function isOlder(record: unknown, { body, replaced }: Saved): boolean {
+  const time = (one: unknown) => { const at = (one as { updatedAt?: unknown }).updatedAt; return typeof at === "string" ? Date.parse(at) : NaN; };
+  return !body || replaced.some((one) => sameJson(one, record)) || time(record) < time(body);
+}
+
+/** What this page has sent of each record of a list, the last one at the end. Undefined: a deletion. When it comes in, it is no news,
+ * see `heard` in the store. It is kept until an answer shows it confirmed or the storage refuses it: after that, the same comes from
+ * somebody else. A save that has failed can have landed all the same, and then it counts as news, which costs no more than a reading. */
+function sentWrites() {
+  const sent = new Map<string, unknown[]>();
+  const put = (id: string, all: unknown[]) => { if (all.length > 0) sent.set(id, all); else sent.delete(id); };
+  return {
+    ids: () => [...sent.keys()],
+    add(id: string, body?: unknown): void { put(id, [...(sent.get(id) ?? []), body]); },
+    refused(id: string, body?: unknown): void {
+      const all = sent.get(id) ?? [], at = all.lastIndexOf(body);
+      put(id, all.filter((_, i) => i !== at));
+    },
+    /** An answer shows this confirmed, or the record gone. Says whether that is from this page. What it had sent before that is done
+     * with too: an answer can leave out what stood there for a moment. */
+    confirmed(id: string, body?: unknown): boolean {
+      const all = sent.get(id) ?? [], at = all.map((one) => sameJson(one, body)).lastIndexOf(true);
+      put(id, all.slice(at + 1));
+      return at >= 0;
+    },
+  };
 }
 
 /** Subscribe the store to every collection plus the two singletons; seed defaults once when missing. */
@@ -132,14 +158,18 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
     definitive.set(key, timer(() => { definitive.delete(key); fail({ code: "unavailable", message: "Storage never became definitive." }); }, timeoutMs));
   };
   const settleDefinitive = (key: string) => { definitive.get(key)?.(); definitive.delete(key); };
+  /** What the page then holds of the settings or the profile is what the storage has, or its lack of it. */
+  const settledOnServer = (key: "settings" | "profile", { metadata }: DocumentSnapshot): Partial<StoreState> => {
+    const { settledOnServer: was } = store.getState();
+    return metadata.fromCache || was[key] ? {} : { settledOnServer: { ...was, [key]: true } };
+  };
 
   async function seed(path: string, build: () => Record<string, unknown>): Promise<void> {
     const ref = db.doc(path);
     const lease = await ref.acquire({ holder: `seed-${Math.random().toString(36).slice(2)}`, ttlMs: 5000 });
     if (!lease.acquired) return;
     const snap = await ref.get();
-    const seeded = path === SETTINGS_PATH ? hasSchema(snap) : hasContent(snap);
-    if (!seeded) await ref.set(build());
+    if (!hasContent(snap)) await ref.set(build());
   }
 
   /** Spec §2: a migration runs once, guarded by a lease on settings/main; the loser waits for the winner's write to arrive. */
@@ -148,8 +178,8 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
     const lease = await ref.acquire({ holder: `migrate-${Math.random().toString(36).slice(2)}`, ttlMs: 5000 });
     if (!lease.acquired) return;
     const fresh = await ref.get();
-    const data = fresh.data() as unknown as Settings | undefined;
-    if (!fresh.exists || !data || typeof data.schemaVersion !== "number" || data.schemaVersion >= targetVersion) return;
+    const data = fresh.data() as unknown as Settings;
+    if (!hasContent(fresh) || versionOf(data) >= targetVersion) return;
     await ref.set(migrateSettings(data, opts.migrations) as unknown as Record<string, unknown>);
   }
 
@@ -160,10 +190,10 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           if (stopped) return;
           // A cache-only miss is not proof the document is absent; the definitive snapshot follows on
           // its own -- arm the watchdog instead of seeding.
-          if (!hasSchema(snap)) {
+          if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("settings"); return; }
             settleDefinitive("settings");
-            if (!canEdit) { store.setState({ settings: defaultSettings(opts.homeTz, now()) }); markReady("settings"); return; }
+            if (!canEdit) { store.setState({ settings: defaultSettings(opts.homeTz, now()), ...settledOnServer("settings", snap) }); markReady("settings"); return; }
             void seed(SETTINGS_PATH, () => defaultSettings(opts.homeTz, now()) as unknown as Record<string, unknown>).catch(fail);
             return;
           }
@@ -175,7 +205,10 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           settleDefinitive("settings");
           const raw = snap.data() as unknown as Settings;
           const migrated = migrateSettings(raw, opts.migrations);
-          store.setState({ settings: migrated });
+          // Only on the page, so that somebody who may only look has whole settings too, and looking writes nothing. They stay the
+          // page's own object while nothing in them has changed, since what is worked out by them is kept by that, see `stageRules`.
+          const { settings: mine, heard } = store.getState(), settings = wholeSettings(migrated, defaultSettings(opts.homeTz, now()));
+          store.setState({ settings: sameJson(settings, mine) ? mine : settings, heard: { ...heard, settings: heard.settings + 1 }, ...settledOnServer("settings", snap) });
           // The store already holds the migrated settings; a failed write just means the next page
           // load retries the migration, so report it without flipping the page read-only. A viewer
           // below Editor leaves the writing to the next editor who opens the page.
@@ -194,14 +227,14 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
           if (!hasContent(snap)) {
             if (snap.metadata.fromCache) { armDefinitive("profile"); return; }
             settleDefinitive("profile");
-            if (!canEdit) { store.setState({ profile: defaultProfile(now()) }); markReady("profile"); return; }
+            if (!canEdit) { store.setState({ profile: defaultProfile(now()), ...settledOnServer("profile", snap) }); markReady("profile"); return; }
             void seed(PROFILE_PATH, () => defaultProfile(now()) as unknown as Record<string, unknown>).catch(fail);
             return;
           }
           settleDefinitive("profile");
-          const profile = completeProfile(defaultProfile(now()), snap.data());
+          const profile = wholeProfile(snap.data(), defaultProfile(now()));
           adoptDocument(store.getState().profile, profile);
-          store.setState({ profile });
+          store.setState({ profile, ...settledOnServer("profile", snap) });
           markReady("profile");
         }, onError),
       { isStopped: () => stopped, fail },
@@ -209,16 +242,106 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
   );
 
   for (const name of COLLECTIONS) {
+    /** The list without the writes of this page that are still on their way. */
+    const known: Record<string, unknown> = { ...store.getState()[name] };
+    /** What this page has saved. An answer from the cache can be older than that: whether the storage ever gives one is not
+     * known, and its contract does not rule it out. An entry goes when the storage itself answers with the record confirmed, or
+     * without it, except while the view still leaves it out after a deletion of this page. It goes too when the cache shows the
+     * record confirmed, as it was saved or newer. Like the list above it outlives a subscription that begins again. */
+    const saved = new Map<string, Saved>();
+    /** The records whose deletion is on its way. The view leaves them out before the storage has answered, so an answer
+     * without one of them says nothing about it: it goes from the page, and all that is known of it stays as it was. */
+    const going = new Set<string>();
+    const sent = sentWrites();
+    unsubs.push(store.onWrite((write) => {
+      if (write.list !== name) return;
+      const { id } = write, was = known[id];
+      const hold = (body?: unknown, read: unknown[] = []) => saved.set(id, { body, replaced: [...(saved.get(id)?.replaced ?? []), was, ...read] });
+      if (write.step === "saving") {
+        sent.add(id, write.body);
+      } else if (write.step === "refused") {
+        sent.refused(id, write.body);
+      } else if (write.step === "saved") {
+        if (sameJson(write.body, was)) return; // an answer has shown it confirmed already
+        hold(write.body, write.read);
+        known[id] = write.body;
+      } else if (write.step === "deleting") {
+        sent.add(id);
+        going.add(id);
+      } else if (write.step === "deleted") {
+        going.delete(id);
+        hold();
+        delete known[id];
+      } else {
+        sent.refused(id);
+        going.delete(id);
+        const page: Record<string, unknown> = store.getState()[name];
+        if (was && !page[id]) store.setState({ [name]: { ...page, [id]: was } });
+      }
+    }));
     unsubs.push(
       retryOnce(
-        (onError) =>
-          db.collection(name).onSnapshot((snap) => {
+        (onError) => {
+          /** The records that this subscription has shown confirmed. It can say only of those that they are gone. */
+          let seen = new Set<string>();
+          /** What its last answer has shown of this page unconfirmed: these records, and that these are gone. */
+          let waiting = new Set<string>(), leaving = new Set<string>();
+          return db.collection(name).onSnapshot((snap) => {
             if (stopped) return;
+            const before = store.getState();
+            const page: Record<string, unknown> = before[name];
+            const { fromCache } = snap.metadata;
             const map: Record<string, unknown> = {};
-            for (const d of snap.docs) map[d.id] = d.data();
-            store.setState({ [name]: map } as unknown as Partial<StoreState>);
+            /** The records of which this answer shows what this page has written itself. */
+            const written = new Set<string>();
+            for (const d of snap.docs) {
+              // Whole at once: what this page has saved is so too, and the comparisons go by content. A record in which nothing has
+              // changed stays the page's own object, since what is worked out for a record is kept by that, see `oncePerJob`.
+              const answer = whole(name, d.id, d.data()), mine = page[d.id], body = sameJson(answer, mine) ? mine : answer, own = saved.get(d.id);
+              // What this page has saved or deleted was on its way, and the record is as it was before that: the storage has refused it.
+              const isBack = (waiting.has(d.id) || leaving.has(d.id)) && sameJson(answer, known[d.id]);
+              if (d.metadata.hasPendingWrites || sent.confirmed(d.id, answer) || isBack) written.add(d.id);
+              if (!d.metadata.hasPendingWrites) {
+                if (fromCache && own && body !== mine && isOlder(body, own)) continue;
+                known[d.id] = body;
+                saved.delete(d.id);
+              }
+              map[d.id] = body;
+            }
+            // The cache can be empty or hold only a part, also when a subscription begins again, so a known record that
+            // it leaves out stays, unless this subscription has shown it. A write that was refused was never known.
+            const here = new Set(snap.docs.map((d) => d.id));
+            for (const id of waiting) if (!known[id]) written.add(id); // it was new: refused too, or still on its way
+            // The view can still leave a record out when its deletion was refused already. Until it has the record back, or nothing of this
+            // page is on its way any more, that says as little about it as while the deletion is `going`. So a record that another window
+            // deletes in that time can come back from the browser's own copy, until the storage answers while nothing of this page is on its
+            // way any more: nothing in the answer tells the two cases apart.
+            const stillLeaving = new Set(snap.metadata.hasPendingWrites ? [...leaving, ...going].filter((id) => !here.has(id)) : []);
+            for (const id of new Set([...Object.keys(known), ...saved.keys()])) {
+              if (here.has(id) || going.has(id) || stillLeaving.has(id)) continue;
+              if (!fromCache) saved.delete(id);
+              if ((!fromCache || seen.has(id)) && !saved.has(id)) delete known[id];
+            }
+            seen = new Set(snap.docs.filter((d) => !d.metadata.hasPendingWrites || seen.has(d.id)).map((d) => d.id));
+            const put = fromCache ? { ...known, ...map } : map;
+            for (const id of going) if (!here.has(id)) delete put[id];
+            for (const id of sent.ids()) if (!here.has(id) && sent.confirmed(id)) written.add(id);
+            // The contract does not say whether a write is a change once more when it is confirmed. Where it is none, all that tells of it
+            // is that a record is unconfirmed no more. A deletion that is confirmed changes nothing, and only the answer as a whole says that
+            // something is still on its way. So from a deletion until nothing is, an answer without a change can be the end of one.
+            const changes = snap.docChanges(), unconfirmed = new Set(snap.docs.filter((d) => d.metadata.hasPendingWrites).map((d) => d.id));
+            const isOwn = changes.length > 0 ? changes.every(({ doc }) => written.has(doc.id)) : leaving.size > 0 || [...waiting].some((id) => !unconfirmed.has(id));
+            waiting = unconfirmed;
+            leaving = stillLeaving;
+            const patch: Partial<StoreState> = { [name]: put, ...(isOwn ? {} : { heard: { ...before.heard, [name]: before.heard[name] + 1 } }) };
+            // Cached records are the browser's own copy until every list has answered: nobody can write before
+            // that, nor ever if one fails first. Afterwards the cache also shows what was added on this page.
+            const mark = !fromCache ? "fromServer" : snap.docs.length > 0 && pending.size > 0 ? "fromCopy" : null;
+            if (mark && !before[mark][name]) patch[mark] = { ...before[mark], [name]: true }; // a known list stays known
+            store.setState(patch);
             markReady(name);
-          }, onError),
+          }, onError);
+        },
         { isStopped: () => stopped, fail },
       ),
     );
@@ -230,6 +353,7 @@ export function startSync(db: DbLike, store: Store, opts: SyncOptions): SyncHand
       unsubs.forEach((u) => u());
       for (const cancel of definitive.values()) cancel();
       definitive.clear();
+      forgetRows();
     },
     ready,
   };

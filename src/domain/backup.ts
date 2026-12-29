@@ -4,6 +4,7 @@ import { HIDDEN_LISTS } from "./hidden";
 import { nowIso } from "./ids";
 import { MIGRATIONS, migrateSettings, type Migration } from "./migrate";
 import type { Answer, Application, AssetDoc, CollectionName, Company, Contact, EntityMap, Interview, PickEntry, PickLists, PrepItem, Profile, RecordSets, Settings } from "./types";
+import { wholeProfile, wholeSettings } from "./whole";
 
 const PICK_LIST_NAMES: (keyof PickLists)[] = [
   "statuses", "channels", "countries", "workModes", "employmentTypes", "hiringTracks", "levels",
@@ -32,7 +33,8 @@ export interface Backup {
 }
 export type RestoreMode = "merge" | "replace";
 export type RestoreStep =
-  | { kind: "settings"; settings: Settings }
+  /** With `join`, the lists of these settings are joined with those that the storage holds when the step is written. */
+  | { kind: "settings"; settings: Settings; join: boolean }
   | { kind: "profile"; profile: Profile }
   | { kind: "delete"; collection: CollectionName; id: string }
   | { kind: "write"; collection: CollectionName; doc: EntityMap[CollectionName] };
@@ -111,18 +113,10 @@ const SETTINGS_SCALARS: [field: keyof Settings, check: (v: unknown) => boolean][
   ["priorityWeights", (v) => isObject(v) && ["desire", "fit", "likelihood"].every((k) => typeof v[k] === "number")],
 ];
 
-/** Which pick list each foreign key on a record must resolve against. */
-const PICK_REFS: Partial<Record<CollectionName, [field: string, list: string][]>> = {
-  applications: [["statusId", "statuses"], ["channelId", "channels"], ["countryId", "countries"]],
-  contacts: [["relationshipId", "contactRelationships"]],
-  assets: [["kindId", "assetKinds"]],
-  answers: [["kindId", "answerKinds"]],
-  interviews: [["roundTypeId", "roundTypes"]],
-  prep: [["kindId", "prepKinds"]],
-};
-
-/** Spec §4: accepted when schemaVersion ≤ current, every collection is an array of objects with string ids,
- * and referenced pick-list ids exist in the backup's own settings; otherwise readable problems and no writes. */
+/** Spec §4: accepted when schemaVersion ≤ current and every collection is an array of objects with string ids; otherwise
+ * readable problems and no writes. A record may name an entry that is in no pick list any more, such as a stage that is
+ * gone: a tracker can hold such records and must take its own file back, and every page shows them. A stage may lack its
+ * group or its rank, or hold something else there: `planRestore` reads it as the storage's own are read. */
 export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VERSION): { ok: true; backup: Backup } | { ok: false; problems: string[] } {
   const problems: string[] = [];
   if (!isObject(raw)) return { ok: false, problems: ["The file is not a JSON object."] };
@@ -132,7 +126,6 @@ export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VER
   if (typeof raw.exportedAt !== "string" || !raw.exportedAt) problems.push("exportedAt is missing.");
   if (raw.leftOut !== undefined && !Array.isArray(raw.leftOut)) problems.push("leftOut must be an array.");
   const settings = raw.settings;
-  let listsPresent = false;
   if (!isObject(settings)) {
     problems.push("settings is missing.");
   } else {
@@ -143,7 +136,6 @@ export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VER
     if (!isObject(settings.pickLists)) {
       problems.push("settings.pickLists is missing.");
     } else {
-      listsPresent = true;
       const pickLists = settings.pickLists as Record<string, unknown>;
       for (const name of PICK_LIST_NAMES) {
         const list = pickLists[name];
@@ -151,14 +143,6 @@ export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VER
         list.forEach((entry: unknown, i: number) => {
           if (!isObject(entry) || typeof entry.id !== "string" || !entry.id || typeof entry.label !== "string" || !entry.label) {
             problems.push(`settings.pickLists.${name}[${i}] needs id and label.`);
-            return;
-          }
-          if (name === "statuses") {
-            const stageRank = entry.stageRank;
-            const group = entry.group;
-            if (typeof stageRank !== "number" || (group !== "open" && group !== "won" && group !== "lost")) {
-              problems.push(`settings.pickLists.statuses[${i}] needs group and stageRank.`);
-            }
           }
         });
       }
@@ -171,26 +155,19 @@ export function validateBackup(raw: unknown, currentVersion: number = SCHEMA_VER
     for (const field of PROFILE_ARRAY_FIELDS) if (!Array.isArray(profile[field])) problems.push(`profile.${field} is missing.`);
     for (const field of PROFILE_OBJECT_FIELDS) if (!isObject(profile[field])) problems.push(`profile.${field} is missing.`);
   }
-  const lists = isObject(settings) && isObject(settings.pickLists) ? (settings.pickLists as Record<string, unknown>) : {};
-  const idsOf = (list: string): Set<string> => new Set(Array.isArray(lists[list]) ? (lists[list] as { id?: unknown }[]).map((e) => String(e.id)) : []);
   for (const name of RESTORE_ORDER) {
     const arr = raw[name];
     if (!Array.isArray(arr)) { problems.push(`${name} must be an array.`); continue; }
     arr.forEach((doc, i) => {
       if (!isObject(doc) || typeof doc.id !== "string" || !doc.id) { problems.push(`${name}[${i}] has no string id.`); return; }
-      if (!DOC_ID.test(doc.id)) { problems.push(`${name}[${i}] has an invalid id "${doc.id}" (letters, digits, _ - . ~ : @ + only).`); return; }
-      if (!listsPresent) return;
-      for (const [field, list] of PICK_REFS[name] ?? []) {
-        const v = doc[field];
-        if (typeof v === "string" && v && !idsOf(list).has(v)) problems.push(`${name}[${i}] (${doc.id}) references ${field} "${v}" which is not in the backup's ${list}.`);
-      }
+      if (!DOC_ID.test(doc.id)) problems.push(`${name}[${i}] has an invalid id "${doc.id}" (letters, digits, _ - . ~ : @ + only).`);
     });
   }
   return problems.length ? { ok: false, problems } : { ok: true, backup: raw as unknown as Backup };
 }
 
 /** Backup's entries first, then current entries whose id the backup lacks -- for every pick list. */
-function unionPickLists(backupLists: PickLists, currentLists: PickLists): PickLists {
+export function unionPickLists(backupLists: PickLists, currentLists: PickLists): PickLists {
   const merged: Record<string, PickEntry[]> = {};
   for (const key of Object.keys(backupLists) as (keyof PickLists)[]) {
     const backupList = backupLists[key] as PickEntry[];
@@ -221,7 +198,8 @@ function normalizeDoc(name: CollectionName, doc: EntityMap[CollectionName], now:
 /** Merge upserts every document; replace also deletes current documents the backup does not carry. Settings/profile first.
  * What the backup leaves out stays as it is in both: nothing of it is written, whatever the file holds, and nothing deleted.
  * Merge keeps pick-list entries the backup lacks but current data has; replace keeps the backup's lists as they are, unless
- * the backup leaves something out: what stays may name such an entry.
+ * the backup leaves something out: what stays may name such an entry. The step says so with `join` and holds the backup's own
+ * lists alone: what the page has now can be an old copy, or another window can add an entry before the step is written.
  * Every document, and the backup's own settings/profile, are normalized through their defaults/factory first so a
  * structurally incomplete backup (missing arrays, missing pick lists) still restores instead of bricking the page. */
 export function planRestore(
@@ -243,14 +221,11 @@ export function planRestore(
   }
   normalizedBackupSettings.schemaVersion = schemaVersion;
   normalizedBackupSettings.pickLists = { ...defaultPickLists(), ...backup.settings?.pickLists };
-  const migratedSettings = migrateSettings(normalizedBackupSettings, migrations);
+  const settings = wholeSettings(migrateSettings(normalizedBackupSettings, migrations), defaultSettings(homeTz, now));
   const leftOut = leftOutOf(backup);
-  const settings: Settings = (mode === "merge" || leftOut.length) && current.settings
-    ? { ...migratedSettings, pickLists: unionPickLists(migratedSettings.pickLists, current.settings.pickLists) }
-    : migratedSettings;
-  const profile: Profile = { ...defaultProfile(now), ...backup.profile };
+  const profile = wholeProfile(backup.profile, defaultProfile(now));
   const restored = RESTORE_ORDER.filter((name) => !leftOut.includes(name));
-  const steps: RestoreStep[] = [{ kind: "settings", settings }];
+  const steps: RestoreStep[] = [{ kind: "settings", settings, join: mode === "merge" || leftOut.length > 0 }];
   if (!leftOut.includes("profile")) steps.push({ kind: "profile", profile });
   if (mode === "replace") {
     for (const name of restored) {

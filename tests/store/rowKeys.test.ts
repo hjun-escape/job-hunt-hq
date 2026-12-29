@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { adoptDocument, adoptRows, rowKeys, sendRows, withKeys } from "../../src/store/rowKeys";
+import { adoptDocument, adoptRows, forgetRows, rowKeys, sendRows, withKeys } from "../../src/store/rowKeys";
 
 const row = (name: string, ...cells: string[]) => ({ name, ...Object.fromEntries(cells.map((cell, i) => [`c${i}`, cell])) });
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -99,6 +99,42 @@ describe("a document from storage", () => {
     const elsewhere = { rows: [row("x")] };
     adoptDocument(shown, elsewhere);
     expect(list(elsewhere)).toEqual([second]);
+  });
+
+  /** Saves that this page has sent one after another, each with something else in the first row. */
+  const quickSaves = (cells: string[]) => {
+    const start = { rows: [row("a"), row("")] }, its = list(start);
+    let replaced = start;
+    const saves = cells.map((cell) => {
+      const made = { rows: withKeys([row("a", cell), row("")], its) }, sent = copy(made);
+      sendRows(replaced, made, sent);
+      replaced = sent;
+      return copy(sent);
+    });
+    return { start, its, saves };
+  };
+
+  it("has the same rows in news that is behind what a reading gave", () => {
+    const { start, its, saves } = quickSaves(["11", "12", "13"]), [first, second, third] = saves;
+    adoptDocument(start, third, "read"); // the storage itself has them all by then
+    expect(list(third)).toEqual(its);
+    let shown = third;
+    for (const late of [copy(first), copy(second), copy(third)]) {
+      adoptDocument(shown, late);
+      expect(list(late)).toEqual(its);
+      shown = late;
+    }
+  });
+
+  it("is not taken for one that was sent before the page went", () => {
+    const { start, its, saves } = quickSaves(["21", "22"]);
+    const again = copy(saves[0]);
+    adoptDocument(start, again);
+    expect(list(again)).toEqual(its);
+    forgetRows();
+    const later = copy(saves[1]);
+    adoptDocument(null, later);
+    expect(list(later).filter((key) => its.includes(key))).toEqual([]);
   });
 
   it("may hold anything else besides rows", () => {

@@ -1,12 +1,13 @@
 import { it, expect, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ToastProvider, useToast, type ToastApi } from "../../src/ui/Toast";
 
-function mount(): ToastApi {
+function mount(strict = false): ToastApi & { unmount(): void } {
   let api!: ToastApi;
-  const Page = () => { api = useToast(); return null; };
-  render(<ToastProvider><Page /></ToastProvider>);
-  return api;
+  const Page = () => { api = useToast(); return null; }, page = <ToastProvider><Page /></ToastProvider>;
+  const { unmount } = render(strict ? <StrictMode>{page}</StrictMode> : page);
+  return { ...api, unmount };
 }
 const messages = () => [...document.querySelectorAll(".toast p")].map((p) => p.textContent);
 
@@ -29,4 +30,37 @@ it("a message goes by itself, but one with a text to copy stays until it is dism
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([["", false], [" in strict mode", true]])("leaves no timer behind when the messages go with their page, nor for one that comes after that%s", (_, strict) => {
+  vi.useFakeTimers();
+  const warned = vi.spyOn(console, "error");
+  try {
+    const { show, unmount } = mount(strict);
+    act(() => { show("Saved."); show("Could not save.", "error"); });
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect([messages(), vi.getTimerCount()]).toEqual([["Could not save."], 1]);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => { show("Could not save.", "error"); });
+    expect([vi.getTimerCount(), warned.mock.calls]).toEqual([0, []]);
+  } finally {
+    vi.useRealTimers();
+    warned.mockRestore();
+  }
+});
+
+it("scrolls to a new message, for a window in which they have no room beside each other, and not as an older one goes", () => {
+  const { show } = mount();
+  const list = document.querySelector(".toasts") as HTMLElement;
+  let height = 0;
+  Object.defineProperty(list, "scrollHeight", { get: () => height });
+  for (height of [100, 250]) {
+    act(() => { show(`Not saved at ${height}.`, "error", "ten minutes of typing"); });
+    expect(list.scrollTop).toBe(height);
+  }
+  list.scrollTop = 0; // they go up to the older one, and take it away
+  height = 150;
+  fireEvent.click(screen.getAllByText("Dismiss")[0]);
+  expect([messages(), list.scrollTop]).toEqual([["Not saved at 250."], 0]);
 });

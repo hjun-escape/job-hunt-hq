@@ -1,3 +1,6 @@
+/** What storage can hold. */
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
 /** The names that hold something: storage has no `undefined`, so a name that holds it is missing there. */
 const namesOf = (value: object): string[] => Object.keys(value).filter((name) => (value as Record<string, unknown>)[name] !== undefined);
 

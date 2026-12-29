@@ -1,11 +1,13 @@
 import { useId } from "react";
 import type { PickEntry } from "../domain/types";
+import { namingChoice } from "./useChosen";
+import type { CommitOutcome } from "./useDraft";
 
 interface Props {
   label: string;
   options: PickEntry[];
   value: string[];
-  onChange: (update: (current: string[]) => string[]) => void;
+  onChange: (update: (current: string[]) => string[]) => CommitOutcome;
   disabled?: boolean;
 }
 
@@ -18,7 +20,7 @@ export function MultiPick({ label, options, value, onChange, disabled }: Props) 
    * concurrent write is never duplicated or resurrected by this click. */
   const toggle = (optId: string) => {
     const removing = value.includes(optId);
-    onChange((current) => (removing ? current.filter((v) => v !== optId) : current.includes(optId) ? current : [...current, optId]));
+    void namingChoice(`The choice in ${label}`, () => onChange((current) => (removing ? current.filter((v) => v !== optId) : current.includes(optId) ? current : [...current, optId])));
   };
   return (
     <div className="field">

@@ -7,6 +7,7 @@ import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import type { Profile } from "../../src/domain/types";
 import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
+import { go } from "./go";
 
 // The rows of a profile, in the whole app: storage, saves and the page together.
 
@@ -32,7 +33,6 @@ async function open(rows: Partial<Profile>, atOnce = false) {
     elsewhere: (changed: Partial<Profile>) => act(async () => put("profile/main", { ...(await stored()), ...changed })),
   };
 }
-const go = (hash: string) => act(async () => { window.location.hash = hash; await settle(); });
 /** Found directly: role queries are slow on a page of this size. */
 const field = (label: string) => [...document.querySelectorAll("label")].find((l) => l.textContent === label)?.control as HTMLInputElement | undefined;
 const type = (label: string, value: string) => {
@@ -193,7 +193,18 @@ describe("a row that is not the same any more while someone types in it", () => 
     expect(notices()).toEqual([]);
     await land(false);
     expect((await stored()).phones).toEqual([kr]);
-    expect(notices()).toEqual([lost("11", "Phone numbers 1 Number")]);
+    // The text is there to be copied once, under the rows.
+    expect([notices(), messages()]).toEqual([[lost("11", "Phone numbers 1 Number")], ["That change was rejected as invalid."]]);
+  });
+
+  it("is in the message when the save of the text is refused after the page was left", async () => {
+    const { stored, land } = await open({ phones: [ca, kr] });
+    type("Phone numbers 2 Number", "22");
+    await go("#/prep");
+    await land(false);
+    expect([(await stored()).phones, messages()]).toEqual([[ca, kr], ['That change was rejected as invalid. What you typed in "Phone numbers 2 Number": "22".CopyDismiss']]);
+    await go("#/profile");
+    expect([notices(), shown("Phone numbers")]).toEqual([[], [["CA", "1"], ["KR", "2"]]]);
   });
 
   it("puts the text in the row after all when this page's own save brings the row back", async () => {
@@ -340,7 +351,7 @@ describe("a row that another window has moved, changed or removed, while this pa
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(page.db) }} />);
     await waitFor(() => expect(document.querySelector("h1")?.textContent).toBe("Profile"));
     await put("profile/main", { ...defaultProfile(NOW), phones: theirs, noticePeriod: "Two weeks" });
-    return { hear: () => act(() => page.hear("profile/main")), stored: async () => { const { phones, noticePeriod } = (await db.doc("profile/main").get()).data() as unknown as Profile; return [phones, noticePeriod]; } };
+    return { page, hear: () => act(() => page.hear("profile/main")), stored: async () => { const { phones, noticePeriod } = (await db.doc("profile/main").get()).data() as unknown as Profile; return [phones, noticePeriod]; } };
   }
   const numbers = () => shown("Phone numbers").map((boxes) => boxes.join(" "));
 
@@ -366,8 +377,10 @@ describe("a row that another window has moved, changed or removed, while this pa
     const { stored, hear } = await late([ca, kr], theirs);
     await remove("Phone numbers 1");
     expect([await stored(), messages(), document.body.textContent?.includes("Saved")]).toEqual([[theirs, "Two weeks"], ["This row was changed or removed elsewhere, so nothing was removed."], false]);
-    await hear();
-    expect(numbers()).toEqual(theirs.map(({ label, value }) => `${label} ${value}`));
+    for (let n = 0; n < 2; n++) {
+      expect(numbers()).toEqual(theirs.map(({ label, value }) => `${label} ${value}`));
+      await hear();
+    }
   });
 
   it("goes when Remove is pressed and it has only moved", async () => {
@@ -375,5 +388,18 @@ describe("a row that another window has moved, changed or removed, while this pa
     const { stored } = await late([uk, jp], [fr, jp, uk]);
     await remove("Phone numbers 1");
     expect([await stored(), messages()]).toEqual([[[fr, jp], "Two weeks"], []]);
+  });
+
+  it("is not spoken of when this page has removed it itself, and late news shows it once more", async () => {
+    const { page, stored } = await late([ca, kr], [ca, kr]);
+    const lateNews = () => act(async () => page.copy("profile/main", { ...defaultProfile(NOW), phones: [ca, kr] }));
+    await remove("Phone numbers 1");
+    for (const between of [async () => {}, async () => { await go("#/prep"); await go("#/profile"); }]) {
+      await lateNews();
+      await between();
+      expect(numbers()).toEqual(["CA 1", "KR 2"]);
+      await remove("Phone numbers 1");
+      expect([numbers(), await stored(), messages()]).toEqual([["KR 2"], [[kr], "Two weeks"], []]);
+    }
   });
 });

@@ -1,7 +1,8 @@
 import { DateTime } from "luxon";
 import { followUpDue, type FollowUp } from "./contacts";
-import { compareDates, readDate, todayIso } from "./dates";
-import { bucketFor } from "./interviews";
+import { compareDates, completeDeadline, readDate, todayIso, usableZone } from "./dates";
+import { bucketFor, bySlot, slotOf } from "./interviews";
+import { companyName, progressOf, stageRules } from "./stage";
 import type { Application, Contact, Interview, RecordSets, Settings } from "./types";
 
 export type AgendaKind = "deadline" | "nextAction" | "interview";
@@ -27,9 +28,6 @@ export interface FollowUpFlag {
 function openStatusIds(settings: Settings): Set<string> {
   return new Set(settings.pickLists.statuses.filter((s) => s.group === "open").map((s) => s.id));
 }
-function companyName(records: AgendaRecords, app: Application | undefined): string {
-  return app ? (records.companies[app.companyId]?.name ?? "?") : "?";
-}
 function roundLabel(settings: Settings, id: string): string {
   return settings.pickLists.roundTypes.find((r) => r.id === id)?.label ?? id;
 }
@@ -37,17 +35,18 @@ const byTime = (a: AgendaItem, b: AgendaItem) => compareDates(a.at, b.at);
 
 /** Spec §4: items dated inside [startOfToday, startOfToday + 7 days) in the home zone, one sorted list. */
 export function dueThisWeek(records: AgendaRecords, settings: Settings, now: DateTime = DateTime.utc()): AgendaItem[] {
-  const tz = settings.homeTz;
+  const tz = usableZone(settings.homeTz);
   const start = now.setZone(tz).startOf("day");
-  const end = start.plus({ days: 7 });
+  const end = start.plus({ days: 7 }).startOf("day"); // today can begin at 01:00, where the clocks change at midnight
   const inWindow = (t: DateTime | null | undefined): t is DateTime => !!t && t >= start && t < end;
   const open = openStatusIds(settings);
   const items: AgendaItem[] = [];
   for (const a of Object.values(records.applications)) {
     if (!open.has(a.statusId)) continue;
-    const company = companyName(records, a);
-    if (a.deadline && inWindow(readDate(a.deadline.at))) {
-      items.push({ kind: "deadline", at: a.deadline.at, dateOnly: a.deadline.dateOnly, tz: a.deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline" });
+    const company = companyName(records.companies, a.companyId);
+    const deadline = a.deadline && completeDeadline(a.deadline, tz);
+    if (deadline && inWindow(readDate(deadline.at))) {
+      items.push({ kind: "deadline", at: deadline.at, dateOnly: deadline.dateOnly, tz: deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline" });
     }
     const due = readDate(a.nextActionDue, tz)?.startOf("day");
     if (inWindow(due)) items.push({ kind: "nextAction", at: due.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
@@ -56,28 +55,32 @@ export function dueThisWeek(records: AgendaRecords, settings: Settings, now: Dat
     if (!i.scheduledAt || i.outcome !== "pending") continue;
     const a = records.applications[i.applicationId];
     if (!a) continue;
-    if (!inWindow(readDate(i.scheduledAt.at))) continue;
-    items.push({ kind: "interview", at: i.scheduledAt.at, dateOnly: false, tz: i.scheduledAt.tz, applicationId: i.applicationId, interviewId: i.id, company: companyName(records, a), title: a.title, detail: roundLabel(settings, i.roundTypeId) });
+    const slot = slotOf(i.scheduledAt, tz);
+    if (!inWindow(readDate(slot.at))) continue;
+    items.push({ kind: "interview", at: slot.at, dateOnly: slot.dateOnly, tz: slot.tz, applicationId: i.applicationId, interviewId: i.id, company: companyName(records.companies, a.companyId), title: a.title, detail: roundLabel(settings, i.roundTypeId) });
   }
   return items.sort(byTime);
 }
 
-/** Spec §4: open applications with a next action due before today, or a passed deadline with no appliedAt. */
+/** Spec §4: open applications with a next action due before today, or a passed deadline while `progressOf` says not applied:
+ * a job moved to Applied on the board has no applied date. */
 export function overdue(records: AgendaRecords, settings: Settings, now: DateTime = DateTime.utc()): AgendaItem[] {
-  const tz = settings.homeTz;
+  const tz = usableZone(settings.homeTz);
   const today = now.setZone(tz).startOf("day");
   const open = openStatusIds(settings);
+  const rules = stageRules(settings);
   const items: AgendaItem[] = [];
   for (const a of Object.values(records.applications)) {
     if (!open.has(a.statusId)) continue;
-    const company = companyName(records, a);
+    const company = companyName(records.companies, a.companyId);
     const due = readDate(a.nextActionDue, tz)?.startOf("day");
     if (due && due < today) {
       items.push({ kind: "nextAction", at: due.toUTC().toISO() as string, dateOnly: true, applicationId: a.id, company, title: a.title, detail: `Next action: ${a.nextAction ?? "—"}` });
     }
-    const deadline = readDate(a.deadline?.at);
-    if (a.deadline && deadline && !a.appliedAt && deadline < now) {
-      items.push({ kind: "deadline", at: a.deadline.at, dateOnly: a.deadline.dateOnly, tz: a.deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline passed, not applied" });
+    const deadline = a.deadline && completeDeadline(a.deadline, tz);
+    const end = readDate(deadline?.at);
+    if (deadline && end && end < now && progressOf(a, rules) === "notApplied") {
+      items.push({ kind: "deadline", at: deadline.at, dateOnly: deadline.dateOnly, tz: deadline.tz, applicationId: a.id, company, title: a.title, detail: "Deadline passed, not applied" });
     }
   }
   return items.sort(byTime);
@@ -99,6 +102,6 @@ export function upcomingInterviews(interviews: Interview[], homeTz: string, now:
   const ahead = (i: Interview) => !["past", "unscheduled"].includes(bucketFor(i.scheduledAt, homeTz, now));
   return interviews
     .filter((i) => i.outcome === "pending" && ahead(i) && (!applications || i.applicationId in applications))
-    .sort((a, b) => compareDates(a.scheduledAt?.at, b.scheduledAt?.at))
+    .sort(bySlot(homeTz))
     .slice(0, limit);
 }

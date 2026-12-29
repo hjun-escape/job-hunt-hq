@@ -1,6 +1,7 @@
 import { DateTime } from "luxon";
-import { compareDates, formatForHome, rawAt, readDate, usableZone } from "./dates";
-import type { Interview, ZonedInstant } from "./types";
+import { compareDates, completeDeadline, dayIn, formatForHome, rawAt, readDate, usableZone } from "./dates";
+import { listOf } from "./status";
+import type { Deadline, Interview, ISODate, ZonedInstant } from "./types";
 
 export type Bucket = "today" | "thisWeek" | "nextWeek" | "later" | "unscheduled" | "past";
 export const BUCKET_ORDER: Bucket[] = ["today", "thisWeek", "nextWeek", "later", "unscheduled", "past"];
@@ -8,16 +9,34 @@ export const BUCKET_LABELS: Record<Bucket, string> = {
   today: "Today", thisWeek: "This week", nextWeek: "Next week", later: "Later", unscheduled: "Not scheduled", past: "Past",
 };
 
+/** When a round is, for the lists. The tracker always stores a time, an import can leave it out, or mark the round as a day
+ * alone: it is that whole day in its own zone then, as for a deadline, `dateOnly` is true and `at` is the end of the day.
+ * A time without a zone is one in the zone of the round. */
+export const slotOf = (scheduledAt: (ZonedInstant & { dateOnly?: boolean }) | undefined, homeTz: string): Deadline =>
+  completeDeadline({ ...scheduledAt, dateOnly: !!scheduledAt?.dateOnly } as Deadline, homeTz);
+
+/** The day of a round that is a day alone, in its own zone. Empty for one that has a time, and for what nobody can read. */
+export function dayAloneOf(scheduledAt: ZonedInstant | undefined, homeTz: string): ISODate | "" {
+  const { at, tz, dateOnly } = slotOf(scheduledAt, homeTz);
+  return (dateOnly && dayIn(at, usableZone(tz, homeTz))) || "";
+}
+
+/** Orders rounds by time. One without a time comes at the end of its day. */
+export const bySlot = (homeTz: string) => (a: Interview, b: Interview): number =>
+  compareDates(slotOf(a.scheduledAt, homeTz).at, slotOf(b.scheduledAt, homeTz).at);
+
 /** Buckets by the home-zone calendar: anything before now is past; weeks end on Sunday in the home zone.
+ * A round without a time stands under the day that its line names, until that day is over in its own zone.
  * A time that cannot be read is no time: the round counts as not scheduled. */
 export function bucketFor(scheduledAt: ZonedInstant | undefined, homeTz: string, now: DateTime = DateTime.utc()): Bucket {
   // In a zone that does not exist no time is before or after another, and nothing would ever be past.
   const tz = usableZone(homeTz);
-  const t = readDate(scheduledAt?.at)?.setZone(tz);
-  if (!t) return "unscheduled";
+  const end = readDate(slotOf(scheduledAt, tz).at), day = dayAloneOf(scheduledAt, tz);
+  const t = day ? readDate(day, tz) : end?.setZone(tz);
+  if (!end || !t) return "unscheduled";
   const local = now.setZone(tz);
-  if (t < local) return "past";
-  if (t.hasSame(local, "day")) return "today";
+  if (end < local) return "past";
+  if (t <= local.endOf("day")) return "today";
   const weekEnd = local.endOf("week");
   if (t <= weekEnd) return "thisWeek";
   if (t <= weekEnd.plus({ weeks: 1 })) return "nextWeek";
@@ -27,7 +46,7 @@ export function bucketFor(scheduledAt: ZonedInstant | undefined, homeTz: string,
 export function groupInterviews(interviews: Interview[], homeTz: string, now?: DateTime): Record<Bucket, Interview[]> {
   const groups: Record<Bucket, Interview[]> = { today: [], thisWeek: [], nextWeek: [], later: [], unscheduled: [], past: [] };
   for (const i of interviews) groups[bucketFor(i.scheduledAt, homeTz, now)].push(i);
-  const byTime = (a: Interview, b: Interview) => compareDates(a.scheduledAt?.at, b.scheduledAt?.at);
+  const byTime = bySlot(homeTz);
   for (const b of BUCKET_ORDER) {
     if (b === "past") groups[b].sort((a, c) => byTime(c, a));
     else if (b === "unscheduled") groups[b].sort((a, c) => compareDates(a.createdAt, c.createdAt));
@@ -36,9 +55,12 @@ export function groupInterviews(interviews: Interview[], homeTz: string, now?: D
   return groups;
 }
 
-/** An application's rounds: scheduled ones in time order, then unscheduled by creation. */
-export function roundsFor(applicationId: string, interviews: Interview[]): Interview[] {
-  const time = (i: Interview) => (readDate(i.scheduledAt?.at) ? i.scheduledAt?.at : undefined);
+/** An application's rounds: scheduled ones in time order, one without a time at the end of its day, then unscheduled by creation. */
+export function roundsFor(applicationId: string, interviews: Interview[], homeTz: string): Interview[] {
+  const time = (i: Interview) => {
+    const { at } = slotOf(i.scheduledAt, homeTz);
+    return readDate(at) ? at : undefined;
+  };
   return interviews
     .filter((i) => i.applicationId === applicationId)
     .sort((a, b) => Number(!time(a)) - Number(!time(b)) || compareDates(time(a), time(b)) || compareDates(a.createdAt, b.createdAt));
@@ -48,4 +70,10 @@ export function formatSlot(scheduledAt: ZonedInstant | undefined, homeTz: string
   if (!scheduledAt || !rawAt(scheduledAt)) return "Not scheduled";
   const f = formatForHome(scheduledAt, homeTz);
   return f.source ? `${f.home} · ${f.source} there` : f.home;
+}
+
+/** How much of its checklist is done, "2/5". Empty for a round without one, also where an import left the list out. */
+export function prepDone({ prepChecklist }: Interview): string {
+  const items = listOf(prepChecklist);
+  return items.length ? `${items.filter((c) => c.done).length}/${items.length}` : "";
 }

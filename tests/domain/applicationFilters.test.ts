@@ -49,4 +49,11 @@ describe("filterApplications", () => {
     expect(ids({ tag: "go" })).toEqual(["a", "b"]);
     expect(allTags(sponsored)).toEqual(["go", "remote"]);
   });
+  it("finds a job by its tags, and lists these, whatever is stored in their place", () => {
+    const tags = [undefined, null, "remote", ["go", 5, { lang: "go" }, null, ""]];
+    const odd = tags.map((held, i) => ({ ...apps[0], id: `t${i}`, tags: held as never }));
+    const ids = (f: Partial<AppFilter>) => filterApplications(odd, { ...emptyFilter(), ...f }, ctx).map((a) => a.id);
+    expect(allTags(odd)).toEqual(["{\"lang\":\"go\"}", "5", "go", "remote"]);
+    expect([ids({ tag: "remote" }), ids({ tag: "5" }), ids({ tag: "rem" }), ids({ text: "remote" }), ids({ text: "lang" })]).toEqual([["t2"], ["t3"], [], ["t2"], ["t3"]]);
+  });
 });

@@ -99,29 +99,109 @@ describe("RowsEditor", () => {
     expect(() => onChange.mock.lastCall![0]([kr])).toThrow(NothingSaved);
   });
 
-  it("removes the row whose button was pressed, and says so when that row is not there any more", () => {
-    const onChange = vi.fn();
-    const rows: Row[] = [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
-    render(editor(rows, onChange));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Phone numbers 1" }));
-    const update = onChange.mock.lastCall![0];
-    expect(update([rows[1], rows[0]])).toEqual([rows[1]]);
-    expect(() => update([rows[1]])).toThrow(NothingSaved);
-    expect(() => update([rows[1]])).toThrow("This row was changed or removed elsewhere, so nothing was removed.");
-  });
-
-  it("takes a second press for the same one until the removal is through", async () => {
-    let end = (_: boolean) => {};
-    const onChange = vi.fn(() => new Promise<boolean>((done) => { end = done; }));
-    render(editor([{ label: "CA", value: "1" }, { label: "KR", value: "2" }], onChange));
+  describe("Remove", () => {
+    type Update = (current: Row[]) => Row[];
+    const GONE = "This row was changed or removed elsewhere, so nothing was removed.";
+    const rowsOf = (): Row[] => [{ label: "CA", value: "1" }, { label: "KR", value: "2" }];
     const press = (n: number) => fireEvent.click(screen.getByRole("button", { name: `Remove Phone numbers ${n}` }));
-    press(1); press(1);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    press(2);
-    expect(onChange).toHaveBeenCalledTimes(2);
-    await act(async () => end(false));
-    press(2);
-    expect(onChange).toHaveBeenCalledTimes(3);
+    /** What the page says when this update finds these rows. */
+    const says = (update: Update, now: Row[]): string => {
+      try { update(now); } catch (e) { expect(e).toBeInstanceOf(NothingSaved); return (e as Error).message; }
+      throw new Error("It has changed something.");
+    };
+    /** Saves that end when the test says so. */
+    function slow() {
+      const ends: ((as: boolean) => Promise<void>)[] = [];
+      const onChange = vi.fn((_: Update) => new Promise<boolean>((done) => { ends.push((as) => act(async () => done(as))); }));
+      return { onChange, ends, updates: () => onChange.mock.calls.map(([update]) => update) };
+    }
+
+    it("removes the row whose button was pressed, and says so when that row is not there any more", () => {
+      const onChange = vi.fn(), rows = rowsOf();
+      render(editor(rows, onChange));
+      press(1);
+      const update = onChange.mock.lastCall![0];
+      expect(update([rows[1], rows[0]])).toEqual([rows[1]]);
+      expect(says(update, [rows[1]])).toBe(GONE);
+    });
+
+    it("takes a second press for the same one until the removal is through, also when the page was left in between", async () => {
+      const { onChange, ends } = slow(), rows = rowsOf(), { rerender } = render(editor(rows, onChange));
+      press(1); press(1);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      press(2);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      rerender(<p />);
+      rerender(editor(rows, onChange));
+      press(1); press(2);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      await ends[1](false);
+      press(1); press(2);
+      expect(onChange).toHaveBeenCalledTimes(3);
+    });
+
+    it("says nothing of a row that this page has removed, when late news shows it once more, also after the page was left", async () => {
+      const { onChange, ends, updates } = slow(), rows = rowsOf(), { rerender } = render(editor(rows, onChange));
+      press(1);
+      const left = updates()[0](rows);
+      rerender(editor(left, onChange));
+      await ends[0](true);
+      for (const between of [() => {}, () => rerender(<p />)]) {
+        between();
+        rerender(editor(rows, onChange));
+        press(1);
+        expect(says(updates().at(-1)!, left)).toBe("");
+        await ends.at(-1)!(false);
+        rerender(editor(left, onChange));
+      }
+      // The other one is not gone by this page's doing.
+      press(1);
+      expect(says(updates().at(-1)!, [])).toBe(GONE);
+    });
+
+    it("says so again of a row whose removal here was refused", async () => {
+      const { onChange, ends, updates } = slow(), rows = rowsOf();
+      render(editor(rows, onChange));
+      press(1);
+      await ends[0](false);
+      press(1);
+      expect(says(updates()[1], [rows[1]])).toBe(GONE);
+    });
+
+    it("says nothing of a row whose Add was refused, before and after that, and says so once it was saved", async () => {
+      for (const saved of [false, true]) {
+        const { onChange, ends, updates } = slow(), rows = rowsOf(), { rerender, unmount } = render(editor(rows, onChange));
+        fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+        const more = updates()[0](rows); // the page shows it before it has landed
+        rerender(editor(more, onChange));
+        press(3);
+        expect(says(updates()[1], rows)).toBe("");
+        await ends[0](saved);
+        await ends[1](false);
+        press(3);
+        expect([saved, says(updates()[2], rows)]).toEqual([saved, saved ? GONE : ""]);
+        unmount();
+      }
+    });
+
+    it("still works after a save that failed at once", async () => {
+      const onChange = vi.fn((_: Update): void => { throw new Error("Not loaded yet."); }), rows = rowsOf(), quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stop = (e: ErrorEvent) => e.preventDefault(); // React tells the window of what a click handler throws
+      window.addEventListener("error", stop);
+      try {
+        render(editor(rows, onChange));
+        press(1);
+        await act(async () => {});
+        press(1);
+        expect(onChange).toHaveBeenCalledTimes(2);
+        onChange.mockImplementation(() => {});
+        press(1);
+        expect(onChange.mock.lastCall![0](rows)).toEqual([rows[1]]);
+      } finally {
+        window.removeEventListener("error", stop);
+        quiet.mockRestore();
+      }
+    });
   });
 
   it("saves what is typed in a row when the whole editor leaves the screen", () => {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { shown } from "../../capabilities/ai";
 import { answerUsage } from "../../domain/answers";
+import { companyName, tagsOf } from "../../domain/stage";
 import type { Answer } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
@@ -16,6 +17,7 @@ import { useSaver } from "../../ui/useSaver";
 import { useDraftGuard, useHasDraft } from "../ai/claudeDraft";
 import { DraftPanel } from "../ai/DraftPanel";
 import { useSamplePolicy } from "../ai/useSample";
+import { NOT_ARRIVED } from "../settings/PickListEditor";
 
 const LANGUAGES = [{ id: "en", label: "English" }, { id: "ko", label: "한국어" }, { id: "other", label: "Other" }];
 
@@ -38,6 +40,8 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   // As Claude reads it in "Tailor with Claude". It can come from a form or an import.
   const title = shown(answer.title);
   const used = answerUsage(id, Object.values(state.applications));
+  /** Until then, nobody can say that no application uses this. */
+  const known = state.fromServer.applications;
   const ro = repo.readOnly;
   const pl = settings.pickLists;
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
@@ -48,22 +52,22 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
     if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500); } else toast.show("Could not copy. Select the text and copy it manually.", "error");
   };
   const remove = async () => {
-    if (used.length) return;
+    if (!known || used.length) return;
     const ok = await confirm({ title: `Delete "${title}"?`, message: "This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("answers", id)))) onClose();
   };
   return (
     <Drawer open wide title={title} onClose={onClose}
       closeGuard={guard.mayLeave}
-      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={used.length > 0 || ro} title={used.length ? "Detach it from applications first" : undefined} onClick={() => void remove()}>Delete answer</button></>}>
+      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || used.length > 0 || ro} title={!known && !ro ? NOT_ARRIVED : used.length ? "Detach it from applications first" : undefined} onClick={() => void remove()}>Delete answer</button></>}>
       <div className="grid-2">
-        <SelectField label="Kind" value={answer.kindId} options={pl.answerKinds} onChange={(v) => { if (v) void patch({ kindId: v }); }} allowEmpty={false} disabled={ro} />
+        <SelectField label="Kind" value={answer.kindId} options={pl.answerKinds} onChange={(v) => (v ? patch({ kindId: v }) : false)} allowEmpty={false} disabled={ro} />
         <TextField label="Title" value={answer.title} onCommit={(v) => (v.trim() ? patch({ title: v.trim() }) : false)} disabled={ro} />
         <TextField label="Question it answers" value={answer.question ?? ""} onCommit={(v) => patch({ question: opt(v) })} placeholder="Tell me about a time you…" disabled={ro} />
-        <SelectField label="Language" value={answer.language} options={LANGUAGES} onChange={(v) => { if (v) void patch({ language: v as Answer["language"] }); }} allowEmpty={false} disabled={ro} />
+        <SelectField label="Language" value={answer.language} options={LANGUAGES} onChange={(v) => (v ? patch({ language: v as Answer["language"] }) : false)} allowEmpty={false} disabled={ro} />
       </div>
-      <MultiPick label="Themes" options={pl.answerThemes} value={answer.themeIds} onChange={(fn) => void patch((cur) => ({ themeIds: fn(cur.themeIds) }))} disabled={ro} />
-      <TagInput label="Tags" value={answer.tags} onChange={(fn) => patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
+      <MultiPick label="Themes" options={pl.answerThemes} value={tagsOf(answer.themeIds)} onChange={(fn) => patch((cur) => ({ themeIds: fn(tagsOf(cur.themeIds)) }))} disabled={ro} />
+      <TagInput label="Tags" value={tagsOf(answer.tags)} onChange={(fn) => patch((cur) => ({ tags: fn(tagsOf(cur.tags)) }))} disabled={ro} />
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="row">
           <button type="button" className={preview ? "btn" : "btn primary"} onClick={() => setPreview(false)} aria-pressed={!preview}>Edit</button>
@@ -79,8 +83,8 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
         <TextArea label="Body" rows={14} value={answer.body} onCommit={(v) => patch({ body: v })} placeholder="Markdown works: **bold**, - bullets, [links](https://…)" disabled={ro} />
       )}
       {tailoring || hasDraft ? <DraftPanel sample={sampleCap} answer={answer} onClose={() => setTailoring(false)} guard={guard} /> : null}
-      <h3>Used in {used.length} application{used.length === 1 ? "" : "s"}</h3>
-      {used.length ? <ul>{used.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{state.companies[a.companyId]?.name ?? "?"} · {a.title}</a></li>)}</ul> : <p className="muted">Attach it from an application's Answers tab.</p>}
+      <h3>{known ? `Used in ${used.length} application${used.length === 1 ? "" : "s"}` : "Used in"}</h3>
+      {used.length ? <ul>{used.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{companyName(state.companies, a.companyId)} · {a.title}</a></li>)}</ul> : <p className="muted">{known ? "Attach it from an application's Answers tab." : NOT_ARRIVED}</p>}
     </Drawer>
   );
 }

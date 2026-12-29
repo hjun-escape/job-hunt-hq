@@ -7,6 +7,7 @@ import { Repository } from "../../src/store/repository";
 import { runRestore } from "../../src/store/restore";
 import { createStore } from "../../src/store/store";
 import { startSync } from "../../src/store/sync";
+import { deafDb } from "./deafDb";
 
 const NOW = "2026-09-14T00:00:00.000Z";
 async function boot(wrap?: (db: DB) => DB) {
@@ -72,6 +73,22 @@ describe("runRestore", () => {
     expect((await db.doc(`companies/${oldId}`).get()).exists).toBe(false);
   });
 
+  it.each([["done", undefined], ["stopped by a full storage", "quota_exceeded"], ["stopped by an error", "invalid_argument"]])("says for as long as it runs that the lists are neither the old ones nor the new ones, until it is %s", async (_, code) => {
+    const { repo, store } = await boot((real) => ({
+      ...real,
+      doc: (path: string) => {
+        const ref = real.doc(path);
+        return { ...ref, set: async (body: Record<string, unknown>) => { if (code && path.startsWith("applications/")) throw { code, message: "" }; return ref.set(body); } };
+      },
+    }) as unknown as DB);
+    const said: boolean[] = [store.getState().restoring];
+    const running = runRestore(repo, planRestore(backup(), store.getState(), "merge"), { onProgress: () => said.push(store.getState().restoring) });
+    said.push(store.getState().restoring);
+    const { written } = await running;
+    said.push(store.getState().restoring);
+    expect(said).toEqual([false, true, ...Array<boolean>(written).fill(true), false]);
+  });
+
   it("stops with counts and a message on a non-retryable error instead of throwing", async () => {
     const { repo } = await boot((real) => ({
       ...real,
@@ -83,5 +100,57 @@ describe("runRestore", () => {
     const r = await runRestore(repo, planRestore(backup(), { applications: {}, companies: {}, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} }, "merge"), { wait: async () => {} });
     expect(r).toMatchObject({ written: 3, stopped: "error", total: 4 });
     expect(r.error).toMatch(/invalid/i);
+  });
+});
+
+describe("the settings of a restore", () => {
+  const PATH = "settings/main", MEET = { id: "meetup", label: "Meetup" }, FAIR = { id: "job-fair", label: "Job fair" }, NEWS = { id: "newsletter", label: "Newsletter" };
+  const having = (...more: { id: string; label: string }[]) => { const settings = defaultSettings("America/Toronto", NOW); settings.pickLists.channels.push(...more); return settings; };
+  const USUAL = having().pickLists.channels.map(({ id }) => id);
+
+  /** The page shows the old copy of its browser with Meetup, which is gone from the storage. That one holds Job fair, which
+   * the page has not heard of. */
+  async function late() {
+    const real = createFakeDb();
+    await real.doc(PATH).set({ ...having(FAIR), theme: "dark" } as unknown as Record<string, unknown>);
+    const a = deafDb(real, [PATH]), store = createStore();
+    a.copy(PATH, having(MEET));
+    await startSync(a.db, store, { homeTz: "America/Toronto", now: () => NOW }).ready;
+    const file = { ...backup(), settings: { ...having(NEWS), followUpCadenceDays: 21 } };
+    const stored = () => real._dump()[PATH] as unknown as ReturnType<typeof having>;
+    return { real, a, store, repo: new Repository(a.db, store, () => NOW), file, stored, channels: () => stored().pickLists.channels.map(({ id }) => id) };
+  }
+
+  it.each<[string, "merge" | "replace", string[] | undefined]>([["a merge", "merge", undefined], ["a replacing file that leaves something out", "replace", ["contacts"]]])("join the lists of %s with those that the storage holds as they are written", async (_, mode, leftOut) => {
+    const { real, store, repo, file, stored, channels } = await late();
+    const steps = planRestore({ ...file, leftOut }, store.getState(), mode, { now: NOW });
+    // Another window adds an entry between the question and the write.
+    await real.doc(PATH).set({ ...stored(), pickLists: { ...stored().pickLists, levels: [{ id: "trainee", label: "Trainee" }] } } as unknown as Record<string, unknown>);
+    expect(await runRestore(repo, steps)).toMatchObject({ written: steps.length, total: steps.length });
+    expect(channels()).toEqual([...USUAL, "newsletter", "job-fair"]);
+    expect(stored().pickLists.levels.at(-1)).toEqual({ id: "trainee", label: "Trainee" });
+    expect([stored().followUpCadenceDays, store.getState().settings]).toEqual([21, stored()]);
+  });
+
+  it("are those of a replacing file with everything, as it has them, and nothing is read for them", async () => {
+    const { a, store, repo, file, stored } = await late();
+    await runRestore(repo, planRestore(file, store.getState(), "replace", { now: NOW }));
+    expect([stored(), a.asked.filter((what) => what.endsWith(PATH))]).toEqual([file.settings, [`set ${PATH}`]]);
+  });
+
+  it("wait and are tried again when their read is one too many, like every write", async () => {
+    const { a, store, repo, file, channels } = await late(), wait = vi.fn(async () => {});
+    a.fail("resource_exhausted", "resource_exhausted");
+    const steps = planRestore(file, store.getState(), "merge", { now: NOW });
+    expect(await runRestore(repo, steps, { wait })).toEqual({ written: steps.length, deleted: 0, total: steps.length });
+    expect([wait.mock.calls, channels()]).toEqual([[[500], [1000]], [...USUAL, "newsletter", "job-fair"]]);
+  });
+
+  it("stop the restore before anything is written when they cannot be read", async () => {
+    const { real, a, store, repo, file } = await late(), before = real._dump(), wait = vi.fn(async () => {});
+    a.fail("cache");
+    const steps = planRestore(file, store.getState(), "merge", { now: NOW });
+    expect(await runRestore(repo, steps, { wait })).toEqual({ written: 0, deleted: 0, total: steps.length, stopped: "error", error: "The settings could not be read just now, so nothing was changed. Try again." });
+    expect([real._dump(), wait.mock.calls]).toEqual([before, []]);
   });
 });

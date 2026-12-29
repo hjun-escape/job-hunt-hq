@@ -45,13 +45,15 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); }
 .btn.ghost { border-color: transparent; background: transparent; }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
 .field-label { font-size: 12px; color: var(--text-muted); }
 .field-hint { font-size: 12px; color: var(--text-muted); }
 /* Stands in the margin under its field and takes no room: its height and margins make up for each other and the gap,
    and a width of 0 widens no column. */
 .field-note { width: 0; min-width: 100%; height: 16px; margin: -3px 0 -17px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A single row at the end of a section has room for two lines: the margin of its fields and the padding of the section. */
+@media (min-width: 721px) { .last-row .field-note { height: 28px; margin-bottom: -29px; line-height: 14px; white-space: normal; } }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 16px; }
 .muted { color: var(--text-muted); }
@@ -90,6 +92,11 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 /* drawer & modal */
 .drawer-backdrop, .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 30; display: flex; justify-content: flex-end; }
 .modal-backdrop { align-items: center; justify-content: center; z-index: 60; }
+/* What the extra step of a question says stands above the backdrop, at the top. The box is in the middle. Its buttons begin
+   at about the middle of the window, and a little above it where each needs a line of its own, so messages that end at 38%
+   cover none of them. The newest is always whole. */
+.modal-backdrop.with-step ~ .toasts { top: 8px; right: 0; bottom: auto; left: 0; width: fit-content; max-width: calc(100% - 16px); max-height: 38%; margin: 0 auto; justify-content: flex-end; z-index: 70; }
+.modal-backdrop.with-step ~ .toasts p { max-height: 20vh; }
 .drawer { width: min(640px, 100%); height: 100%; background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; box-shadow: var(--shadow); }
 .drawer.wide { width: min(880px, 100%); }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -97,8 +104,8 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 .drawer-body { padding: 16px; overflow-y: auto; flex: 1; }
 .drawer-foot { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--surface); display: flex; gap: 8px; justify-content: space-between; align-items: center; }
 .drawer:focus { outline: none; }
-.modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: min(440px, 92vw); box-shadow: var(--shadow); }
-.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: min(440px, 92vw); max-height: calc(100% - 16px); overflow-y: auto; box-shadow: var(--shadow); }
+.modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 .save-indicator { font-size: 12px; color: var(--text-muted); min-width: 80px; }
 .save-failed { color: var(--danger); }
 .save-saved { color: var(--ok); }
@@ -174,7 +181,12 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
   .main { padding: 14px; padding-bottom: 72px; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .drawer-backdrop { z-index: 45; }
-  .toasts { bottom: 72px; } /* one that stays must not cover the nav */
+  /* One that stays must not cover the nav, and several not the page: they scroll, by a finger on any of them. What shows
+     between and beside them can be pressed. Above a question they are as in any other window. */
+  .toasts { bottom: 72px; max-height: 38%; overflow-y: auto; pointer-events: none; }
+  .toast { pointer-events: auto; }
+  .toast p { max-height: 20vh; }
+  .modal-backdrop.with-step ~ .toasts { overflow-y: visible; }
   .zoned-row + .field-hint { min-height: 2.9em; } /* a time in two zones takes two lines */
   .drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .slot { grid-template-columns: 1fr; }

@@ -1,47 +1,73 @@
+import { appliedOn } from "../../domain/appliedOn";
 import { assetsOfKind } from "../../domain/assets";
-import { formatDay } from "../../domain/dates";
+import { dayOf, formatDay, rawDate, shortDay, todayIso, usableZone } from "../../domain/dates";
 import { withHidden } from "../../domain/hidden";
-import { formatNormalizedRange } from "../../domain/money";
-import type { Application, Comp, PickEntry, Rating } from "../../domain/types";
+import { formatNormalizedRange, rateOf } from "../../domain/money";
+import { isRow } from "../../domain/profile";
+import { companyName, movesOf, nameOf, noteInPlace, tagsOf, textOf } from "../../domain/stage";
+import type { Application, Comp, PickEntry, Rating, Settings } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
 import { DateField, NumberField, RatingField, SelectField, TagInput, TextField, TriStateField, UrlField } from "../../ui/fields";
 import { RequirementsPanel } from "../ai/RequirementsPanel";
-import type { AppPatch } from "./ApplicationDetail";
+import type { PatchApp } from "./ApplicationDetail";
 import { DeadlineField } from "./DeadlineField";
 import { JobDescriptionBox } from "./JobDescriptionBox";
 
 const PERIODS = [{ id: "year", label: "per year" }, { id: "month", label: "per month" }, { id: "hour", label: "per hour" }];
 
-export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPatch) => Promise<boolean> }) {
+/** What counts as the day of applying when the box for it does not say. Nothing for a job that was never applied to. */
+function dayWithoutDate(app: Application, settings: Settings): string | undefined {
+  const applied = dayOf(app.appliedAt, settings.homeTz) ? null : appliedOn(app, settings);
+  if (!applied) return undefined;
+  if ("unknown" in applied) return "Counts as applied. The day is not known.";
+  // Where no move gives the day, it is the one the job was added on.
+  const byMove = movesOf(app).some(({ at }) => dayOf(at, settings.homeTz) === applied.day);
+  return `${applied.about ? "Applied around" : "Counts as applied on"} ${shortDay(applied.day, todayIso(usableZone(settings.homeTz)))}, ${byMove ? "from the activity" : "the day this job was added"}.`;
+}
+
+export function OverviewTab({ app, patch }: { app: Application; patch: PatchApp }) {
   const state = useAppState();
   const settings = useSettings();
   const { repo, caps } = useApp();
   const sampleCap = useCapability(caps.sample);
   const ro = repo.readOnly;
   const pl = settings.pickLists;
-  const companies = Object.values(state.companies).map((c) => ({ id: c.id, label: c.name }));
+  const companies = Object.values(state.companies).map((c) => ({ id: c.id, label: nameOf(c) }));
   const allAssets = Object.values(state.assets);
-  const resumeOptions = assetsOfKind(allAssets, ["resume", "cv"]).map((a) => ({ id: a.id, label: `${a.name} (${a.version})` }));
-  const coverOptions = assetsOfKind(allAssets, ["cover-letter"]).map((a) => ({ id: a.id, label: `${a.name} (${a.version})` }));
+  const resumeOptions = assetsOfKind(allAssets, ["resume", "cv"]).map((a) => ({ id: a.id, label: `${nameOf(a)} (${a.version})` }));
+  const coverOptions = assetsOfKind(allAssets, ["cover-letter"]).map((a) => ({ id: a.id, label: `${nameOf(a)} (${a.version})` }));
   const contactOptions = Object.values(state.contacts)
     .sort((a, b) => Number(b.companyId === app.companyId) - Number(a.companyId === app.companyId) || a.name.localeCompare(b.name))
-    .map((c) => ({ id: c.id, label: c.companyId && c.companyId !== app.companyId ? `${c.name} (${state.companies[c.companyId]?.name ?? "?"})` : c.name }));
+    .map((c) => ({ id: c.id, label: c.companyId && c.companyId !== app.companyId ? `${nameOf(c)} (${companyName(state.companies, c.companyId)})` : nameOf(c) }));
   const orHidden = (options: PickEntry[], id: string | undefined) => withHidden(options, [id], state.canEdit);
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   const defaultComp = (): Comp => ({ currency: settings.displayCurrency, period: "year" });
-  const comp: Comp = app.comp ?? defaultComp();
-  const setComp = (p: Partial<Comp>) => patch((cur) => ({ comp: { ...(cur.comp ?? defaultComp()), ...p } }));
+  /** The pay of a job. What an import wrote in its place is its note. */
+  const compOf = ({ comp }: Application): Comp => (isRow(comp) ? comp : { ...defaultComp(), note: opt(noteInPlace(comp)) });
+  const comp = compOf(app);
+  const setComp = (p: Partial<Comp>) => patch((cur) => ({ comp: { ...compOf(cur), ...p } }));
+  // Without its date, a job that still counts as applied to is one whose day of applying nobody knows, unless its moves
+  // give an exact day.
+  const setApplied = (date?: string) => patch((cur) => {
+    const byMoves = date ? null : appliedOn({ ...cur, appliedAt: undefined }, settings);
+    const exact = byMoves !== null && "day" in byMoves && !byMoves.about;
+    return { appliedAt: date, appliedDayUnknown: byMoves && !exact ? true : undefined };
+  }, { replace: ["appliedDayUnknown"] });
   const closed = pl.statuses.find((s) => s.id === app.statusId)?.group !== "open";
   const hasAmounts = comp.min != null || comp.max != null;
   const normalized = formatNormalizedRange(comp, settings);
+  // With a rate, what is missing is an amount that is a number.
+  const hasRate = rateOf(comp.currency, settings) !== undefined;
+  const noRange = !hasAmounts || hasRate ? "—" : !textOf(comp.currency) ? "No currency yet"
+    : ro ? `No rate for ${rawDate(comp.currency)}` : `Set a rate for ${rawDate(comp.currency)} in Settings`;
 
   return (
     <div>
       <div className="section">
         <h3>Role</h3>
         <div className="grid-2">
-          <SelectField label="Company" value={app.companyId} options={companies} onChange={(v) => { if (v) patch({ companyId: v }); }} allowEmpty={false} disabled={ro} />
+          <SelectField label="Company" value={app.companyId} options={companies} onChange={(v) => (v ? patch({ companyId: v }) : false)} allowEmpty={false} disabled={ro} />
           <TextField label="Title" value={app.title} onCommit={(v) => (v.trim() ? patch({ title: v.trim() }) : false)} disabled={ro} />
           <TextField label="Req ID" value={app.reqId ?? ""} onCommit={(v) => patch({ reqId: opt(v) })} disabled={ro} />
           <UrlField label="Posting URL" value={app.url ?? ""} onCommit={(v) => patch({ url: opt(v) })} disabled={ro} />
@@ -57,9 +83,9 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
       <div className="section">
         <h3>Where and how</h3>
         <div className="grid-2">
-          <SelectField label="Country" value={app.countryId} options={pl.countries} onChange={(v) => { if (v) patch({ countryId: v }); }} allowEmpty={false} disabled={ro} />
+          <SelectField label="Country" value={app.countryId} options={pl.countries} onChange={(v) => (v ? patch({ countryId: v }) : false)} allowEmpty={false} disabled={ro} />
           <TextField label="City" value={app.city ?? ""} onCommit={(v) => patch({ city: opt(v) })} disabled={ro} />
-          <SelectField label="Channel" value={app.channelId} options={pl.channels} onChange={(v) => { if (v) patch({ channelId: v }); }} allowEmpty={false} disabled={ro} />
+          <SelectField label="Channel" value={app.channelId} options={pl.channels} onChange={(v) => (v ? patch({ channelId: v }) : false)} allowEmpty={false} disabled={ro} />
           <TextField label="Source note" value={app.sourceNote ?? ""} onCommit={(v) => patch({ sourceNote: opt(v) })} placeholder="Who referred, which recruiter, which posting" disabled={ro} />
         </div>
       </div>
@@ -78,8 +104,8 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
       <div className="section">
         <h3>Timeline</h3>
         <DeadlineField value={app.deadline} homeTz={settings.homeTz} onCommit={(d) => patch({ deadline: d })} disabled={ro} />
-        <div className="grid-3">
-          <DateField label="Applied on" value={app.appliedAt ?? ""} onCommit={(v) => patch({ appliedAt: opt(v) })} disabled={ro} />
+        <div className="grid-3 last-row">
+          <DateField label="Applied on" value={app.appliedAt ?? ""} onCommit={(v) => setApplied(opt(v))} note={dayWithoutDate(app, settings)} disabled={ro} />
           <TextField label="Next action" value={app.nextAction ?? ""} onCommit={(v) => patch({ nextAction: opt(v) })} placeholder="Follow up with recruiter" disabled={ro} />
           <DateField label="Next action due" value={app.nextActionDue ?? ""} onCommit={(v) => patch({ nextActionDue: opt(v) })} disabled={ro} />
         </div>
@@ -99,12 +125,12 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
         <div className="grid-3">
           <NumberField label="Min" value={comp.min ?? null} onCommit={(v) => setComp({ min: v ?? undefined })} disabled={ro} />
           <NumberField label="Max" value={comp.max ?? null} onCommit={(v) => setComp({ max: v ?? undefined })} disabled={ro} />
-          <TextField label="Currency" value={comp.currency} onCommit={(v) => setComp({ currency: v.trim().toUpperCase() || settings.displayCurrency })} disabled={ro} />
-          <SelectField label="Period" value={comp.period} options={PERIODS} onChange={(v) => { if (v) setComp({ period: v as Comp["period"] }); }} allowEmpty={false} disabled={ro} />
-          <TextField label="Comp note" value={comp.note ?? ""} onCommit={(v) => setComp({ note: opt(v) })} disabled={ro} />
+          <TextField label="Currency" value={rawDate(comp.currency)} onCommit={(v) => setComp({ currency: v.trim().toUpperCase() || settings.displayCurrency })} disabled={ro} />
+          <SelectField label="Period" value={comp.period} options={PERIODS} onChange={(v) => (v ? setComp({ period: v as Comp["period"] }) : false)} allowEmpty={false} disabled={ro} />
+          <TextField label="Comp note" value={rawDate(comp.note)} onCommit={(v) => setComp({ note: opt(v) })} disabled={ro} />
           <div className="field">
             <span className="field-label">In {settings.displayCurrency}</span>
-            <span>{normalized ?? (comp.currency !== settings.displayCurrency && hasAmounts ? <span className="muted">{ro ? `No rate for ${comp.currency}` : `Set a rate for ${comp.currency} in Settings`}</span> : <span className="muted">—</span>)}</span>
+            <span>{normalized ?? <span className="muted">{noRange}</span>}</span>
           </div>
         </div>
       </div>
@@ -121,13 +147,13 @@ export function OverviewTab({ app, patch }: { app: Application; patch: (p: AppPa
         <div className="section">
           <h3>Closed</h3>
           <SelectField label="Closed reason" value={app.closedReasonId ?? ""} options={pl.closedReasons} onChange={(v) => patch({ closedReasonId: opt(v) })} disabled={ro} />
-          <p className="muted">Closed on {formatDay(app.closedAt)}</p>
+          <p className="muted">Closed on {dayOf(app.closedAt, settings.homeTz) ?? formatDay(app.closedAt)}</p>
         </div>
       ) : null}
 
       <div className="section">
         <h3>Tags and job description</h3>
-        <TagInput label="Tags" value={app.tags} onChange={(fn) => patch((cur) => ({ tags: fn(cur.tags) }))} disabled={ro} />
+        <TagInput label="Tags" value={tagsOf(app.tags)} onChange={(fn) => patch((cur) => ({ tags: fn(tagsOf(cur.tags)) }))} disabled={ro} />
         <JobDescriptionBox value={app.jobDescription} onCommit={(v) => patch({ jobDescription: v })} disabled={ro}>
           {(inBox) => <RequirementsPanel app={{ ...app, jobDescription: inBox }} patch={patch} sample={sampleCap} disabled={ro} />}
         </JobDescriptionBox>

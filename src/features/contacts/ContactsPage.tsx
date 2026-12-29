@@ -2,7 +2,8 @@ import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { followUpDue } from "../../domain/contacts";
-import { rawDate, todayIso } from "../../domain/dates";
+import { rawDate, sortDate, todayIso } from "../../domain/dates";
+import { companyName, nameOf, textOf } from "../../domain/stage";
 import type { Contact } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
@@ -40,11 +41,11 @@ export function ContactsPage({ parts }: PageProps) {
     return true;
   });
   const columns: Column<Contact>[] = [
-    { key: "name", header: "Name", render: (c) => <strong>{c.name}</strong>, sortValue: (c) => c.name },
+    { key: "name", header: "Name", render: (c) => <strong>{nameOf(c)}</strong>, sortValue: (c) => textOf(c.name) },
     { key: "rel", header: "Relationship", render: (c) => <PickChip list={settings.pickLists.contactRelationships} id={c.relationshipId} />, sortValue: (c) => c.relationshipId },
-    { key: "company", header: "Company", render: (c) => (c.companyId ? state.companies[c.companyId]?.name ?? "?" : <span className="muted">—</span>), sortValue: (c) => (c.companyId ? state.companies[c.companyId]?.name ?? null : null) },
+    { key: "company", header: "Company", render: (c) => (c.companyId ? companyName(state.companies, c.companyId) : <span className="muted">—</span>), sortValue: (c) => (c.companyId ? textOf(state.companies[c.companyId]?.name) : null) },
     { key: "referral", header: "Referral", render: (c) => { const r = referralEntry(c.referral?.status); return r.id === "not_asked" ? <span className="muted">{r.label}</span> : <Chip color={r.color}>{r.label}</Chip>; }, sortValue: (c) => referralRank(c.referral?.status) },
-    { key: "last", header: "Last contacted", render: (c) => rawDate(c.lastContactedAt) || <span className="muted">never</span>, sortValue: (c) => c.lastContactedAt ?? null },
+    { key: "last", header: "Last contacted", render: (c) => rawDate(c.lastContactedAt) || <span className="muted">never</span>, sortValue: (c) => sortDate(c.lastContactedAt) },
     { key: "due", header: "Follow-up", render: (c) => { const f = flag(c); return f.due ? <Chip color="amber" title={f.reason}>Follow up</Chip> : <span className="muted">—</span>; }, sortValue: (c) => (flag(c).due ? 0 : 1) },
     { key: "email", header: "Email", render: (c) => c.email ?? <span className="muted">—</span>, sortValue: (c) => c.email ?? null },
   ];

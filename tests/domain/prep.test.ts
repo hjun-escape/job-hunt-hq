@@ -20,7 +20,16 @@ describe("prep domain", () => {
   it("lists unique patterns sorted", () => {
     expect(allPatterns(items)).toEqual(["distributed", "hash map", "linked list"]);
   });
+  it("finds an item by its patterns and company tags, and lists the patterns, whatever is stored in their place", () => {
+    const odd = [undefined, null, "BFS", ["hash map", 5, null, ""]].map((held, i) => ({ ...items[2], id: `t${i}`, patterns: held as never, companyTags: held as never }));
+    const ids = (part: Partial<typeof f>) => filterPrep(odd, { ...f, ...part }).map((p) => p.id);
+    expect(allPatterns(odd)).toEqual(["5", "BFS", "hash map"]);
+    expect([ids({ pattern: "BFS" }), ids({ pattern: "5" }), ids({ pattern: "B" }), ids({ text: "bfs" }), ids({ text: "hash" })]).toEqual([["t2"], ["t3"], [], ["t2"], ["t3"]]);
+  });
   it("logs an attempt", () => {
     expect(logAttempt(items[0], "2026-09-13")).toEqual({ attempts: 1, lastAttemptedAt: "2026-09-13" });
+  });
+  it.each([undefined, null, "often", {}, []])("counts from 0 when %j is stored for the attempts", (attempts) => {
+    expect(logAttempt({ ...items[0], attempts: attempts as never }, "2026-09-13").attempts).toBe(1);
   });
 });

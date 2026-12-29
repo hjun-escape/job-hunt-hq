@@ -28,6 +28,14 @@ describe("src/styles/app.css mobile drawer overrides", () => {
     expect(tail).toContain(".drawer-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }");
   });
 
+  it("keeps several messages to the lower part of the window, where they scroll, and takes no press between them", () => {
+    const rule = (of: string) => tail.split("\n").find((line) => line.startsWith(`  ${of} {`)) ?? "";
+    expect(["max-height: 38%", "overflow-y: auto", "pointer-events: none"].filter((one) => !rule(".toasts").includes(one))).toEqual([]);
+    expect([rule(".toast"), rule(".toast p")]).toEqual(["  .toast { pointer-events: auto; }", "  .toast p { max-height: 20vh; }"]);
+    // Above a question they hang from the top and run out over it, so that the newest is whole.
+    expect(rule(".modal-backdrop.with-step ~ .toasts")).toContain("overflow-y: visible");
+  });
+
   it("stretches the search form across the top bar on small screens", () => {
     const tail = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
     expect(tail).toContain(".topbar form { flex: 1; }");

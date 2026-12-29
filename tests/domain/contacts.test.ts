@@ -20,6 +20,11 @@ describe("contactLinks / isContactReferenced", () => {
     expect(isContactReferenced("ct_2", apps, interviews)).toBe(true);
     expect(isContactReferenced("ct_9", apps, interviews)).toBe(false);
   });
+
+  it("reads a round without the list of its interviewers as one with nobody, and a bare id as the only one in it", () => {
+    const rounds = [undefined, null, "ct_3", ["ct_1", 5]].map((interviewerContactIds, i) => ({ ...interviews[0], id: `iv_${i}`, interviewerContactIds: interviewerContactIds as string[] }));
+    expect(["ct_1", "ct_3", "ct_", "ct_9"].map((id) => contactLinks(id, [], rounds).asInterviewer.map((i) => i.id))).toEqual([["iv_3"], ["iv_2"], [], []]);
+  });
 });
 
 describe("followUpDue", () => {

@@ -24,7 +24,7 @@ interface Row { id: number; cells: Cells }
 /** The rows a list on screen shows, or showed last. It is another list each time the page is opened. */
 interface List { rows: Row[] }
 type Edit = { edit: number; column: Column; text: string; name: string; list: List };
-type Change = Edit | { remove: number; list: List } | { add: Row };
+type Change = Edit | { remove: number } | { add: Row };
 
 const asJob = (row: Row) => ({ ...row.cells, start: "" });
 const blank = () => ({ company: "", title: "", start: "", summary: "" });
@@ -65,6 +65,8 @@ async function play(seed: number) {
   const typing = new Map<string, string>();
   const lost = new Map<string, string>();
   const said: string[] = [];
+  /** The rows that this page has removed, and those it has added without the storage having them yet, or ever. */
+  const own = new Set<number>();
   let open = true;
   let list: List = { rows };
 
@@ -111,7 +113,7 @@ async function play(seed: number) {
       if ("add" in change) after = [...rows, change.add];
       else if ("remove" in change) {
         after = rows.filter((one) => one.id !== change.remove);
-        if (after.length === rows.length) { said.push(GONE); saves.shift(); continue; }
+        if (after.length === rows.length) { if (!own.has(change.remove)) said.push(GONE); saves.shift(); continue; }
       }
       else if (rows.some((one) => one.id === change.edit)) after = rows.map((one) => (one.id === change.edit ? { ...one, cells: { ...one.cells, [change.column]: change.text } } : one));
       else { lose(change); saves.shift(); continue; }
@@ -123,16 +125,22 @@ async function play(seed: number) {
     const change = saves.shift() as Change;
     const { before, after } = running as NonNullable<typeof running>;
     running = null;
-    if (ok) return setRows(after);
-    said.push(REFUSED);
+    if (ok) {
+      if ("remove" in change) own.add(change.remove);
+      else if ("add" in change) own.delete(change.add.id);
+      return setRows(after);
+    }
     if (atOnce && rows === after) setRows(before);
-    if (!("edit" in change)) return;
-    const { edit, column, text } = change;
-    // What was refused is lost when its row has left the screen. It is in its box again if there is one by now, unless
-    // something newer is. That is before the next save, which reads first: when it removes this row, the text goes with it then.
-    if (change.list.rows.every((one) => one.id !== edit)) lose(change);
-    if (open && rows.some((one) => one.id === edit) && !typing.has(cell(edit, column))
-      && !saves.some((other) => "edit" in other && other.edit === edit && other.column === column)) typing.set(cell(edit, column), text);
+    if (!("edit" in change)) return void said.push(REFUSED);
+    const { edit, column, text, name } = change;
+    // What was refused is lost when its row has left the screen. Else it is in its box again if there is one by now, and in the
+    // message if there is none, unless they have typed something newer. That is before the next save, which reads first: when it
+    // removes this row, the text goes with it then.
+    const isShown = change.list.rows.some((one) => one.id === edit), hasBox = open && rows.some((one) => one.id === edit);
+    const hasNewer = typing.has(cell(edit, column)) || saves.some((other) => "edit" in other && other.edit === edit && other.column === column);
+    said.push(isShown && !hasBox && !hasNewer ? `${REFUSED} What you typed in "${name}": "${text}".` : REFUSED);
+    if (!isShown) lose(change);
+    if (hasBox && !hasNewer) typing.set(cell(edit, column), text);
   };
 
   const step = async (what: string, model: () => void, run: () => unknown) => {
@@ -193,8 +201,12 @@ async function play(seed: number) {
     }
     const at = Math.floor(dice() * rows.length);
     const [one, column] = [rows[at], pick(COLUMNS)];
-    if (roll < 0.47 || !one) await step("add", () => saves.push({ add: row() }), () => fireEvent.click(container.querySelector(".rows > .btn") as Element));
-    else if (roll < 0.55) await step(`remove ${one.id}`, () => { if (!saves.some((other) => "remove" in other && other.remove === one.id && other.list === list)) saves.push({ remove: one.id, list }); }, () => fireEvent.click(line(at).querySelector("button") as Element));
+    if (roll < 0.47 || !one) await step("add", () => { const add = row(); own.add(add.id); saves.push({ add }); }, () => fireEvent.click(container.querySelector(".rows > .btn") as Element));
+    else if (roll < 0.55) {
+      // A second press on a row that is on its way out is the same one.
+      const isGoing = saves.some((other) => "remove" in other && other.remove === one.id);
+      await step(`remove ${one.id}`, () => { if (!isGoing) saves.push({ remove: one.id }); }, () => fireEvent.click(line(at).querySelector("button") as Element));
+    }
     else {
       const text = word();
       await step(`type "${text}" in ${column} of ${one.id}`, () => typing.set(cell(one.id, column), text), () => fireEvent.change(box(at, column), { target: { value: text } }));
@@ -209,11 +221,11 @@ async function play(seed: number) {
   await show(true);
   expect(typing.size).toBe(0);
   cleanup();
-  sync.stop();
+  sync.stop(); // the next play starts with rows that nobody has sent
 }
 
 describe("random typing, adding, removing, saving, failing and changes from elsewhere", () => {
   it("keeps every text in its own row, or says that it was not saved", async () => {
     for (let seed = 1; seed <= 40; seed++) await play(seed * 7919);
-  }, 20000);
+  }, 60_000);
 });

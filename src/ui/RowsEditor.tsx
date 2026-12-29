@@ -1,9 +1,10 @@
 import { useContext, useRef } from "react";
 import { isRow } from "../domain/profile";
 import type { PickEntry } from "../domain/types";
-import { adoptRows, newKey, rowKeys, withKeys } from "../store/rowKeys";
+import { adoptRows, newKey, ownGone, removing, rowKeys, withKeys } from "../store/rowKeys";
 import { DateField, SelectField, TextField } from "./fields";
 import { ToastContext } from "./Toast";
+import { handedOver, handOver } from "./typedText";
 import type { CommitOutcome } from "./useDraft";
 import { NothingSaved } from "./useSaver";
 import { DraftPlace, useUnsentHere } from "./useUnsent";
@@ -26,6 +27,9 @@ interface Props<T extends object> {
   rowLabel?: (row: T, index: number) => string;
 }
 
+/** Whether a save has landed. One without a promise says nothing against it. */
+const hasLanded = (outcome: CommitOutcome): Promise<boolean> => Promise.resolve(outcome).then((ok) => ok !== false, () => false);
+
 /** Add/edit/remove rows of small string fields; every input is labelled "<row name> <column label>". Text
  * whose row is gone when it is to be saved is not saved, and shown under the rows until it is dismissed. */
 export function RowsEditor<T extends object>({ label, rows, columns, blank, onChange, disabled, addLabel = "Add row", rowLabel }: Props<T>) {
@@ -40,31 +44,41 @@ export function RowsEditor<T extends object>({ label, rows, columns, blank, onCh
 
   const update = (key: number, column: keyof T & string, value: string, cell: string, text: string) => {
     let gone = false;
-    const outcome = onChange((cur) => {
+    const isShown = () => rowKeys(shown.current).includes(key);
+    // Text whose row is gone is shown under the rows, and not in a message as well.
+    const typed = handedOver();
+    const outcome = handOver({ giveBack: (why) => (isShown() ? typed?.giveBack(why) : undefined) }, () => onChange((cur) => {
       const now = keysOf(cur);
       gone = !now.includes(key);
       if (gone) throw new NothingSaved();
       return withKeys(cur.map((row, i) => (now[i] === key ? { ...(isRow(row) ? row : blank()), [column]: value } : row)), now);
-    });
+    }));
     // Text that was refused is back in its box, if the row is still there.
-    void Promise.resolve(outcome).catch(() => false).then((saved) => {
-      if (saved === false && (gone || !rowKeys(shown.current).includes(key))) setLost((all) => ({ ...all, [`${key} ${column}`]: { text, cell } }));
+    void hasLanded(outcome).then((landed) => {
+      if (!landed && (gone || !isShown())) setLost((all) => ({ ...all, [`${key} ${column}`]: { text, cell } }));
     });
     return outcome;
   };
-  // A second press on a row that is on its way out is the same one.
-  const removing = useRef(new Set<number>());
   const remove = (key: number) => {
-    if (removing.current.has(key)) return;
-    removing.current.add(key);
+    // A second press on a row that is on its way out is the same one.
+    if (removing.has(key)) return;
     const outcome = onChange((cur) => {
       const now = keysOf(cur);
-      if (!now.includes(key)) throw new NothingSaved("This row was changed or removed elsewhere, so nothing was removed.");
+      if (!now.includes(key)) throw new NothingSaved(ownGone.has(key) ? "" : "This row was changed or removed elsewhere, so nothing was removed.");
       return withKeys(cur.filter((_, i) => now[i] !== key), now.filter((other) => other !== key));
     });
-    void Promise.resolve(outcome).catch(() => false).then(() => removing.current.delete(key));
+    removing.add(key); // only now: one that fails at once leaves the button as it was
+    void hasLanded(outcome).then((landed) => {
+      removing.delete(key);
+      if (landed) ownGone.add(key);
+    });
   };
-  const add = () => onChange((cur) => withKeys([...cur, blank()], [...keysOf(cur), newKey()]));
+  const add = () => {
+    const key = newKey();
+    const outcome = onChange((cur) => withKeys([...cur, blank()], [...keysOf(cur), key]));
+    ownGone.add(key); // for good when this is refused
+    void hasLanded(outcome).then((landed) => { if (landed) ownGone.delete(key); });
+  };
   return (
     <div className="rows">
       {rows.length === 0 ? <p className="muted">None yet.</p> : null}

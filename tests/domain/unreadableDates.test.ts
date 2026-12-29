@@ -26,9 +26,9 @@ describe.each(BAD)("a date stored as %s", (_name, bad) => {
   it("is left out of the agenda, and the other entries stay", () => {
     const records = {
       applications: {
-        bad: app("bad", { nextAction: "Ping", nextActionDue: bad, deadline: { at: bad, tz: TZ, dateOnly: true } }),
-        noAt: app("noAt", { deadline: { tz: TZ, dateOnly: true } }),
-        nullDeadline: app("nullDeadline", { deadline: null }),
+        bad: app("bad", { statusId: "saved", nextAction: "Ping", nextActionDue: bad, deadline: { at: bad, tz: TZ, dateOnly: true } }),
+        noAt: app("noAt", { statusId: "saved", deadline: { tz: TZ, dateOnly: true } }),
+        nullDeadline: app("nullDeadline", { statusId: "saved", deadline: null }),
         late: app("late", { nextActionDue: "2026-09-10" }),
         later: app("later", { nextActionDue: "2026-09-11" }),
         good: app("good", { nextActionDue: "2026-09-15" }),
@@ -70,7 +70,7 @@ describe.each(BAD)("a date stored as %s", (_name, bad) => {
     expect(groups.thisWeek.map((i) => i.id)).toEqual(["first", "second"]);
     expect(groups.unscheduled.map((i) => i.id).sort()).toEqual(["bad", "badCreated", "none"]);
     expect(groups.past).toEqual([]);
-    const rounds = roundsFor("good", list).map((i) => i.id);
+    const rounds = roundsFor("good", list, TZ).map((i) => i.id);
     expect(rounds).toHaveLength(5);
     expect(rounds.filter((id) => id === "first" || id === "second")).toEqual(["first", "second"]);
   });
@@ -81,7 +81,7 @@ describe.each(BAD)("a date stored as %s", (_name, bad) => {
     expect(formatInstant(bad as never, TZ)).toBe(raw);
     expect(formatForHome({ at: bad as never, tz: "Asia/Seoul" }, TZ)).toEqual({ home: raw, source: null });
     expect(formatSlot({ at: bad as never, tz: "Asia/Seoul" }, TZ)).toBe(raw || "Not scheduled");
-    expect(formatDay(bad, TZ)).toBe(raw || "—");
+    expect(formatDay(bad)).toBe(raw || "—");
     expect(toLocalInputValue(bad as never, TZ, true)).toBe("");
     expect(isPastDate(bad as never, TZ, now)).toBe(false);
   });
@@ -102,7 +102,7 @@ describe.each([["bare text", "2026-12-20", "2026-12-20"], ["a list", ["2026-12-2
 
     it("is left out of the agenda and counts as not scheduled", () => {
       const records = {
-        applications: { bad: app("bad", { deadline: bad }) }, companies: {}, contacts: {},
+        applications: { bad: app("bad", { statusId: "saved", deadline: bad }) }, companies: {}, contacts: {},
         interviews: { bad: interview("bad", { applicationId: "bad", scheduledAt: bad }) },
       };
       const soon = DateTime.fromISO("2026-12-19T13:00:00.000Z", { zone: "utc" });
@@ -114,7 +114,7 @@ describe.each([["bare text", "2026-12-20", "2026-12-20"], ["a list", ["2026-12-2
 );
 
 describe("a readable date", () => {
-  it("formatDay shows the day in the home zone", () => {
-    expect(formatDay("2026-09-14T02:00:00.000Z", TZ)).toBe("2026-09-13");
+  it("formatDay shows the day alone", () => {
+    expect([formatDay("2026-09-14T02:00:00.000Z"), formatDay("2026-09-14")]).toEqual(["2026-09-14", "2026-09-14"]);
   });
 });

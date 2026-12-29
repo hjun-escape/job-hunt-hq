@@ -10,11 +10,11 @@ import { heldDb } from "../store/gatedDb";
 const NOW = "2026-09-11T00:00:00.000Z";
 
 /** With `held`, each save waits for `land`. */
-async function open(held = false) {
+async function open(held = false, { settings = {}, profile = {} }: { settings?: object; profile?: object } = {}) {
   const db = createFakeDb();
   const put = (path: string, doc: object) => db.doc(path).set(doc as Record<string, unknown>);
-  await put("settings/main", defaultSettings("America/Toronto", NOW));
-  if (held) await put("profile/main", defaultProfile(NOW));
+  await put("settings/main", { ...defaultSettings("America/Toronto", NOW), ...settings });
+  if (held) await put("profile/main", { ...defaultProfile(NOW), ...profile });
   const slow = heldDb(db);
   window.location.hash = "#/profile";
   render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(held ? slow.db : db) }} />);
@@ -57,6 +57,27 @@ describe("Profile", () => {
     fireEvent.change(min, { target: { value: "70000000" } });
     fireEvent.blur(min);
     await waitFor(async () => expect((await stored()).salaryExpectations.KR).toMatchObject({ min: 70000000, currency: "KRW" }));
+  });
+
+  it.each<[string, (doc: Profile, id: string) => unknown, mine: string, theirs: string, stored?: unknown]>([
+    ["work status", (doc, id) => doc.workAuth[id].status, "PGWP", "Citizen"], ["permit type", (doc, id) => doc.workAuth[id].permitType, "Open", "F-4"], ["permit expires", (doc, id) => doc.workAuth[id].expiresAt, "2027-06-01", "2028-02-01"],
+    ["form sentence", (doc, id) => doc.workAuth[id].formSentence, "I may work here.", "I need no permit."], ["notes", (doc, id) => doc.workAuth[id].notes, "Ask Noor Haddad", "Renewed"],
+    ["salary min", (doc, id) => doc.salaryExpectations[id].min, "70000", "50", 70000], ["salary max", (doc, id) => doc.salaryExpectations[id].max, "90000", "60", 90000], ["salary currency", (doc, id) => doc.salaryExpectations[id].currency, "EUR", "KRW"],
+  ])("keeps two countries with the same label apart while one of them is being saved: %s", async (field, of, mine, theirs, kept = mine) => {
+    const settings = defaultSettings("America/Toronto", NOW), countries = [{ id: "CA", label: "Home" }, { id: "KR", label: "Home" }];
+    const profile = { workAuth: { KR: { status: "Citizen", permitType: "F-4", expiresAt: "2028-02-01", needsSponsorship: null, formSentence: "I need no permit.", notes: "Renewed" } }, salaryExpectations: { KR: { min: 50, max: 60, currency: "KRW" } } };
+    const { stored, land } = await open(true, { settings: { pickLists: { ...settings.pickLists, countries } }, profile });
+    const boxes = () => screen.getAllByLabelText<HTMLInputElement>(`Home ${field}`), values = () => boxes().map((box) => box.value);
+    const go = async (hash: string, heading: string) => { act(() => { window.location.hash = hash; window.dispatchEvent(new HashChangeEvent("hashchange")); }); await screen.findByRole("heading", { name: heading }); };
+    expect(values()[1]).toBe(theirs);
+    fireEvent.change(boxes()[0], { target: { value: mine } });
+    fireEvent.blur(boxes()[0]);
+    await go("#/answers", "Answers");
+    await go("#/profile", "Profile");
+    expect(values()).toEqual([mine, theirs]);
+    await land();
+    expect(values()).toEqual([mine, theirs]);
+    expect([of(await stored(), "CA"), `${of(await stored(), "KR")}`]).toEqual([kept, theirs]);
   });
 
   it("saves voluntary self-identification answers one field at a time and copies the filled ones", async () => {
@@ -104,5 +125,62 @@ describe("Profile", () => {
     await land();
     expect((await stored()).selfId).toEqual({ gender: "answer 0", pronouns: "answer 1", disability: "answer 2" });
     expect(said()[1]).toEqual(["answer 1", undefined]);
+  });
+
+  describe("with something else in place of a part, as an import can leave it", () => {
+    const type = (label: string, value: string) => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      fireEvent.blur(screen.getByLabelText(label));
+    };
+    const box = (label: string) => screen.queryByLabelText<HTMLInputElement>(label)?.value;
+    const none = { status: "", needsSponsorship: null, formSentence: "" };
+
+    it("is shown where nothing stands, and copies the identity without a name and an address", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const { stored, land } = await open(true, { profile: { name: null, email: 5, sensitiveNote: null, salaryExpectations: null, workAuth: null, selfId: null, phones: [{ label: "CA", value: "5" }] } });
+      expect([box("Full name"), box("Email address"), box("Canada salary currency"), box("Canada work status"), box("Gender"), box("Where sensitive documents live")]).toEqual(["", "5", "CAD", "", "", ""]);
+      expect(screen.queryAllByLabelText(/ note$/)).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Copy identity" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("5\nCA: 5"));
+      type("Canada salary min", "90000");
+      await land();
+      const { salaryExpectations, workAuth } = await stored();
+      expect([salaryExpectations, workAuth]).toEqual([{ CA: { min: 90000, currency: "CAD" } }, defaultProfile(NOW).workAuth]);
+    });
+
+    it("shows a text in place of a country as the note on that country, and keeps it", async () => {
+      const { stored, land } = await open(true, { profile: { salaryExpectations: { CA: "90k to 110k", TW: "Ask", KR: { min: 5 } }, workAuth: { CA: "Citizen", KR: null } } });
+      expect([box("Canada salary note"), box("Canada salary currency"), box("Korea salary currency"), box("Korea salary note"), box("Canada notes"), box("Canada work status")]).toEqual(["90k to 110k", "CAD", "KRW", undefined, "Citizen", ""]);
+      type("Canada salary min", "90000");
+      await land();
+      type("Canada work status", "Citizen");
+      await land();
+      const { salaryExpectations, workAuth } = await stored();
+      expect(salaryExpectations).toEqual({ CA: { min: 90000, currency: "CAD", note: "90k to 110k" }, TW: { currency: "", note: "Ask" }, KR: { min: 5, currency: "" } });
+      expect(workAuth).toEqual({ CA: { ...none, status: "Citizen", notes: "Citizen" } });
+      type("Canada salary note", "");
+      await land();
+      expect([(await stored()).salaryExpectations.CA, box("Canada salary note")]).toEqual([{ min: 90000, currency: "CAD" }, ""]);
+    });
+
+    it.each<["salaryExpectations" | "workAuth" | "selfId", note: string, other: string, then: (profile: Profile) => unknown, object]>([
+      ["salaryExpectations", "Salary expectations note", "Korea salary min", (doc) => doc.salaryExpectations.KR, { min: 5, currency: "KRW" }],
+      ["workAuth", "Work authorization note", "Korea work status", (doc) => doc.workAuth.KR, { ...none, status: "5" }],
+      ["selfId", "Self-identification note", "Gender", (doc) => ({ gender: doc.selfId?.gender }), { gender: "5" }],
+    ])("shows a text in place of %s as a note of its own, and keeps it", async (part, note, other, of, then) => {
+      const { stored, land } = await open(true, { profile: { [part]: "Rather not say" } });
+      expect(box(note)).toBe("Rather not say");
+      type(other, "5");
+      await land();
+      const held = (await stored())[part] as Record<string, unknown>;
+      expect([held.note, of(await stored()), Object.keys(held).filter((key) => /^\d+$/.test(key))]).toEqual(["Rather not say", then, []]);
+      type(note, "Ask me");
+      await land();
+      type(note, "");
+      expect((await stored())[part]).toMatchObject({ note: "Ask me" });
+      await land();
+      expect([Object.keys((await stored())[part] ?? {}).includes("note"), box(note)]).toEqual([false, ""]);
+    });
   });
 });

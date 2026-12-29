@@ -9,7 +9,8 @@ export function isTransient(e: unknown): boolean {
   return errorCode(e) === "unavailable";
 }
 
-export function describeDbError(e: unknown): string {
+/** What went wrong, in words. `isNamed`: the message has said already what was not saved, so only the reason follows. */
+export function describeDbError(e: unknown, isNamed = false): string {
   switch (errorCode(e)) {
     case "quota_exceeded":
       return "Storage is full. Delete some records before adding more.";
@@ -22,8 +23,8 @@ export function describeDbError(e: unknown): string {
     case "invalid_argument":
       return "That change was rejected as invalid.";
     case "read_only":
-      return "Storage is unavailable in this view, so changes cannot be saved.";
+      return isNamed ? "Storage is unavailable in this view." : "Storage is unavailable in this view, so changes cannot be saved.";
     default:
-      return "Could not save. Try again.";
+      return isNamed ? "Try again." : "Could not save. Try again.";
   }
 }

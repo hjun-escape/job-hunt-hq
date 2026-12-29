@@ -1,35 +1,66 @@
-import { useContext, useLayoutEffect, useState } from "react";
-import { addEntry, moveEntry, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, updateEntry } from "../../domain/pickLists";
-import type { ColorToken, PickEntry, PickListName, StatusEntry } from "../../domain/types";
+import { useContext, useLayoutEffect, useMemo, useState } from "react";
+import { rawDate } from "../../domain/dates";
+import { addEntry, addStage, groupsInUse, moveEntry, moveToGroup, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, stagePlaces, updateEntry, type StagePlace } from "../../domain/pickLists";
+import { APPLIED, textOf } from "../../domain/stage";
+import { COLLECTIONS, type ColorToken, type PickEntry, type PickListName, type StatusEntry } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
-import { NumberField, TextField } from "../../ui/fields";
+import type { StoreState } from "../../store/store";
+import { DropDown, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
+import { namingChoice, useChosen } from "../../ui/useChosen";
+import type { CommitOutcome } from "../../ui/useDraft";
 import { NothingSaved, useSaver } from "../../ui/useSaver";
 import { DraftPlace, isEnter, lockedBox, useUnsent, useUnsentHere } from "../../ui/useUnsent";
 
-const COLORS: ColorToken[] = ["gray", "blue", "purple", "green", "red", "amber"];
+const asOptions = (ids: string[]) => ids.map((id) => ({ id, label: id }));
+const COLORS = asOptions(["gray", "blue", "purple", "green", "red", "amber"] satisfies ColorToken[]);
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
+const GROUPS: StatusEntry["group"][] = ["open", "won", "lost"];
+
+/** Before the storage itself has answered for every list, nobody can say that an entry is not in use. */
+export const allArrived = ({ fromServer }: StoreState): boolean => COLLECTIONS.every((name) => fromServer[name]);
+export const NOT_ARRIVED = "Not all records have arrived yet.";
+
+/** What is in the row for a new entry. Only a stage has a place. */
+interface NewEntry {
+  label: string;
+  list: PickListName;
+  place: StagePlace | "";
+}
+
+/** A component of its own, so that each row keeps what was chosen in it. */
+function ArchiveBox({ entry, disabled, onChange }: { entry: PickEntry; disabled: boolean; onChange: (archived: boolean) => CommitOutcome }) {
+  const { shown, choose } = useChosen(!!entry.archived), name = `Archive ${entry.id}`;
+  return <input type="checkbox" aria-label={name} checked={shown} disabled={disabled} onChange={({ target: { checked } }) => choose(checked, namingChoice(name, () => onChange(checked)))} />;
+}
 
 export function PickListEditor() {
-  const { repo } = useApp();
+  const { repo, store } = useApp();
   const state = useAppState();
   const settings = useSettings();
   const { status, run, erase } = useSaver();
   const place = useContext(DraftPlace);
   const toast = useToast();
   const [name, setName] = useUnsent<PickListName>("pick list", "statuses");
-  const [typed, setTyped, sendTyped] = useUnsentHere<{ label: string; list: PickListName } | null>("new entry", null);
+  const [typed, setTyped, sendTyped] = useUnsentHere<NewEntry | null>("new entry", null);
   const label = typed?.label ?? "";
+  // A place that is chosen before the label. It is no draft: a label that could not be saved needs an empty box to come back.
+  const [nextPlace, setNextPlace] = useState<NewEntry["place"]>("");
   // An entry that could not be saved comes back with the list it was typed for.
   useLayoutEffect(() => { if (typed) setName(typed.list); }, [typed]);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<{ about: "label" | "place"; text: string } | null>(null);
   const list = settings.pickLists[name] as PickEntry[];
-  const used = referencedPickIds(state, name);
+  // Looks through the activity of every job, so not with each key that is typed.
+  const used = useMemo(() => referencedPickIds(state, name), [state, name]);
+  const known = allArrived(state);
   const isStatus = name === "statuses";
   const ro = repo.readOnly;
+  const places = isStatus ? stagePlaces(list as StatusEntry[]) : [];
+  // A stage that is gone since it was chosen is no place any more, and the box asks again.
+  const stagePlace = places.find((p) => p.value === (typed ? typed.place : nextPlace))?.value;
   const clash = (curList: PickEntry[], text: string, exceptId?: string) =>
-    curList.some((e) => e.id !== exceptId && e.label.trim().toLowerCase() === text.toLowerCase());
+    curList.some((e) => e.id !== exceptId && textOf(e.label).toLowerCase() === text.toLowerCase());
   const taken = (text: string) => `An entry labelled "${text}" already exists in this list.`;
 
   /** Applies `fn` to this list as it stands at write time, inside the settings singleton's
@@ -38,35 +69,76 @@ export function PickListEditor() {
   const write = (fn: (current: PickEntry[]) => PickEntry[]) =>
     repo.modifySettings((cur) => ({ pickLists: { ...cur.pickLists, [name]: fn(cur.pickLists[name] as PickEntry[]) } }));
   const commit = (fn: (current: PickEntry[]) => PickEntry[]) => run(() => write(fn));
-  const edit = (id: string, patch: Partial<Omit<StatusEntry, "id">>) => commit((curList) => {
-    if (!curList.some((e) => e.id === id)) throw new NothingSaved(`${patch.label ? `"${patch.label}"` : "Your change"} was not saved: its entry has been removed from the list.`);
-    if (patch.label && clash(curList, patch.label, id)) throw new NothingSaved(taken(patch.label));
-    return updateEntry(curList as StatusEntry[], id, patch);
+  const change = (id: string, what: string, fn: (current: StatusEntry[]) => StatusEntry[]) => commit((curList) => {
+    if (!curList.some((e) => e.id === id)) throw new NothingSaved(`${what} was not saved: its entry has been removed from the list.`);
+    return fn(curList as StatusEntry[]);
   });
+  /** `what`: what the person knows the field by. */
+  const edit = (id: string, what: string, patch: Partial<Omit<StatusEntry, "id">>) =>
+    change(id, what, (curList) => {
+      // The page can lack an entry that the storage holds by now, so a label is looked up in that list too.
+      if (patch.label && clash(curList, patch.label, id)) throw new NothingSaved(taken(patch.label));
+      return updateEntry(curList, id, patch);
+    });
+  /** Every job is measured by the stage Applied, also those that went past it and name it nowhere. */
+  const isMeasure = (id: string) => isStatus && id === APPLIED;
+  /** Looks again as a change is written that no entry in use may have: by then, another window may have begun to use it.
+   * It cannot see a record that another window has saved and that has not reached this one, nor a change that still waits
+   * in this window. */
+  const mustBeFree = (entry: PickEntry, not: "changed" | "deleted") => {
+    const now = store.getState();
+    const inUse = isStatus ? `a job is or was at this stage${isMeasure(entry.id) ? ", or has an applied date" : ""}.${not === "deleted" ? " Archive it instead." : ""}` : "a record uses it now.";
+    const why = !allArrived(now) ? "not all records have arrived yet." : referencedPickIds(now, name).has(entry.id) ? inUse : null;
+    if (why) throw new NothingSaved(`"${textOf(entry.label) || entry.id}" was not ${not}: ${why}`);
+  };
+  const regroup = (id: string, group: StatusEntry["group"]) => change(id, `Group ${id}`, (curList) => {
+    const stage = curList.find((s) => s.id === id);
+    if (stage && !groupsInUse(stage, curList).includes(group)) mustBeFree(stage, "changed");
+    return moveToGroup(curList, id, group);
+  });
+  const remove = (id: string, row: string) => void erase(() => write((curList) => {
+    const entry = curList.find((e) => e.id === id);
+    if (isMeasure(id)) throw new NothingSaved(`"${textOf(entry?.label) || id}" was not deleted: every job is measured by this stage. Archive it instead.`);
+    if (entry) mustBeFree(entry, "deleted");
+    return removeEntry(curList, id);
+  }), row);
+
+  const type = (part: Partial<NewEntry>) => {
+    const entry: NewEntry = { label: "", list: name, place: nextPlace, ...typed, ...part };
+    setTyped(entry.label ? entry : null);
+    // The place goes with its label. One that was chosen for the entry after that stays.
+    if (!entry.label) setNextPlace(entry.place);
+    else if (!typed) setNextPlace("");
+  };
 
   const add = () => {
     if (ro) return;
     const text = label.trim();
     if (!text) {
-      setAddError("Enter a label for the new entry.");
+      setAddError({ about: "label", text: "Enter a label for the new entry." });
       return;
     }
     if (clash(list, text)) {
-      setAddError(taken(text));
+      setAddError({ about: "label", text: taken(text) });
+      return;
+    }
+    if (isStatus && !stagePlace) {
+      setAddError({ about: "place", text: "Choose where this stage belongs." });
       return;
     }
     setAddError(null);
-    // slugId/stageRank are computed inside the updater, from the list as it stands at write
-    // time -- not the rendered `list` -- so two concurrent adds never generate the same id
-    // or stageRank from a copy of the list read before the other's write settled. That list
-    // can also have the label by now, from another window.
+    // The id and the place are worked out inside the updater, from the list as it stands at write
+    // time -- not the rendered `list` -- so two concurrent adds never get the same id or rank
+    // from a copy of the list read before the other's write settled. The label is looked up there again too.
     sendTyped(() => commit((curList) => {
       if (clash(curList, text)) throw new NothingSaved(taken(text));
-      const id = slugId(text, curList);
-      const entry = isStatus
-        ? { id, label: text, color: "gray" as const, group: "open" as const, stageRank: Math.max(0, ...(curList as StatusEntry[]).filter((s) => s.group === "open").map((s) => s.stageRank)) + 1 }
-        : { id, label: text, color: "gray" as const };
-      return addEntry(curList, entry as PickEntry);
+      const entry = { id: slugId(text, curList), label: text, color: "gray" as const };
+      if (!stagePlace) return addEntry(curList, entry);
+      const stages = curList as StatusEntry[];
+      if (!stagePlaces(stages).some((p) => p.value === stagePlace)) {
+        throw new NothingSaved(`"${text}" was not saved: the stage it was to follow is gone or no longer open. Choose another place.`);
+      }
+      return addStage(stages, entry, stagePlace);
     }));
   };
 
@@ -78,19 +150,29 @@ export function PickListEditor() {
           <select value={name} onChange={(e) => {
             const chosen = e.target.value as PickListName;
             setName(chosen);
-            setTyped((now) => now && { ...now, list: chosen });
+            type({ list: chosen });
+            setAddError(null);
           }}>
             {NAMES.map((n) => <option key={n} value={n}>{PICK_LIST_LABELS[n]}</option>)}
           </select>
         </label>
         <label className="field">
           <span className="field-label">New entry</span>
-          <input value={label} placeholder="Label" {...lockedBox(ro, label)} onChange={(e) => setTyped(e.target.value ? { label: e.target.value, list: name } : null)} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
+          <input value={label} placeholder="Label" {...lockedBox(ro, label)} onChange={(e) => type({ label: e.target.value })} onKeyDown={(e) => { if (isEnter(e)) add(); }} />
         </label>
+        {isStatus ? (
+          <label className="field">
+            <span className="field-label">Where it belongs</span>
+            <select value={stagePlace ?? ""} disabled={ro} onChange={(e) => { type({ place: e.target.value as NewEntry["place"] }); setAddError(null); }}>
+              <option value="">Choose a place</option>
+              {places.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+        ) : null}
         <button type="button" className="btn primary" onClick={add} disabled={ro}>Add</button>
         <SaveIndicator status={status} />
       </div>
-      {addError ? <p className="field-hint danger-text" role="alert" aria-label="New entry label problem">{addError}</p> : null}
+      {addError ? <p className="field-hint danger-text" role="alert" aria-label={`New entry ${addError.about} problem`}>{addError.text}</p> : null}
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -109,7 +191,7 @@ export function PickListEditor() {
                 <DraftPlace key={row} value={row}>
                   <tr>
                     <td>
-                      <TextField inTable label={`Label ${e.id}`} value={e.label} disabled={ro}
+                      <TextField inTable label={`Label ${e.id}`} value={rawDate(e.label)} disabled={ro}
                         onCommit={(text) => {
                           // Renaming a row is a separate action from the "New entry" add flow above;
                           // clear any stale add-error so it doesn't linger alongside this row's own feedback.
@@ -120,27 +202,24 @@ export function PickListEditor() {
                             toast.show(taken(v), "error");
                             return false;
                           }
-                          return edit(e.id, { label: v });
+                          return edit(e.id, `"${v}"`, { label: v });
                         }} />
                     </td>
                     <td>
-                      <select aria-label={`Color ${e.id}`} value={e.color ?? "gray"} disabled={ro} onChange={(ev) => void edit(e.id, { color: ev.target.value as ColorToken })}>
-                        {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
+                      <DropDown aria-label={`Color ${e.id}`} value={e.color ?? "gray"} options={COLORS} disabled={ro} onChange={(color) => edit(e.id, `Color ${e.id}`, { color: color as ColorToken })} />
                     </td>
                     {isStatus ? (
                       <>
                         <td>
-                          <select aria-label={`Group ${e.id}`} value={s.group} disabled={ro} onChange={(ev) => void edit(e.id, { group: ev.target.value as StatusEntry["group"] })}>
-                            <option value="open">open</option><option value="won">won</option><option value="lost">lost</option>
-                          </select>
+                          <DropDown aria-label={`Group ${e.id}`} value={s.group} options={asOptions(inUse || !known ? groupsInUse(s, list as StatusEntry[]) : GROUPS)} disabled={ro} title={ro ? undefined : !known ? NOT_ARRIVED : !inUse ? undefined : isMeasure(e.id) ? "Every job is measured by this stage. It can always be set back to open." : "In use by existing records or their history. Add a new stage and archive this one."}
+                            onChange={(group) => regroup(e.id, group as StatusEntry["group"])} />
                         </td>
                         <td>
-                          <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} disabled={ro} onCommit={(n) => (n === null ? false : edit(e.id, { stageRank: n }))} />
+                          <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} disabled={ro} onCommit={(n) => (n === null ? false : edit(e.id, `Rank ${e.id}`, { stageRank: n }))} />
                         </td>
                       </>
                     ) : null}
-                    <td><input type="checkbox" aria-label={`Archive ${e.id}`} checked={!!e.archived} disabled={ro} onChange={(ev) => void edit(e.id, { archived: ev.target.checked })} /></td>
+                    <td><ArchiveBox entry={e} disabled={ro} onChange={(archived) => edit(e.id, `Archive ${e.id}`, { archived })} /></td>
                     <td>
                       {/* Locate the entry by id inside the updater, not by its rendered index `i`:
                           a click applied after a sibling move already shifted this list would
@@ -150,9 +229,9 @@ export function PickListEditor() {
                       <button type="button" className="btn ghost" aria-label={`Move down ${e.id}`} disabled={ro || i === list.length - 1} onClick={() => void commit((curList) => moveEntry(curList, curList.findIndex((x) => x.id === e.id), 1))}>↓</button>
                     </td>
                     <td>
-                      <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={inUse || ro}
-                        title={ro ? undefined : inUse ? "In use by existing records; archive it instead" : "Delete"}
-                        onClick={() => void erase(() => write((curList) => removeEntry(curList, e.id)), row)}>Delete</button>
+                      <button type="button" className="btn ghost" aria-label={`Delete ${e.id}`} disabled={isMeasure(e.id) || inUse || !known || ro}
+                        title={ro ? undefined : !known ? NOT_ARRIVED : isMeasure(e.id) ? "Every job is measured by this stage; archive it instead" : inUse ? "In use by existing records or their history; archive it instead" : "Delete"}
+                        onClick={() => remove(e.id, row)}>Delete</button>
                     </td>
                   </tr>
                 </DraftPlace>
@@ -161,6 +240,7 @@ export function PickListEditor() {
           </tbody>
         </table>
       </div>
+      {isStatus ? <p className="field-hint">Rank puts the open and the won stages in order. Lost ones stand as this list has them. A job at Applied or a later stage counts as applied to.</p> : null}
     </div>
   );
 }

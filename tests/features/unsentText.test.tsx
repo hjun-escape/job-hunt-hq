@@ -7,6 +7,7 @@ import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildCompany, buildInterview } from "../../src/domain/factories";
 import type { Settings } from "../../src/domain/types";
 import { failingDb, heldDb } from "../store/gatedDb";
+import { go } from "./go";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 type Db = ReturnType<typeof createFakeDb>;
@@ -16,13 +17,12 @@ const names = async (db: Db, collection: string, key: string) => (await db.colle
 
 /** Finds by label without role queries, which are slow on a page that lists every time zone. */
 const box = (label: string): HTMLInputElement => {
-  const found = document.querySelector(`input[aria-label="${label}"]`) ?? [...document.querySelectorAll("label")].find((l) => l.textContent === label)?.control;
+  const found = document.querySelector(`input[aria-label="${label}"]`) ?? [...document.querySelectorAll("label")].find((l) => (l.querySelector(".field-label") ?? l).textContent === label)?.control;
   if (!found) throw new Error(`No box is labelled "${label}".`);
   return found as HTMLInputElement;
 };
 const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
 const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
-const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
 const said = () => document.querySelector(".toasts")?.textContent;
 
 /** Whether the box can be reached with Tab and copied from, and whether it takes a change. */
@@ -47,6 +47,10 @@ const NOTE: Adding = {
   stored: async (db) => (await read<{ activity: { text: string }[] }>(db, "applications/app_1")).activity.map((a) => a.text),
 };
 const TAG: Adding = { hash: "#/applications/app_1", fields: { Tags: "first" }, more: { Tags: "second" }, stored: async (db) => (await read<{ tags: string[] }>(db, "applications/app_1")).tags };
+const STAGE: Adding = {
+  hash: "#/settings", button: "Add", fields: { "New entry": "first", "Where it belongs": "after:preparing" }, more: { "New entry": "second", "Where it belongs": "won" },
+  stored: async (db) => (await read<Settings>(db, "settings/main")).pickLists.statuses.map((s) => s.label).filter((l) => ["first", "second"].includes(l)),
+};
 const KEPT: [string, Adding][] = [
   ["a note on an application", NOTE],
   ["a checklist item", { hash: "#/interviews/iv_1", button: "Add item", fields: { "New checklist item": "first" }, more: { "New checklist item": "second" }, stored: async (db) => (await read<{ prepChecklist: { text: string }[] }>(db, "interviews/iv_1")).prepChecklist.map((c) => c.text) }],
@@ -54,7 +58,7 @@ const KEPT: [string, Adding][] = [
     hash: "#/companies/co_1", button: "Add source", fields: { "Source label": "Blog", "Source URL": "https://a.example" }, more: { "Source label": "News", "Source URL": "https://b.example" },
     stored: async (db) => (await read<{ sources: object[] }>(db, "companies/co_1")).sources,
   }],
-  ["an entry of a pick list", { hash: "#/settings", button: "Add", fields: { "New entry": "first" }, more: { "New entry": "second" }, stored: async (db) => (await read<Settings>(db, "settings/main")).pickLists.statuses.map((s) => s.label).filter((l) => ["first", "second"].includes(l)) }],
+  ["an entry of a pick list", STAGE],
   ["an exchange rate", { hash: "#/settings", button: "Add rate", fields: { "Currency code": "usd", Rate: "1.36" }, more: { "Currency code": "eur", Rate: "1.5" }, stored: async (db) => Object.keys((await read<Settings>(db, "settings/main")).fxRates) }],
   ["a new contact", record("#/contacts", "New contact name", "Add contact", "contacts", "name")],
   ["a new company", record("#/companies", "New company", "Add company", "companies", "name")],
@@ -153,7 +157,8 @@ describe("text for something new", () => {
     fill(what.fields);
     await fail();
     expect(document.querySelector("[role=alert]")?.textContent).toMatch(/^Storage is unavailable/);
-    expect(labels.map((label) => stateOf(box(label)))).toEqual(labels.map(() => "read-only"));
+    // A list to choose from cannot be read-only. Its choice can still be seen.
+    expect(labels.map((label) => stateOf(box(label)))).toEqual(labels.map((label) => (box(label).tagName === "SELECT" ? "switched off" : "read-only")));
     fireEvent.keyDown(box(labels[0]), { key: "Enter" });
     add();
     await act(slow.release);
@@ -237,6 +242,20 @@ describe("text for something new", () => {
     expect(said()).toMatch(/rejected as invalid/);
     await comeBack();
     expect(typed()).toEqual(NOTE.fields);
+  });
+
+  it("finds its box empty when only the place for the next stage was chosen before the save failed", async () => {
+    const { slow, fill, typed, add, comeBack, stored } = await open(STAGE);
+    fill(STAGE.fields);
+    add();
+    fill({ "Where it belongs": "won" });
+    await go("#/");
+    await act(() => slow.release(false));
+    await comeBack();
+    expect(typed()).toEqual(STAGE.fields);
+    add();
+    await act(slow.release);
+    expect(await stored()).toEqual(["first"]);
   });
 
   it("stays with its application, through its other tabs and after the drawer is closed", async () => {

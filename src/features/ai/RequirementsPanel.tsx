@@ -1,19 +1,21 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { buildRequirementsPrompt, cutNote, parseRequirements, shown, type Requirements } from "../../capabilities/ai";
 import type { SampleLike } from "../../capabilities/types";
 import type { Application } from "../../domain/types";
 import { copyText } from "../../ui/copyText";
 import { useToast } from "../../ui/Toast";
-import type { AppPatch } from "../applications/ApplicationDetail";
+import type { PatchApp } from "../applications/ApplicationDetail";
 import { useSample } from "./useSample";
 
 /** Spec §6 "Extract requirements": sample.json → checklist the user can copy or append to the notes. */
-export function RequirementsPanel({ app, patch, sample: sampleCapability, disabled }: { app: Application; patch: (p: AppPatch) => Promise<boolean>; sample: SampleLike | null | undefined; disabled?: boolean }) {
+export function RequirementsPanel({ app, patch, sample: sampleCapability, disabled }: { app: Application; patch: PatchApp; sample: SampleLike | null | undefined; disabled?: boolean }) {
   const sample = useSample(sampleCapability);
   const toast = useToast();
   const [reqs, setReqs] = useState<Requirements | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [shapeError, setShapeError] = useState<string | null>(null);
+  /** The list that this panel has put into the notes last. The page can still show them without it. */
+  const added = useRef<string | null>(null);
   const jd = shown(app.jobDescription);
   if (!sample.available || !jd) return null;
   const busy = sample.phase === "thinking" || sample.phase === "streaming";
@@ -27,18 +29,22 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability, disabl
     setReqs(parsed);
     setChecked([]);
   };
-  const markdown = () => !reqs ? "" : [
-    ...reqs.must.map((r) => `- [${checked.includes(r) ? "x" : " "}] ${r}`),
-    ...reqs.nice.map((r) => `- [${checked.includes(r) ? "x" : " "}] (nice) ${r}`),
-  ].join("\n");
+  // One line each: that is how the list is found again in the notes.
+  const line = (r: string, nice = "") => `- [${checked.includes(r) ? "x" : " "}] ${nice}${r.replace(/\s+/g, " ")}`;
+  const markdown = () => !reqs ? "" : [...reqs.must.map((r) => line(r)), ...reqs.nice.map((r) => line(r, "(nice) "))].join("\n");
   const toggle = (r: string, on: boolean) => setChecked((cur) => (on ? [...cur, r] : cur.filter((x) => x !== r)));
   const copy = async () => { if (await copyText(markdown())) toast.show("Checklist copied.", "success"); else toast.show("Could not copy.", "error"); };
-  const REQ_BLOCK = /(?:^|\n)## Requirements\n[\s\S]*?(?=\n## |\s*$)/;
+  /** The heading and the lines with a box right below it, however their lines end. Whatever comes after them is the person's own. */
+  const REQ_BLOCK = /^## Requirements(?:\r?\n- \[[ xX]\] [^\r\n]*)*$/gm;
+  // The notes are not on this tab, so what another window has written there stays: only a list that the page has, or that is from
+  // here, makes room for the new one.
   const append = () => void patch((cur) => {
-    const block = `## Requirements\n${markdown()}\n`;
-    const notes = REQ_BLOCK.test(cur.notes) ? cur.notes.replace(REQ_BLOCK, `\n${block}`).trimStart() : `${cur.notes.trimEnd()}\n\n${block}`.trimStart();
-    return { notes };
-  });
+    const block = `## Requirements\n${markdown()}`;
+    const old = [...cur.notes.matchAll(REQ_BLOCK)].filter(([held]) => app.notes.includes(held) || held === added.current).at(-1);
+    added.current = block;
+    // What stands before the old list and after it stays as it was.
+    return { notes: old === undefined ? `${cur.notes.trimEnd()}\n\n${block}\n`.trimStart() : `${cur.notes.slice(0, old.index)}${block}${cur.notes.slice(old.index + old[0].length)}` };
+  }, { replace: ["notes"] });
   return (
     <div className="ai-panel">
       <div className="row">
@@ -59,7 +65,7 @@ export function RequirementsPanel({ app, patch, sample: sampleCapability, disabl
           ))}
           <div className="row" style={{ marginTop: 8 }}>
             <button type="button" className="btn" onClick={() => void copy()}>Copy as checklist</button>
-            <button type="button" className="btn" onClick={append} disabled={disabled}>Append to notes</button>
+            {reqs.must.length + reqs.nice.length > 0 ? <button type="button" className="btn" onClick={append} disabled={disabled}>Append to notes</button> : null}
           </div>
         </div>
       ) : null}

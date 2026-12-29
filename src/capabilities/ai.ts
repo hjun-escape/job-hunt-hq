@@ -1,4 +1,5 @@
 import { visibleText } from "../../helper/visible.mjs";
+import { rawDate } from "../domain/dates";
 import { isRow } from "../domain/profile";
 import type { Profile } from "../domain/types";
 import { errorCode } from "./errors";
@@ -22,8 +23,9 @@ export interface SampleFailure { code: string; message: string; text?: string }
 export type SampleOutcome = "hidden" | "retry_later" | "quiet" | "message";
 
 const WORDS: Record<DraftInput["length"], number> = { short: 120, medium: 250, long: 450 };
-/** The text as the person sees it, with no blank room around it. Empty when it shows nothing. */
-export const shown = (s: string | undefined) => visibleText(s ?? "").trim();
+/** The text as the person sees it, with no blank room around it. Empty when it shows nothing. An import can have written
+ * something else than text, which counts as its text. */
+export const shown = (s: string | undefined) => visibleText(rawDate(s)).trim();
 /** What both panels say when Claude gets only the beginning of a job description, which is cleaned already, as `shown` returns it. */
 export const cutNote = (jobDescription: string): string | undefined =>
   jobDescription.length > MAX_JD_CHARS ? `Claude reads the first ${MAX_JD_CHARS.toLocaleString("en-US")} characters of the job description.` : undefined;

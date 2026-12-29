@@ -5,6 +5,7 @@ import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep } from "../../src/domain/factories";
+import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
 import { browserBox } from "../ui/browserBox";
 
@@ -328,6 +329,104 @@ describe("text that was stored elsewhere while a person was typing", () => {
     expect(box ?? "from the other tab").toBe("from the other tab");
     fireEvent.click(within(toast).getByText("Dismiss"));
     expect(document.querySelector(".toast")).toBeNull();
+  });
+});
+
+describe("a record that another window has deleted, of which this one has not heard", () => {
+  const GONE = "This is no longer in the storage, or you may no longer see it, so the change was not saved.";
+  const messages = () => [...document.querySelectorAll<HTMLElement>(".toast")].map((toast) => [toast.querySelector("p")?.textContent, !!within(toast).queryByText("Copy")]);
+  async function gone() {
+    const db = await seeded(), page = deafDb(db, ["applications"]);
+    await page.hear("applications");
+    await show(page.db, "#/applications/app_1");
+    await db.doc("applications/app_1").delete();
+    return db;
+  }
+
+  it.each<[string, () => Promise<void>]>([
+    ["leaving the box", async () => { fireEvent.blur(input("Title")); }],
+    ["leaving the page", async () => { window.location.hash = "#/prep"; await new Promise((r) => setTimeout(r, 0)); }],
+  ])("is not made again on %s, and what was typed in it can be copied from the message", async (_, leave) => {
+    const db = await gone();
+    fireEvent.change(input("Title"), { target: { value: "Head of engineering" } });
+    await act(leave);
+    await waitFor(() => expect(messages()).toEqual([[`${GONE} What you typed in "Title": "Head of engineering".`, true]]));
+    expect(db._dump()["applications/app_1"]).toBeUndefined();
+    expect(drawer()?.textContent ?? "This application no longer exists.").toContain("This application no longer exists.");
+  });
+
+  it("gives back a note for its log as well", async () => {
+    const db = await gone();
+    fireEvent.click(screen.getByText("Activity", { selector: "[role=tab]" }));
+    fireEvent.change(screen.getByLabelText("New note"), { target: { value: "Called back" } });
+    fireEvent.click(screen.getByText("Add note", { selector: "button" }));
+    await waitFor(() => expect(messages()).toEqual([[`${GONE} What you typed: "Called back".`, true]]));
+    expect(db._dump()["applications/app_1"]).toBeUndefined();
+  });
+
+  it("says which choice it was for a stage, and shows what the storage holds when somebody else has chosen that one before", async () => {
+    const db = await seeded(), page = deafDb(db, ["applications"]), box = () => screen.getByLabelText<HTMLSelectElement>("Application status");
+    await page.hear("applications");
+    await show(page.db, "#/applications/app_1");
+    await put(db, "applications/app_1", { ...app("app_1", "Head baker"), statusId: "offer" });
+    fireEvent.change(box(), { target: { value: "offer" } });
+    await waitFor(() => expect([box().value, input("Title").value]).toEqual(["offer", "Head baker"]));
+    expect([messages(), page.asked.filter((what) => what.startsWith("set"))]).toEqual([[], []]);
+    await db.doc("applications/app_1").delete();
+    fireEvent.change(box(), { target: { value: "saved" } });
+    await waitFor(() => expect(messages()).toEqual([["Application status was not saved. This is no longer in the storage, or you may no longer see it.", false]]));
+  });
+});
+
+describe("what was typed before the tracker turned read-only", () => {
+  /** A list of the storage ends for good, as when the person may no longer read it. */
+  function ending(db: Db) {
+    let end: (e: DbError) => void = () => {};
+    const collection = (path: string) => {
+      const real = db.collection(path);
+      return { ...real, onSnapshot: (next: (s: QuerySnapshot) => void, error?: (e: DbError) => void) => { if (path === "prep" && error) end = error; return real.onSnapshot(next, error); } };
+    };
+    // Twice: the app subscribes once more before it gives up.
+    return { db: { ...db, collection } as unknown as DB, end: () => act(async () => { for (let n = 0; n < 2; n++) end({ code: "revoked", message: "" }); }) };
+  }
+  const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
+  const openTab = (tab: string) => { if (tab) fireEvent.click(screen.getByText(tab, { selector: "[role=tab]" })); };
+  /** Every box on the page, or in its drawer, that a person can type a text, a number or a date in. */
+  const boxes = () => [...(drawer() ?? document.querySelector("main") as HTMLElement).querySelectorAll<HTMLInputElement>("input, textarea")]
+    .filter((box) => !box.disabled && !box.readOnly && !["checkbox", "radio", "file", "search"].includes(box.type));
+  const day = (n: number) => new Date(Date.UTC(2027, 0, 1 + n)).toISOString().slice(0, 10);
+  const textFor = ({ type }: HTMLInputElement, n: number) =>
+    type === "number" ? String(7000 + n) : type === "date" ? day(n) : type === "datetime-local" ? `${day(n)}T10:00` : type === "url" ? `https://fernway.example/${n}/` : `typed ${n}.`;
+
+  it.each([
+    ["#/settings", ""], ["#/profile", ""], ["#/applications/app_1", ""], ["#/applications/app_1", "Notes"], ["#/applications/app_1", "Activity"],
+    ["#/companies/co_1", ""], ["#/contacts/ct_1", ""], ["#/interviews/iv_1", ""], ["#/assets/as_1", ""], ["#/answers/an_1", ""], ["#/prep/pr_1", ""],
+  ])("can be copied from a message, or is still in its box, after leaving %s %s", async (hash, tab) => {
+    const real = await seeded(), { db, end } = ending(real);
+    await put(real, "profile/main", {
+      ...defaultProfile(NOW), phones: [{ label: "Home", value: "" }], addresses: [{ countryId: "CA", lines: "" }], links: [{ label: "", url: "" }],
+      education: [{ school: "", degree: "", field: "", start: "", end: "" }], employment: [{ company: "", title: "", start: "", summary: "" }], salaryExpectations: { CA: { currency: "CAD" } },
+    });
+    await put(real, "companies/co_1", buildCompany({ name: "Fernway", sources: [{ label: "Careers", url: "https://fernway.example" }], sponsorship: { CA: { policy: "yes", note: "" } } }, "co_1", NOW));
+    await put(real, "interviews/iv_1", buildInterview({ applicationId: "app_1", roundTypeId: "coding", prepChecklist: [{ id: "ck_1", text: "Read the posting", done: false }] }, "iv_1", NOW));
+    window.location.hash = hash;
+    render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db) }} />);
+    await waitFor(() => expect(boxes().length).toBeGreaterThan(0));
+    openTab(tab);
+    const typed = boxes().map((box, n) => {
+      const text = textFor(box, n);
+      fireEvent.change(box, { target: { value: text } });
+      return [box.labels?.[0]?.textContent ?? box.getAttribute("aria-label"), text];
+    });
+    await end();
+    await go(hash === "#/settings" ? "#/profile" : "#/settings");
+    const messages = [...document.querySelectorAll<HTMLElement>(".toast")].filter((toast) => within(toast).queryByText("Copy")).map((toast) => toast.querySelector("p")?.textContent);
+    await go(hash);
+    openTab(tab);
+    const inBoxes = [...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((box) => box.value);
+    const stored = JSON.stringify(real._dump());
+    const lost = typed.filter(([, text]) => !messages.some((message) => message?.includes(`: "${text!.replace("T", " ")}"`)) && !inBoxes.includes(text!) && !stored.includes(text!));
+    expect(lost).toEqual([]);
   });
 });
 

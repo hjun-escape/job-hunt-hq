@@ -19,8 +19,8 @@ Qualities required by the user: editable, useful, configurable, reusable, servic
 - **State:** the page subscribes to each collection with `onSnapshot` (10 subscriptions, under the 64 cap) and keeps them in an in-memory store exposed through React context. All writes go through a repository layer that validates the document, stamps `updatedAt`, and appends activity where relevant.
 - **Sharing, changing:** only Editors and the owner (`admin`) can write. The first `db` rule in `capabilities.json` is for the root, `{ "path": "", "read": "view", "write": "admin" }`: everyone who can open the page reads, and the server refuses every other write, also one that does not come from the page. Without a rule for the root the platform's default holds, which lets everyone write who can open the page. The rules belong to a published version, so a copy published without this one stays open to changes and deletions in `applications`, `companies`, `interviews`, `prep` and `settings` until it is published again with the new `capabilities.json`. The page asks one question before it offers a change, `Repository.readOnly`: true without storage, after storage failed, or when `user.canEdit()` is false. Controls that change something stay in place and are switched off. A text box that shows what is stored is read-only instead, because its text may be longer than the box and Tab passes over a box that is switched off. So is a box for something new while text stands in it, as when storage fails in the middle of the typing. There is no level that changes records without seeing the private pages.
 - **Sharing, private pages (v0.3.4):** `db` access rules make `contacts`, `assets`, `answers` and `profile` readable and writable only by Editors and the owner (`admin`). Anyone below Editor gets those paths as if they were empty; the server enforces it, so the page cannot leak them. The page does not tell such a viewer that there are none: it says that contacts are hidden, "Hidden from you" where an application or a round holds the id of a hidden record, and how many attached answers are hidden. The Contacts, Assets, Answers and Profile tabs are hidden from such viewers and their routes say "This page is hidden from you", whether or not there is such a record. `dev.html?viewer` previews all this with the rules in `capabilities.json` themselves. Rules work per path, not per field, so free text elsewhere (application notes and next actions; interview notes, meeting links and interviewer names) stays visible to everyone the artifact is shared with. Showing a list of a hidden collection without its contents would need the record split into a visible part and a hidden part (for assets: name, kind and version visible; the file id hidden).
-- **Concurrency:** writes are last-writer-wins. Acceptable for one user. Schema migrations run once, guarded by an `acquire` lease on `settings/main`.
-- **Capacity:** the store allows 5,000 documents and 256 KiB per document. Activity history is embedded inside each application (capped at the most recent 200 entries) so record counts stay far below the cap.
+- **Concurrency:** a change reads the stored record first and is refused (`changed_elsewhere`) when it would replace something that the person has not been shown. Between that reading and the save the last writer wins. Schema migrations run once, guarded by an `acquire` lease on `settings/main`.
+- **Capacity:** the store allows 5,000 documents and 256 KiB per document. Activity history is embedded inside each application (capped at 200 entries, of which the oldest that are no change of stage go first) so record counts stay far below the cap.
 
 ## 3. Data model
 
@@ -34,7 +34,7 @@ All collections are top-level so filters scan one collection. IDs are client-gen
 - `priorityWeights: {desire: number, fit: number, likelihood: number}` (default 0.4 / 0.35 / 0.25)
 - `followUpCadenceDays: number` (default 7) — days after last contact before a contact is flagged
 - `pickLists`: editable option lists, each entry `{id, label, color?, archived?}` plus type-specific fields:
-  - `statuses` — adds `group: "open" | "won" | "lost"` and `stageRank: number` (funnel order). Defaults, in rank order: Saved, Preparing, Applied, Screening, Online assessment, Interviewing, Final round, Offer, Negotiating (all `open`); Accepted (`won`); Rejected, Withdrawn, Ghosted (`lost`). Won statuses carry the highest `stageRank` (one above Negotiating); lost statuses have `stageRank` 0 and never advance the funnel.
+  - `statuses` — adds `group: "open" | "won" | "lost"` and `stageRank: number` (funnel order). Defaults, in rank order: Saved, Preparing, Applied, Screening, Online assessment, Interviewing, Final round, Offer, Negotiating (all `open`); Accepted (`won`); Rejected, Withdrawn, Ghosted (`lost`). Won statuses carry the highest `stageRank` (one above Negotiating); the default lost statuses have `stageRank` 0. One that becomes lost later keeps its rank, and no lost status advances the funnel.
   - `channels` — Company site, LinkedIn, Referral, Recruiter inbound, Indeed, Glassdoor, Wanted, 사람인, JobKorea, 프로그래머스, 링커리어, Career fair, Cold outreach, Other
   - `countries` — CA, US, KR (extensible)
   - `workModes` — Remote, Hybrid, Onsite
@@ -56,29 +56,29 @@ All collections are top-level so filters scan one collection. IDs are client-gen
 - `countryId`, `city?: string`, `workModeId?`, `employmentTypeId?`, `hiringTrackId?`, `levelId?`, `roleFamilyId?`
 - `channelId`, `sourceNote?: string`
 - `deadline?: {at: string (ISO UTC), tz: string, dateOnly: boolean}` — date-only deadlines are stored as 23:59:59 in `tz`
-- `appliedAt?: string` (ISO date)
+- `appliedAt?: string` (ISO date), `appliedDayUnknown?: boolean` (applied to, but nobody knows when)
 - `statusId: string`, `closedReasonId?: string`, `closedAt?: string`
 - `tier: "A" | "B" | "C" | null`, `desire: 1..5 | null`, `fit: 1..5 | null`, `likelihood: 1..5 | null`
 - `comp?: {min?: number, max?: number, currency: string, period: "year" | "month" | "hour", note?: string}`
 - `needsSponsorship: boolean | null`, `sponsorshipOffered: boolean | null`
 - `resumeAssetId?`, `coverLetterAssetId?`, `referrerContactId?`, `recruiterContactId?`
 - `answerIds: string[]` — answers used in this application
-- `nextAction?: string`, `nextActionDue?: string` (ISO date)
+- `nextAction?: string`, `nextActionDue?: string` (ISO date), `nextActionWaiting?: boolean` (the next step is somebody else's)
 - `jobDescription?: string` — pasted JD, used by AI drafting
 - `tags: string[]`, `notes: string` (markdown)
-- `activity: Array<{at: string, type: "status" | "note" | "interview" | "contact" | "file", from?: string, to?: string, text?: string}>` — appended on status change and by explicit "log" actions; capped at 200 most recent
-- `maxStageRank: number` — highest `stageRank` ever reached, maintained on status change; drives the funnel
+- `activity: Array<{at: string, type: "status" | "note" | "interview" | "contact" | "file", from?: string, to?: string, text?: string}>` — appended on status change and by explicit "log" actions; capped at 200, the oldest that are no change of stage go first
+- `maxStageRank: number`: highest `stageRank` ever reached, maintained on status change; a lost stage counts as 0. The funnel reads `highestRank`, which takes it into account ("Day of applying" in `2026-12-25-shared-parts.md`)
 
 ### 3.3 `companies/{id}`
 - `name`, `website?`, `industry?`, `size?`, `hq?`, `cities: string[]`, `techStack: string[]`
-- `sponsorship: Record<countryId, {policy: "yes" | "no" | "unknown", note?: string}>`
+- `sponsorship: Record<countryId, {policy: "yes" | "no" | "unknown", note?: string}>`, with a `note?: string` beside the countries for a text that an import wrote in place of all of them
 - `interviewProcess: string` (markdown), `sources: Array<{label, url}>`, `notes: string`
 
 ### 3.4 `contacts/{id}`
 - `name`, `companyId?`, `title?`, `relationshipId`, `email?`, `phone?`, `linkedin?`
 - `lastContactedAt?: string`, `followUpEveryDays?: number` (overrides global cadence)
-- `referral?: {status: "not_asked" | "asked" | "agreed" | "submitted" | "declined", askedAt?, submittedAt?}`
-- `reference?: {consentAt?: string, usedInApplicationIds: string[], lastNotifiedAt?: string}`
+- `referral?: {status: "not_asked" | "asked" | "agreed" | "submitted" | "declined", askedAt?, submittedAt?, note?}`
+- `reference?: {consentAt?: string, usedInApplicationIds: string[], lastNotifiedAt?: string, note?: string}`
 - `notes: string`
 
 ### 3.5 `assets/{id}` — document records (the file itself lives in the `assets` capability)
@@ -107,7 +107,7 @@ All collections are top-level so filters scan one collection. IDs are client-gen
 - `links: Array<{label, url}>` (GitHub, LinkedIn, portfolio)
 - `education: Array<{school, degree, field, start, end, gpa?, notes?}>`
 - `employment: Array<{company, title, start, end?, location?, summary}>`
-- `salaryExpectations: Record<countryId, {min?, max?, currency}>`
+- `salaryExpectations: Record<countryId, {min?, max?, currency, note?}>`; beside the countries a `note?: string`, as for `workAuth`, for a text that stood in place of all of them
 - `noticePeriod?: string`, `earliestStart?: string`
 - `workAuth: Record<countryId, {status: string, permitType?: string, expiresAt?: string, needsSponsorship: boolean | null, formSentence: string, notes?: string}>`
 - `sensitiveNote: string` — where passport / SIN / SSN / 주민번호 live. The numbers themselves are never stored.
@@ -115,22 +115,22 @@ All collections are top-level so filters scan one collection. IDs are client-gen
 ## 4. Domain rules (pure functions, unit-tested)
 
 - **Priority score:** `score = 100 × (w.desire×desire + w.fit×fit + w.likelihood×likelihood) / (5 × (w.desire + w.fit + w.likelihood))`, rounded to an integer; `null` when any input is null. Tier stays manual; the app shows a suggested tier (A ≥ 75, B ≥ 50, else C).
-- **Status change:** append an activity entry, set `closedAt` when moving into a `won`/`lost` status and clear it when moving back to `open`, and set `maxStageRank = max(maxStageRank, newStatus.stageRank)`.
-- **Funnel:** for a set of applications, count how many reached each open stage using `maxStageRank ≥ stageRank`; conversion between consecutive stages is `reached[n+1] / reached[n]`. Grouped by channel and by resume version. Never counts lost statuses as stages.
+- **Status change:** append an activity entry, set `closedAt` when moving into a `won`/`lost` status and clear it when moving back to `open`, and set `maxStageRank = max(maxStageRank, newStatus.stageRank)`, where a lost stage counts as 0.
+- **Funnel:** for a set of applications, count how many reached each open stage using `highestRank ≥ stageRank` (`highestRank` in `stage.ts`); conversion between consecutive stages is `reached[n+1] / reached[n]`. Grouped by channel and by resume version. Never counts lost statuses as stages.
 - **Due this week:** items whose date falls in `[startOfToday, startOfToday + 7 days)` in `homeTz`: deadlines and `nextActionDue` of open applications, and pending interviews' `scheduledAt` (interviews whose application was deleted are ignored). Items are merged into one list sorted by time.
-- **Overdue:** open applications with `nextActionDue < today` (home tz), and open applications whose deadline has passed while `appliedAt` is still empty.
+- **Overdue:** open applications with `nextActionDue < today` (home tz), and open applications whose deadline has passed and that count as not applied to (`progressOf`).
 - **Follow-up flags:** contacts linked as referrer or recruiter to an open application whose `lastContactedAt` is older than their cadence (the contact's own `followUpEveryDays`, else the settings default) or who have never been contacted.
 - **Timezones:** all instants stored as ISO UTC with the source IANA zone. Display in `homeTz`; when the source zone differs, show the source time beside it. Date-only deadlines never shift dates when rendered.
 - **Money:** `normalized = amount × fxRates[currency]` when `currency ≠ displayCurrency` and a rate exists; otherwise the normalized column shows a dash and a "set rate in Settings" hint.
 - **CSV:** top-level scalar fields as columns; arrays joined with `"; "`; nested objects serialized as JSON; RFC 4180 quoting; UTF-8 with BOM so Excel opens Korean text correctly. Text cells that start with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` so spreadsheets never evaluate them (numbers are never prefixed; the apostrophe is visible on import and is the accepted cost).
-- **Backup validation:** a backup is accepted when `schemaVersion ≤ current`, `settings` carries well-typed scalars (`homeTz`, `displayCurrency`, `followUpCadenceDays`, finite `fxRates`, `priorityWeights`, a numeric `schemaVersion` when present), `settings.pickLists` carries every list as an array of `{id, label}` entries (statuses also `group` and `stageRank`), `profile` carries its list and map fields, every collection is an array of objects whose string `id` fits the store's path grammar (letters, digits, `_ - . ~ : @ +`; never `.`, `..` or `/`), and referenced pick-list ids exist in the backup's settings; otherwise a list of human-readable problems is returned and nothing is written. Restore still normalizes settings, profile and every document through their defaults and factories so absent optional fields get defaults.
+- **Backup validation:** a backup is accepted when `schemaVersion ≤ current`, `settings` carries well-typed scalars (`homeTz`, `displayCurrency`, `followUpCadenceDays`, finite `fxRates`, `priorityWeights`, a numeric `schemaVersion` when present), `settings.pickLists` carries every list as an array of `{id, label}` entries, `profile` carries its list and map fields, and every collection is an array of objects whose string `id` fits the store's path grammar (letters, digits, `_ - . ~ : @ +`; never `.`, `..` or `/`); otherwise a list of human-readable problems is returned and nothing is written. A record may name a pick-list entry that is gone: a tracker can hold such records and takes its own file back. Restore still normalizes settings, profile and every document through their defaults and factories so absent optional fields get defaults.
 
 ## 5. Screens
 
 Navigation: left rail (collapses to a bottom bar under 720 px) with Dashboard, Applications, Companies, Contacts, Interviews, Assets, Answers, Prep, Profile, Settings. Global search box matches company, title, contact name, answer title.
 
 - **Dashboard:** "Due this week" list; "Overdue" list; pipeline count per open status; funnel chart (reached-stage bars) with a toggle for grouping by channel or by resume version; upcoming interviews in home tz; follow-up flags.
-- **Applications:** table view with column chooser, sort, and filters (country, status, tier, channel, sponsorship, tag, text). Kanban view grouped by status with drag-to-move (moving triggers the status-change rule). Quick-add form: URL, title, company (creates the company if new), country; files under Saved. Detail panel with tabs: Overview (all fields), Interviews (rounds for this application, add round), Answers (attach from bank, draft with AI), Activity (log plus manual note), Notes.
+- **Applications:** table view with column chooser, sort, and filters (country, status, tier, channel, sponsorship, tag, text). Kanban view grouped by status with drag-to-move (moving triggers the status-change rule); applications whose status is gone share one last column. Quick-add form: URL, title, company (creates the company if new), country; files under Saved. Detail panel with tabs: Overview (all fields), Interviews (rounds for this application, add round), Answers (attach from bank, draft with AI), Activity (log plus manual note), Notes.
 - **Companies:** list with search; detail editor including sponsorship-per-country matrix and interview-process notes; shows linked applications and contacts.
 - **Contacts:** list with relationship filter and follow-up flags; detail editor; reference section appears when relationship is Reference.
 - **Assets:** list grouped by kind; detail editor with PDF upload (drag-drop or picker), a "Download file" button that fetches the stored file in-frame and offers it through the downloads capability (the `/_blob/` path resolves only inside the artifact frame, so it is never opened in a new tab; the button is replaced by a note when downloads are unavailable), "Remove file" with confirmation; shows which applications use the asset and its screen-rate from the funnel.
@@ -165,7 +165,7 @@ Error handling: `not_granted`/`sampling_disabled`/`not_declared`/`capability_dis
 - **Backup JSON:** `{app: "job-hunt-hq", schemaVersion, exportedAt, settings, profile, applications[], companies[], contacts[], assets[], answers[], interviews[], prep[]}`. Uploaded files are not included; their ids are. The file of somebody who may not edit names in `leftOut` which of `contacts`, `assets`, `answers` and `profile` are not in it, beside the empty lists and the blank profile (one that equals `defaultProfile` but for `updatedAt`), and is then named `job-hunt-hq-partial-backup-<day>.json`. For a viewer that is all four. Whoever holds one of them all the same, because their rights could not be read or the tracker has no rules, has it in the file, and it is not named. With all four there, the file is a backup like any other. The line under the export buttons goes by the same: it names the parts that are missing as hidden, says that an export holds the profile where that is not one of them, and with none missing it says what it says to an Editor.
 - **CSV:** one file per collection, from the same flattening rules as the domain CSV function. Somebody who may not edit is offered each of `contacts`, `assets` and `answers` only while the page holds a record of it.
 - **Restore:** file picker → validate (section 4) → choose Merge (upsert by id) or Replace (delete all then write). Settings always come from the file, and so does the profile unless `leftOut` names it. What `leftOut` names stays as it is in both modes: nothing of it is written, even where the file holds something, and nothing is deleted. The restore box says which parts these are, but not who saved the file, because an owner with a new tracker whose rights could not be read gets such a file too. It does not count them. With a file that leaves out a list, the second choice and the question that follows it are called "Replace the lists in this file" and not "Replace everything", and both the box and the question name the lists that Replace deletes from. Anything else in `leftOut` changes nothing. In Merge, pick-list entries added since the backup are kept (union by id, the file's entries first). So they are in Replace with a file that leaves something out, because a record that stays may name one; the label and the order of the file's own entries count there too. Writes proceed sequentially with a progress bar; `resource_exhausted` backs off and continues; `quota_exceeded`, and any other error storage refuses to retry, stops and reports how many documents were written (with the reason).
-- A blank tracker for another person is the app itself with an empty store; a "Reset to defaults" action in Settings rewrites `settings/main` from defaults.
+- A blank tracker for another person is the app itself with an empty store; a "Reset to defaults" action in Settings rewrites `settings/main` from defaults; entries that records use stay.
 
 ## 9. Degraded modes and errors
 

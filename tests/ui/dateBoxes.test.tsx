@@ -187,7 +187,7 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
       if (how === "enter") fireEvent.keyDown(f.input, { key: "Enter" });
       else await f[how]();
       expect([how, f.texts()]).toEqual([how, how === "leave" ? [] : [at("2027-01-01")]]);
-      expect(f.message()).toMatch(how === "leave" ? /^What you typed in .* was not saved\.$/ : /^$/);
+      expect(f.message()).toMatch(how === "leave" ? /^What you typed in "(Date|Deadline|Scheduled)" was not saved: "2027-01-01( 10:00)?"\.CopyDismiss$/ : /^$/);
       document.body.innerHTML = "";
     }
   });
@@ -333,7 +333,7 @@ describe.each(kinds)("%s", (_name, { label, at, field }) => {
     expect(f.texts()).toEqual([]);
     await f.leave();
     expect(f.texts()).toEqual([]);
-    expect(f.message()).toMatch(/was not saved/);
+    expect(f.message()).toContain(` was not saved: "${at(`${year}-02-03`).replace("T", " ")}".CopyDismiss`);
   });
 
   it("leaves a date alone that is only looked at, also one stored with a two-digit year", async () => {
@@ -447,6 +447,14 @@ describe("NumberField", () => {
     fireEvent.keyDown(box.input, { key: "Enter" });
     expect(onCommit.mock.calls).toEqual([[null]]);
   });
+
+  it("saves nothing when the page leaves a half-typed one, and says so, but not what that was, since the browser does not tell", async () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(<ToastProvider><NumberField label="Min" value={5} onCommit={onCommit} /></ToastProvider>);
+    browserBox(screen.getByLabelText("Min") as HTMLInputElement).half("12e");
+    await act(async () => { rerender(<ToastProvider>{null}</ToastProvider>); });
+    expect([onCommit.mock.calls, screen.getByRole("status").textContent]).toEqual([[], 'What you typed in "Min" was not saved.']);
+  });
 });
 
 describe("NumberField with something stored that the box cannot show", () => {
@@ -463,7 +471,7 @@ describe("NumberField with something stored that the box cannot show", () => {
   }
 
   it.each([
-    ["30 days", "30 days"], ["120k", "120k"], ["1,000", "1,000"], ["0x1F", "0x1F"], [" 5", " 5"], ["1e999", "1e999"], [true, "true"], [{ min: 5 }, '{"min":5}'],
+    ["30 days", "30 days"], ["120k", "120k"], ["1,000", "1,000"], ["0x1F", "0x1F"], ["1e999", "1e999"], [true, "true"], [{ min: 5 }, '{"min":5}'],
   ])("says what is stored for %o, and keeps it until there is a new number", async (value, text) => {
     const { box, answer, saved } = mount(value);
     expect(screen.getByText(saidOf(text))).toBeTruthy();

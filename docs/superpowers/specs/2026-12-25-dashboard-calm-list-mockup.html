@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dashboard, Job Hunt HQ</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%232f6fed' d='M3 2h2.2v16H3zM6.8 3H18l-3.4 4L18 11H6.8z'/%3E%3C/svg%3E">
+<script>
+  // ?theme=light or ?theme=dark forces a theme; without it the page follows the system
+  (function () { var t = new URLSearchParams(location.search).get("theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* ---------- tokens: lift this block into the app's tokens.css ---------- */
+:root {
+  color-scheme: light;
+  --page: #ffffff;          /* the sheet everything is written on, the menu too */
+  --raised: #ffffff;        /* drawers, menus, messages */
+  --hover: #f6f5f2;
+  --active: #e9e8e3;        /* a pressed control, a selected row */
+  --line: #ecebe6;          /* between rows */
+  --line-run: #d6d4cd;      /* where a new stage or day starts */
+  --line-strong: #b9b7ae;   /* under a section heading */
+  --control: #8b8981;       /* outlines of fields and buttons, bars, 3:1 */
+  --text: #1c1c1a;
+  --muted: #62615b;
+  --accent: #2f6fed;        /* the one blue: the mark, what to do today, focus */
+  --on-accent: #ffffff;
+  --danger: #b3261e;        /* one mark per section, never a whole list */
+  --warn: #8a5200;          /* a clash that needs a decision */
+  --float: 0 6px 20px rgba(28, 28, 26, .14);
+
+  --font: "IBM Plex Sans KR", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --fs-lead: 28px;          /* what to do today, and nothing else */
+  --fs-title: 20px;
+  --fs-section: 16px;
+  --fs-body: 14px;
+  --fs-small: 13px;
+
+  --radius: 6px;
+  --gap: 14px;
+  --control-h: 32px;
+  --row-pad: 9px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #141413; --raised: #252522; --hover: #1e1e1c; --active: #2f2f2b;
+    --line: #262623; --line-run: #3a3a35; --line-strong: #55544d; --control: #79786f;
+    --text: #ecebe6; --muted: #a9a89f;
+    --accent: #7aa2ff; --on-accent: #101010;
+    --danger: #f2938f; --warn: #e3b562; --float: 0 6px 20px rgba(0, 0, 0, .5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #141413; --raised: #252522; --hover: #1e1e1c; --active: #2f2f2b;
+  --line: #262623; --line-run: #3a3a35; --line-strong: #55544d; --control: #79786f;
+  --text: #ecebe6; --muted: #a9a89f;
+  --accent: #7aa2ff; --on-accent: #101010;
+  --danger: #f2938f; --warn: #e3b562; --float: 0 6px 20px rgba(0, 0, 0, .5);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--text); font: 400 var(--fs-body)/20px var(--font); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; word-break: keep-all; overflow-wrap: anywhere; }   /* Korean breaks between words */
+h1, h2, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+.muted { color: var(--muted); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 60; background: var(--raised); padding: 12px 14px; border: 1px solid var(--control); border-radius: var(--radius); }
+.skip:focus { top: 12px; }
+
+/* ---------- shell ----------
+   1440 = 200 menu + 32 + 856 list + 32 + 288 side + 32 */
+.shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
+.nav { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--line); padding: 20px 12px; }
+.brand { display: flex; align-items: center; white-space: nowrap; gap: 8px; height: 36px; padding: 0 10px; margin-bottom: 20px; font-weight: 600; }
+.brand svg { flex: none; width: 17px; height: 17px; fill: var(--accent); }
+.nav-item { display: block; width: 100%; padding: 7px 10px; margin-bottom: 2px; border: 0; border-radius: var(--radius); background: none; color: var(--muted); text-align: left; cursor: pointer; }
+.nav-item:hover { color: var(--text); background: var(--hover); }
+.nav-item[aria-current] { color: var(--text); font-weight: 600; }
+.nav-more { display: none; }
+.main { min-width: 0; padding: 0 32px 48px; }
+.main:focus { outline: none; }
+.top, .page, .foot { max-width: 1360px; }
+
+/* ---------- title row: the same on every page ---------- */
+.top { display: flex; align-items: center; gap: 12px; padding: 20px 0 12px; border-bottom: 1px solid var(--line-strong); }
+.title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.title h1 { font-size: var(--fs-title); line-height: 28px; font-weight: 600; letter-spacing: -.005em; }
+.search { position: relative; width: 352px; }
+.search svg { position: absolute; left: 10px; top: 50%; margin-top: -7px; width: 14px; height: 14px; stroke: var(--muted); fill: none; stroke-width: 1.5; pointer-events: none; }
+.search input { width: 100%; height: 36px; padding: 0 10px 0 32px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--page); text-overflow: ellipsis; }
+.search input::placeholder { color: var(--muted); opacity: 1; }
+.search input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--page); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn:hover { background: var(--hover); }
+.btn svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+
+/* ---------- the page: one list, and from 1360 px one slim side column ---------- */
+.list, .side, .foot { container: list / inline-size; min-width: 0; }
+.group { margin-top: 32px; }
+.group-head { display: flex; align-items: baseline; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-strong); }
+.group-head h2 { scroll-margin-top: 16px; font-size: var(--fs-section); line-height: 24px; font-weight: 600; }
+.group-head h2:focus { outline: none; }
+.count { font-size: var(--fs-section); font-weight: 600; color: var(--muted); }
+.count.is-late { color: var(--danger); }
+.aside { margin-left: auto; font-size: var(--fs-small); color: var(--muted); text-align: right; }
+
+/* rows: label, task, company, role, when, action. Every row on the page uses these columns. */
+.row, .fold { --k: 82px; --t: 166px; --w: 76px; --a: 102px; position: relative; isolation: isolate; display: grid; column-gap: var(--gap); align-items: baseline; padding: var(--row-pad) 0; }
+.row, .fold { grid-template-columns: var(--k) minmax(var(--t), 1.7fr) 118px minmax(0, 1fr) var(--w) var(--a); }
+.row.far { --w: 124px; }                                          /* two clocks, or "Applied 25 days ago" */
+.row::before { content: ""; position: absolute; top: 0; left: calc(var(--k) + var(--gap)); right: 0; border-top: 1px solid var(--line); }
+.row.first::before, .fold::before { left: 0; border-color: var(--line-run); }
+.rows > li:first-child::before { display: none; }
+.row::after { content: ""; position: absolute; inset: 1px -8px; z-index: -1; border-radius: var(--radius); }
+.row:has(.task:hover)::after { background: var(--hover); }
+.key { grid-column: 1; font-size: var(--fs-small); font-weight: 500; }
+.row:not(.first) .key { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.what { grid-column: 2; min-width: 0; }
+.ago { display: none; }
+.task { font-weight: 500; }
+.t, .role, .co { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* the whole text is on the application */
+.task::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--radius); }   /* the whole row opens the application */
+.task:focus-visible { outline: none; }
+.task:focus-visible::before { outline: 2px solid var(--accent); inset: 1px -8px; }
+.row:focus-within, .fold:focus-within { z-index: 1; }
+.note { display: block; font-size: var(--fs-small); color: var(--muted); }
+.clash { color: var(--warn); font-weight: 500; }
+.org { display: contents; }
+.co { grid-column: 3; }
+.role { grid-column: 4; font-size: var(--fs-small); color: var(--muted); }
+.time { grid-column: 5; text-align: right; }
+.when, .there { display: block; white-space: nowrap; }
+.there { font-size: var(--fs-small); color: var(--muted); }
+.act { grid-column: -2 / -1; position: relative; z-index: 2; display: flex; align-items: center; align-self: start; height: 20px; }
+.no-key .what { grid-column: 1 / 3; }
+.no-key::before { left: 0; }
+.quiet .role { grid-column: 3 / 5; }
+.quiet .when { font-size: var(--fs-small); color: var(--muted); }
+
+/* the action: a circle and a word, quiet until the row is under the pointer */
+.do { display: inline-flex; align-items: center; gap: 6px; flex: none; height: var(--control-h); margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.do svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--control); stroke-width: 1.5; }
+.do .tick { opacity: 0; stroke: currentColor; }
+.row:hover .do, .fold:hover .do, .do:focus-visible { color: var(--text); }
+.do:focus-visible { outline-offset: 0; }
+.do:hover { background: var(--active); }
+.do:hover svg, .do:focus-visible svg { stroke: currentColor; }
+.do:hover .tick, .do:focus-visible .tick { opacity: 1; }
+@media (hover: none) { .do { color: var(--text); } }
+.prep { font-size: var(--fs-small); color: var(--muted); white-space: nowrap; }
+.prep.none { color: var(--text); font-weight: 500; }
+
+/* today: size and space carry it, not a filled button */
+.big { grid-template-columns: minmax(0, 1fr) auto; padding: 20px 0; }
+.big::before { left: 0; border-color: var(--line-run); }
+.big .key, .big .time { display: none; }
+.big .what { grid-column: 1; }
+.big .task { font-size: var(--fs-lead); line-height: 34px; font-weight: 600; letter-spacing: -.012em; }
+.big .org { display: block; grid-column: 1; margin-top: 2px; font-size: var(--fs-section); line-height: 24px; }
+.big .co { font-weight: 500; }
+.big.long .task { font-size: 20px; line-height: 28px; letter-spacing: 0; }
+.big .lead { display: block; margin-bottom: 4px; font-size: var(--fs-small); color: var(--muted); }
+.big .co, .big .role { display: inline; }
+.big .co::after { content: ","; font-weight: 400; color: var(--muted); }
+.big .role { font-size: inherit; }
+.big .act { grid-row: 1 / span 2; align-self: center; height: auto; }
+.big .do { justify-content: center; gap: 8px; min-width: 136px; height: 40px; margin: 0; border: 1px solid var(--control); color: var(--text); font-weight: 500; }
+.big .do svg { width: 16px; height: 16px; stroke: var(--accent); stroke-width: 1.75; }
+.big .do:hover, .big .do:active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.big .do:hover svg { stroke: currentColor; }
+
+/* a finished row says so where it stands; Undo is where the action was */
+.undo { color: var(--muted); }
+.undo .what { grid-column: 2 / 6; }
+.undo.big .what, .undo.no-key .what { grid-column: 1 / -2; }
+.undo .do { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.undo.big { align-content: center; align-items: center; }
+.undo.big .do, .undo.big .do:hover { text-decoration: none; background: none; border-color: var(--control); color: var(--text); }
+.undo.big .do:hover { background: var(--active); }
+.undo.big .what { font-size: var(--fs-section); line-height: 24px; }
+.leaving { overflow: hidden; height: 0 !important; min-height: 0 !important; padding-block: 0 !important; opacity: 0; transition: height .18s ease-out, padding .18s ease-out, opacity .12s ease-out; }
+.empty { padding: 20px 0; font-size: var(--fs-section); line-height: 24px; }
+
+/* what could change the day: label column, then one plain sentence */
+.facts { padding: 12px 0 0; border-top: 1px solid var(--line-run); }
+.fact { position: relative; display: grid; grid-template-columns: 82px minmax(0, 1fr); column-gap: var(--gap); padding: 3px 0; }
+.said { text-wrap: pretty; }
+.fact .label { font-size: var(--fs-small); font-weight: 500; }
+.fact b { font-weight: 500; }
+.fact:hover .said { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px; }
+
+/* a line that opens in place */
+.fold-what { grid-column: 1 / 3; font-weight: 500; }
+.fold-who { grid-column: 3 / 6; font-size: var(--fs-small); color: var(--muted); }
+.fold::before { content: ""; position: absolute; top: 0; right: 0; border-top: 1px solid var(--line-run); }
+.fold .do svg { stroke: currentColor; transition: transform .15s ease-out; }
+.fold .do[aria-expanded="true"] svg { transform: rotate(180deg); }
+.show-all { display: none; }
+
+/* interviews where the space is narrow: both clocks in one column, one above the other */
+.day { padding-top: 12px; font-size: var(--fs-small); font-weight: 500; }
+.iv { position: relative; isolation: isolate; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 5px 0; }
+.iv::after { content: ""; position: absolute; inset: 0 -8px; z-index: -1; border-radius: var(--radius); }
+.iv:has(.task:hover)::after { background: var(--hover); }
+.iv .task:focus-visible::before { inset: 0 -8px; }
+.iv .sub { grid-column: 2 / -1; font-size: var(--fs-small); color: var(--muted); }
+.iv .clock { font-size: var(--fs-small); color: var(--muted); }
+
+/* ---------- stages: one thin line across the page, each name written once ---------- */
+.stages { display: grid; grid-template-columns: 88px repeat(9, minmax(0, 1fr)); grid-template-rows: auto auto auto auto; column-gap: 8px; padding-top: 12px; }   /* 88 + 8 = where every task starts */
+.stage { display: grid; grid-row: 1 / span 4; grid-template-rows: subgrid; font-size: var(--fs-small); }
+.stage .name { align-self: end; color: var(--muted); }
+.stage a.name:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.stage .now { padding-top: 2px; font-size: var(--fs-section); line-height: 24px; font-weight: 500; }
+.stage .bar { height: 3px; margin: 8px 0 6px; background: var(--line-run); }
+.stage .bar i { display: block; height: 3px; background: var(--control); }
+.stage .got { color: var(--muted); }
+.stage.zero .now { font-weight: 400; color: var(--muted); }
+.stages-head .now, .stages-head .got { font-size: var(--fs-small); font-weight: 500; color: var(--text); }
+.stages-head .bar { background: none; }
+.stages-note { margin-top: 12px; font-size: var(--fs-small); color: var(--muted); }
+
+/* stages by channel or by resume: the same columns, one line for each */
+.pick { display: flex; gap: 4px; margin: -6px -8px -6px auto; }
+.pick label { position: relative; padding: 6px 8px; border-radius: var(--radius); font-size: var(--fs-small); color: var(--muted); cursor: pointer; }
+.pick label:hover { background: var(--hover); }
+.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.pick label:has(:checked) { color: var(--text); font-weight: 600; }
+.pick label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.split { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-small); }
+.split th, .split td { padding: 9px 8px 9px 0; text-align: left; vertical-align: top; font-weight: 400; border-top: 1px solid var(--line); }
+.split thead th { padding-top: 12px; border-top: 0; color: var(--muted); vertical-align: bottom; }
+.split th:first-child { width: 20%; font-weight: 500; font-size: var(--fs-body); }
+.split td b { display: block; font-size: var(--fs-body); font-weight: 500; }
+.split td.zero b { color: var(--muted); font-weight: 400; }
+.split-list { display: none; }
+.split-list li { padding: 9px 0; border-top: 1px solid var(--line); }
+.split-list li:first-child { border-top: 0; }
+.split-list b { font-weight: 500; }
+.more { display: flex; align-items: center; height: 40px; border: 0; background: none; padding: 0; font-weight: 500; cursor: pointer; }
+.more:hover { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px; }
+li.more-row { border-top: 1px solid var(--line); }
+
+.start { max-width: 520px; padding: 20px 0; }
+.start p { margin: 0 0 16px; font-size: var(--fs-section); line-height: 24px; }
+.start button { height: 40px; padding: 0 16px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-weight: 500; cursor: pointer; }
+
+/* ---------- message ---------- */
+.message { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); box-shadow: var(--float); }
+.message:empty { display: none; }
+
+/* ---------- the list, by the width it has ---------- */
+@container list (min-width: 940px) {                            /* room to spare goes between the columns */
+  .row, .fold, .row.far { --k: 104px; --w: 136px; --gap: 20px; grid-template-columns: var(--k) minmax(170px, 2fr) minmax(120px, .8fr) minmax(0, 1.2fr) var(--w) var(--a); }
+  .big { grid-template-columns: minmax(0, 1fr) auto; }
+  .fact { grid-template-columns: 104px minmax(0, 1fr); column-gap: 20px; }
+  .stages { grid-template-columns: 112px repeat(9, minmax(0, 1fr)); column-gap: 12px; }
+}
+@container list (max-width: 815px) {                            /* company over role */
+  .row, .fold { grid-template-columns: var(--k) minmax(var(--t), 1.4fr) minmax(0, 1fr) var(--w) var(--a); }
+  .org { display: block; grid-column: 3; }
+  .co, .role { display: block; }
+  .time { grid-column: 4; }
+  .undo .what { grid-column: 2 / 5; }
+  .fold-who { grid-column: 3 / 5; }
+  .quiet .role { font-size: var(--fs-body); }
+  .big { grid-template-columns: minmax(0, 1fr) auto; }
+  .big .co, .big .role { display: inline; }
+}
+@container list (max-width: 679px) {                            /* the label moves above its rows */
+  .row, .fold { --r: 1; grid-template-columns: minmax(var(--t), 1.4fr) minmax(0, 1fr) var(--w) var(--a); }
+  .row.first:not(.big):not(.no-key) { --r: 2; }
+  .row::before { left: 0; }
+  .key { grid-column: 1 / -1; padding: 2px 0 6px; }
+  .what { grid-column: 1; }
+  .org { grid-column: 2; }
+  .time { grid-column: 3; }
+  .what, .org, .time, .act { grid-row: var(--r); }
+  .no-key .what { grid-column: 1; }
+  .undo .what { grid-column: 1 / 4; }
+  .fold-what, .fold-who { grid-column: 1 / 4; }
+  .fold .act { grid-row: 1; }
+  .big { grid-template-columns: minmax(0, 1fr) auto; }
+  .big .org { grid-column: 1; grid-row: 2; }
+  .big .act { grid-row: 1 / span 2; }
+}
+@container list (max-width: 819px) {
+  .split { display: none; }
+  .split-list { display: block; }
+                            /* the stage line stands up: the same four facts, one row each */
+  .stages { display: block; padding-top: 6px; }
+  .stage { grid-template-columns: 124px 32px minmax(0, 1fr) 76px; column-gap: 12px; align-items: center; padding: 4px 0; font-size: var(--fs-body); }
+  .stage { grid-template-rows: auto; }
+  .stage .name { align-self: center; }
+  .stage .now, .stage .got { padding: 0; text-align: right; font-size: var(--fs-body); line-height: 20px; }
+  .stages-head .now, .stages-head .got { font-size: var(--fs-small); white-space: nowrap; }
+  .stage .bar { margin: 0; }
+}
+@container list (max-width: 539px) {                            /* phone and side column */
+  .row { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; padding: 11px 0; }
+  .what { display: contents; }
+  .task { grid-column: 1 / 3; grid-row: var(--r); }
+  .org { grid-column: 1 / 3; grid-row: calc(var(--r) + 1); font-size: var(--fs-small); color: var(--muted); }
+  .co, .role { display: inline; font-size: inherit; }
+  .org { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .big .org { display: block; }
+  .co { color: var(--text); }
+  .co::after { content: ","; color: var(--muted); }
+  .time { grid-column: 1; grid-row: calc(var(--r) + 2); text-align: left; font-size: var(--fs-small); }
+  .note { grid-column: 2; grid-row: calc(var(--r) + 2); }
+  .by-day .time { display: none; }                              /* the day is printed just above */
+  .act { grid-row: var(--r) / span 2; align-self: center; height: 40px; }
+  .undo .what { display: block; grid-column: 1 / 3; grid-row: var(--r); }
+  .undo .act { grid-row: var(--r); }
+  .undo.no-key .what { grid-column: 1 / 3; }
+  .undo:not(.big) { align-content: start; }
+  .undo .what, .undo .act { align-self: center; }
+
+  .big { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 14px 0 16px; }
+  .big .task { grid-column: 1 / -1; grid-row: 1; font-size: 24px; line-height: 30px; }
+  .big.long .task { font-size: 18px; line-height: 25px; }
+  .big .org { grid-column: 1; grid-row: 2; align-self: center; margin: 0; font-size: 15px; line-height: 20px; }
+  .big .act { grid-column: 2; grid-row: 2; }
+  .undo.big .what { grid-column: 1; grid-row: 1; font-size: var(--fs-section); line-height: 24px; align-self: center; }
+  .undo.big .act { grid-row: 1; }
+
+  .person { padding: 7px 0; }                                   /* name and days on one line */
+  .person .task { grid-column: 1; }
+  .person .time { display: none; }
+  .ago { display: inline; white-space: nowrap; }
+
+  .fold { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .fold-what, .fold-who { grid-column: 1; }
+  .fold .act { grid-row: 1 / span 2; }
+  .fact { grid-template-columns: 72px minmax(0, 1fr); column-gap: 10px; }
+  .stage { grid-template-columns: 124px 28px minmax(0, 1fr) 72px; }
+}
+
+/* ---------- shell, by the width of the window ---------- */
+@media (min-width: 1360px) {
+  .list { --gap: 16px; }
+  .stages { grid-template-columns: 90px repeat(9, minmax(0, 1fr)); column-gap: 8px; }
+  .page { display: grid; grid-template-columns: minmax(0, 1fr) 288px; column-gap: 32px; }
+  .side .group:first-child { margin-top: 16px; }
+  .facts { padding-bottom: 4px; }
+}
+@media (min-width: 1524px) { .stages { grid-template-columns: 112px repeat(9, minmax(0, 1fr)); column-gap: 12px; } }
+@media (max-width: 1429px) {
+  .shell { grid-template-columns: 152px minmax(0, 1fr); }
+  .nav { padding-inline: 8px; }
+  .main { padding: 0 24px 48px; }
+}
+@media (max-width: 899px) {
+  .shell { grid-template-columns: 132px minmax(0, 1fr); }
+  .nav-item { padding-inline: 8px; }
+  .brand { padding: 0 0 0 8px; gap: 6px; }
+  .main { padding: 0 20px 40px; }
+  .top { flex-wrap: wrap; }
+  .title { order: 3; flex-basis: 100%; padding-top: 4px; }
+  .search { flex: 1; width: auto; }
+}
+
+/* ---------- phone: the menu is a bar at the bottom, as today ---------- */
+@media (max-width: 720px) {
+  html { scroll-padding-bottom: 60px; }
+  .shell { display: block; }
+  .nav { position: fixed; inset: auto 0 0 0; z-index: 40; height: auto; padding: 0 8px env(safe-area-inset-bottom); background: var(--page); border-right: 0; border-top: 1px solid var(--line-strong); }
+  .brand { display: none; }
+  .nav-list { display: flex; justify-content: space-between; }
+  .nav-item { display: flex; flex: 0 1 auto; width: auto; align-items: center; justify-content: center; height: 52px; margin: 0; padding: 0 8px; font-size: var(--fs-small); white-space: nowrap; border-radius: 0; }
+  .nav-item:hover { background: none; }
+  .nav-more { display: flex; }
+  .nav-rest { position: absolute; left: 0; right: 0; bottom: 100%; display: none; grid-template-columns: 1fr 1fr; padding: 8px; background: var(--raised); border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 16px rgba(0, 0, 0, .1); }
+  .nav-rest.open { display: grid; }
+  .nav-rest .nav-item { justify-content: flex-start; height: 48px; font-size: 15px; }
+  .main { padding: 0 16px calc(84px + env(safe-area-inset-bottom)); }
+  .top { gap: 8px; padding: 12px 0 8px; }
+  .search input, .top .btn { height: 44px; }
+  .search input { font-size: 16px; }
+  .do, .big .do { height: 44px; color: var(--text); }
+  .fact { min-height: 44px; align-content: start; padding: 5px 0; }
+  .facts { padding-top: 6px; }
+  .stage a.name { display: flex; align-items: center; min-height: 44px; }
+  .stage { padding: 0; }
+  .message { bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .iv { min-height: 44px; }
+  .extra { display: none; }
+  .all .extra { display: grid; }
+  .show-all { display: flex; align-items: center; width: 100%; height: 48px; border: 0; border-top: 1px solid var(--line-run); background: none; font-weight: 500; text-align: left; padding: 0; cursor: pointer; }
+  .all .show-all { display: none; }
+}
+@media (max-width: 359px) { .nav { padding-inline: 4px; } .nav-item { padding: 0 2px; font-size: 12px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to today</a>
+<div class="shell">
+  <nav class="nav" aria-label="Main">
+    <div class="brand">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2h2.2v16H3zM6.8 3H18l-3.4 4L18 11H6.8z"/></svg>
+      Job Hunt HQ
+    </div>
+    <div class="nav-list" id="nav"></div>
+  </nav>
+  <main class="main" id="main" tabindex="-1">
+    <header class="top">
+      <div class="title"><h1>Today</h1><span class="muted" id="date"></span></div>
+      <form class="search" role="search" id="search">
+        <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/><path d="M9.5 9.5 13 13"/></svg>
+        <input type="search" aria-label="Search everything" placeholder="Search companies, roles, contacts, answers">
+      </form>
+      <button class="btn" type="button" data-say="Add job opens a form. It is not part of this mockup."><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10"/></svg>Add job</button>
+    </header>
+    <div class="page">
+      <div class="list" id="list"></div>
+      <aside class="side" id="side" aria-label="Interviews and people"></aside>
+    </div>
+    <div class="foot" id="foot"></div>
+  </main>
+</div>
+<div class="message" id="message" aria-hidden="true"></div>
+<div class="sr" id="live" role="status"></div>
+
+<script>
+window.DATA = {"today":"Fri, Dec 25","timeNow":"09:00","home":"Toronto","appliedRank":3,"offerRank":8,"things":[{"key":"a32:nextAction","app":{"id":"a32","company":"Bluefin Data","role":"Full-stack Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":9},"it":{"kind":"nextAction","what":"Email the recruiter","dayOffset":-9,"when":"9 days late"}},{"key":"a26:nextAction","app":{"id":"a26","company":"Noru Bank","role":"Software Engineer","stage":"Final round","stageRank":7,"daysSinceApplied":3},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":-8,"when":"8 days late"}},{"key":"a64:nextAction","app":{"id":"a64","company":"Sunroom","role":"Full-stack Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":23},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":-8,"when":"8 days late"}},{"key":"a7:nextAction","app":{"id":"a7","company":"Starling Air","role":"Full-stack Engineer","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Ask for a referral","dayOffset":-8,"when":"8 days late"}},{"key":"a56:nextAction","app":{"id":"a56","company":"Cobalt Chips","role":"Senior Software Engineer, Platform","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Email the recruiter","dayOffset":-8,"when":"8 days late"}},{"key":"a56:deadline","app":{"id":"a56","company":"Cobalt Chips","role":"Senior Software Engineer, Platform","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":-6,"when":"6 days late"}},{"key":"a120:nextAction","app":{"id":"a120","company":"Juniper Cloud","role":"Product Manager","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Email the recruiter","dayOffset":-6,"when":"6 days late"}},{"key":"a5:nextAction","app":{"id":"a5","company":"Quartz Robotics","role":"Full-stack Engineer","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Email the recruiter","dayOffset":-5,"when":"5 days late"}},{"key":"a95:deadline","app":{"id":"a95","company":"Kestrel Security","role":"Full-stack Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":-4,"when":"4 days late"}},{"key":"a41:nextAction","app":{"id":"a41","company":"Mapleworks","role":"Data Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":29},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":-4,"when":"4 days late"}},{"key":"a110:nextAction","app":{"id":"a110","company":"Drift Analytics","role":"Backend Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Email the recruiter","dayOffset":-4,"when":"4 days late"}},{"key":"a65:deadline","app":{"id":"a65","company":"Pebble Travel","role":"Product Manager","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":-3,"when":"3 days late"}},{"key":"a78:deadline","app":{"id":"a78","company":"Mapleworks","role":"Machine Learning Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":-3,"when":"3 days late"}},{"key":"a61:nextAction","app":{"id":"a61","company":"Mosaic Learning","role":"Senior Software Engineer, Platform","stage":"Final round","stageRank":7,"daysSinceApplied":0},"it":{"kind":"nextAction","what":"Finish online assessment","dayOffset":-2,"when":"2 days late"}},{"key":"a7:deadline","app":{"id":"a7","company":"Starling Air","role":"Full-stack Engineer","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":-1,"when":"Yesterday"}},{"key":"a105:nextAction","app":{"id":"a105","company":"Pebble Travel","role":"Software Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":26},"it":{"kind":"nextAction","what":"Tailor resume","dayOffset":-1,"when":"Yesterday"}},{"key":"a51:deadline","app":{"id":"a51","company":"Sable Media","role":"Product Manager","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":0,"when":"Today"}},{"key":"a82:nextAction","app":{"id":"a82","company":"Clover Legal","role":"Data Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":65},"it":{"kind":"nextAction","what":"Tailor resume","dayOffset":0,"when":"Today"}},{"key":"a6:deadline","app":{"id":"a6","company":"Harbor AI","role":"Software Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":2,"when":"Sun, Dec 27"}},{"key":"a110:deadline","app":{"id":"a110","company":"Drift Analytics","role":"Backend Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":3,"when":"Mon, Dec 28"}},{"key":"a129:nextAction","app":{"id":"a129","company":"Bluefin Data","role":"Full-stack Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":21},"it":{"kind":"nextAction","what":"Tailor resume","dayOffset":3,"when":"Mon, Dec 28"}},{"key":"a74:nextAction","app":{"id":"a74","company":"Fernway","role":"Product Manager","stage":"Screening","stageRank":4,"daysSinceApplied":2},"it":{"kind":"nextAction","what":"Tailor resume","dayOffset":4,"when":"Tue, Dec 29"}},{"key":"a116:nextAction","app":{"id":"a116","company":"Bluefin Data","role":"Machine Learning Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":53},"it":{"kind":"nextAction","what":"Tailor resume","dayOffset":4,"when":"Tue, Dec 29"}},{"key":"a63:nextAction","app":{"id":"a63","company":"Bluefin Data","role":"Software Engineer","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"nextAction","what":"Ask for a referral","dayOffset":5,"when":"Wed, Dec 30"}},{"key":"a100:deadline","app":{"id":"a100","company":"Seorae Commerce","role":"Software Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":7,"when":"Fri, Jan 1"}},{"key":"a22:nextAction","app":{"id":"a22","company":"Hanbit Mobility","role":"Full-stack Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":65},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":7,"when":"Fri, Jan 1"}},{"key":"a86:deadline","app":{"id":"a86","company":"Sable Media","role":"Senior Software Engineer, Platform","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":10,"when":"Mon, Jan 4"}},{"key":"a104:nextAction","app":{"id":"a104","company":"Noru Bank","role":"Backend Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":48},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":10,"when":"Mon, Jan 4"}},{"key":"a10:nextAction","app":{"id":"a10","company":"Hanbit Mobility","role":"Data Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":66},"it":{"kind":"nextAction","what":"Send thank-you note","dayOffset":10,"when":"Mon, Jan 4"}},{"key":"a69:deadline","app":{"id":"a69","company":"Seorae Commerce","role":"Full-stack Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":12,"when":"Wed, Jan 6"}},{"key":"a102:deadline","app":{"id":"a102","company":"Harbor AI","role":"Product Manager","stage":"Preparing","stageRank":2,"daysSinceApplied":null},"it":{"kind":"deadline","what":"Apply before the deadline","dayOffset":13,"when":"Thu, Jan 7"}}],"undated":[{"id":"a9","company":"Beacon Housing","role":"Senior Software Engineer, Platform","stage":"Saved","stageRank":1,"daysSinceApplied":null,"what":"Read the posting and pick a resume"},{"id":"a15","company":"Northwind Labs","role":"Software Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null,"what":"Ask Taylor if the team is hiring"},{"id":"a18","company":"Northwind Labs","role":"Data Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null,"what":"Decide whether to apply"},{"id":"a1","company":"Seorae Commerce","role":"Backend Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null,"what":"Decide whether to apply"}],"lateWaits":[{"id":"a59","company":"Mosaic Learning","role":"Senior Software Engineer, Platform","stage":"Applied","stageRank":3,"daysSinceApplied":55,"what":"Wait for a reply","dayOffset":-13},{"id":"a44","company":"Clover Legal","role":"Product Manager","stage":"Applied","stageRank":3,"daysSinceApplied":67,"what":"Wait for a reply","dayOffset":-8},{"id":"a2","company":"Orbit Freight","role":"Data Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":21,"what":"Watch for an email from the recruiter","dayOffset":-3}],"interviews":[{"id":"i26","appId":"a26","company":"Noru Bank","role":"Software Engineer","round":"System design","what":"System design","dayOffset":3,"homeTime":"02:00","homeDay":"Mon, Dec 28","at":"2026-12-28T07:00:00.000Z","thereTime":"16:00","thereDay":"Mon, Dec 28","place":"Seoul","prepDone":0,"prepTotal":5},{"id":"i71","appId":"a71","company":"Northwind Labs","role":"Machine Learning Engineer","round":"System design","what":"System design","dayOffset":4,"homeTime":"10:00","homeDay":"Tue, Dec 29","at":"2026-12-29T15:00:00.000Z","prepDone":0,"prepTotal":5},{"id":"i74","appId":"a74","company":"Fernway","role":"Product Manager","round":"Recruiter screen","what":"Recruiter screen","dayOffset":5,"homeTime":"14:00","homeDay":"Wed, Dec 30","at":"2026-12-30T19:00:00.000Z","thereTime":"11:00","thereDay":"Wed, Dec 30","place":"Los Angeles","prepDone":0,"prepTotal":5},{"id":"i94","appId":"a94","company":"Mapleworks","role":"Full-stack Engineer","round":"Coding interview","what":"Coding interview","dayOffset":5,"homeTime":"14:00","homeDay":"Wed, Dec 30","at":"2026-12-30T19:00:00.000Z","thereTime":"11:00","thereDay":"Wed, Dec 30","place":"Los Angeles","prepDone":2,"prepTotal":5},{"id":"i22","appId":"a22","company":"Hanbit Mobility","role":"Full-stack Engineer","round":"Coding interview","what":"Coding interview","dayOffset":5,"homeTime":"20:00","homeDay":"Wed, Dec 30","at":"2026-12-31T01:00:00.000Z","thereTime":"10:00","thereDay":"Thu, Dec 31","place":"Seoul","prepDone":0,"prepTotal":5},{"id":"i62","appId":"a62","company":"Sunroom","role":"Software Engineer","round":"System design","what":"System design","dayOffset":6,"homeTime":"14:00","homeDay":"Thu, Dec 31","at":"2026-12-31T19:00:00.000Z","prepDone":4,"prepTotal":5},{"id":"i40","appId":"a40","company":"Foxglove Games","role":"Senior Software Engineer, Platform","round":"Hiring manager screen","what":"Hiring manager screen","dayOffset":6,"homeTime":"16:00","homeDay":"Thu, Dec 31","at":"2026-12-31T21:00:00.000Z","thereTime":"13:00","thereDay":"Thu, Dec 31","place":"Los Angeles","prepDone":2,"prepTotal":5}],"moreInterviews":7,"past":[{"id":"a57","company":"Orbit Freight","role":"Software Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":16,"what":"Hiring manager screen","ago":2},{"id":"a14","company":"Drift Analytics","role":"Software Engineer","stage":"Screening","stageRank":4,"daysSinceApplied":57,"what":"Recruiter screen","ago":2},{"id":"a104","company":"Noru Bank","role":"Backend Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":48,"what":"Hiring manager screen","ago":2},{"id":"a93","company":"Tidepool","role":"Senior Software Engineer, Platform","stage":"Interviewing","stageRank":6,"daysSinceApplied":9,"what":"Coding interview","ago":3},{"id":"a61","company":"Mosaic Learning","role":"Senior Software Engineer, Platform","stage":"Final round","stageRank":7,"daysSinceApplied":0,"what":"System design","ago":3},{"id":"a49","company":"Cobalt Chips","role":"Full-stack Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":46,"what":"System design","ago":4}],"noTime":[],"notPlanned":[{"id":"a30","company":"Drift Analytics","role":"Machine Learning Engineer","stage":"Saved","stageRank":1,"daysSinceApplied":null}],"noPlan":[{"id":"a0","company":"Fernway","role":"Data Engineer","stage":"Offer","stageRank":8,"daysSinceApplied":25},{"id":"a49","company":"Cobalt Chips","role":"Full-stack Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":46},{"id":"a57","company":"Orbit Freight","role":"Software Engineer","stage":"Interviewing","stageRank":6,"daysSinceApplied":16},{"id":"a93","company":"Tidepool","role":"Senior Software Engineer, Platform","stage":"Interviewing","stageRank":6,"daysSinceApplied":9},{"id":"a12","company":"Quartz Robotics","role":"Backend Engineer","stage":"Online assessment","stageRank":5,"daysSinceApplied":33},{"id":"a55","company":"Hanbit Mobility","role":"Full-stack Engineer","stage":"Online assessment","stageRank":5,"daysSinceApplied":0},{"id":"a88","company":"Acorn Health","role":"Software Engineer","stage":"Online assessment","stageRank":5,"daysSinceApplied":49},{"id":"a135","company":"Mosaic Learning","role":"Machine Learning Engineer","stage":"Online assessment","stageRank":5,"daysSinceApplied":63},{"id":"a14","company":"Drift Analytics","role":"Software Engineer","stage":"Screening","stageRank":4,"daysSinceApplied":57}],"noReply":[{"id":"a53","company":"Noru Bank","role":"Senior Software Engineer, Platform","stage":"Applied","stageRank":3,"daysSinceApplied":74},{"id":"a132","company":"Sunroom","role":"Machine Learning Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":73},{"id":"a131","company":"Cobalt Chips","role":"Full-stack Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":72},{"id":"a24","company":"Pebble Travel","role":"Backend Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":71},{"id":"a50","company":"Mapleworks","role":"Software Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":63},{"id":"a125","company":"Clover Legal","role":"Software Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":60},{"id":"a108","company":"Papertrail Bio","role":"Product Manager","stage":"Applied","stageRank":3,"daysSinceApplied":57},{"id":"a121","company":"Quartz Robotics","role":"Senior Software Engineer, Platform","stage":"Applied","stageRank":3,"daysSinceApplied":56},{"id":"a45","company":"Seorae Commerce","role":"Software Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":55},{"id":"a106","company":"Harbor AI","role":"Full-stack Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":53},{"id":"a77","company":"Fernway","role":"Data Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":45},{"id":"a139","company":"Clover Legal","role":"Senior Software Engineer, Platform","stage":"Applied","stageRank":3,"daysSinceApplied":40},{"id":"a126","company":"Hanbit Mobility","role":"Product Manager","stage":"Applied","stageRank":3,"daysSinceApplied":37},{"id":"a124","company":"Harbor AI","role":"Machine Learning Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":36},{"id":"a34","company":"Northwind Labs","role":"Machine Learning Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":32},{"id":"a76","company":"Mosaic Learning","role":"Full-stack Engineer","stage":"Applied","stageRank":3,"daysSinceApplied":31}],"people":[{"id":"p7","name":"Noor Haddad","relation":"Recruiter","company":"Harbor AI","daysSince":33},{"id":"p6","name":"Taylor Brooks","relation":"Recruiter","company":"Mosaic Learning","daysSince":29},{"id":"p5","name":"Min Park","relation":"Hiring manager","company":"Sunroom","daysSince":25},{"id":"p4","name":"Casey Wong","relation":"Referrer","company":"Hanbit Mobility","daysSince":21},{"id":"p3","name":"Priya Nair","relation":"Recruiter","company":"Seorae Commerce","daysSince":17},{"id":"p2","name":"Jordan Lee","relation":"Referrer","company":"Tidepool","daysSince":13},{"id":"p1","name":"Sam Rivera","relation":"Recruiter","company":"Hanbit Mobility","daysSince":9}],"stages":[{"id":"saved","label":"Saved","rank":1,"got":140,"now":15},{"id":"preparing","label":"Preparing","rank":2,"got":125,"now":5},{"id":"applied","label":"Applied","rank":3,"got":120,"now":34},{"id":"screening","label":"Screening","rank":4,"got":58,"now":7},{"id":"oa","label":"Online assessment","rank":5,"got":39,"now":4},{"id":"interviewing","label":"Interviewing","rank":6,"got":25,"now":7},{"id":"final","label":"Final round","rank":7,"got":7,"now":6},{"id":"offer","label":"Offer","rank":8,"got":1,"now":1},{"id":"negotiating","label":"Negotiating","rank":9,"got":0,"now":0}],"closed":[{"label":"Rejected","now":41},{"label":"Withdrawn","now":7},{"label":"Ghosted","now":13}],"total":140,"applications":[{"id":"a0","status":"offer","reached":8},{"id":"a1","status":"saved","reached":1},{"id":"a2","status":"applied","reached":3},{"id":"a3","status":"rejected","reached":4},{"id":"a4","status":"ghosted","reached":3},{"id":"a5","status":"preparing","reached":2},{"id":"a6","status":"saved","reached":1},{"id":"a7","status":"preparing","reached":2},{"id":"a8","status":"rejected","reached":6},{"id":"a9","status":"saved","reached":1},{"id":"a10","status":"applied","reached":3},{"id":"a11","status":"rejected","reached":3},{"id":"a12","status":"oa","reached":5},{"id":"a13","status":"rejected","reached":5},{"id":"a14","status":"screening","reached":4},{"id":"a15","status":"saved","reached":1},{"id":"a16","status":"rejected","reached":5},{"id":"a17","status":"interviewing","reached":6},{"id":"a18","status":"saved","reached":1},{"id":"a19","status":"screening","reached":4},{"id":"a20","status":"ghosted","reached":6},{"id":"a21","status":"withdrawn","reached":6},{"id":"a22","status":"interviewing","reached":6},{"id":"a23","status":"ghosted","reached":3},{"id":"a24","status":"applied","reached":3},{"id":"a25","status":"rejected","reached":4},{"id":"a26","status":"final","reached":7},{"id":"a27","status":"rejected","reached":5},{"id":"a28","status":"rejected","reached":3},{"id":"a29","status":"ghosted","reached":3},{"id":"a30","status":"saved","reached":1},{"id":"a31","status":"withdrawn","reached":5},{"id":"a32","status":"applied","reached":3},{"id":"a33","status":"rejected","reached":6},{"id":"a34","status":"applied","reached":3},{"id":"a35","status":"applied","reached":3},{"id":"a36","status":"rejected","reached":3},{"id":"a37","status":"rejected","reached":3},{"id":"a38","status":"rejected","reached":3},{"id":"a39","status":"rejected","reached":5},{"id":"a40","status":"final","reached":7},{"id":"a41","status":"applied","reached":3},{"id":"a42","status":"applied","reached":3},{"id":"a43","status":"ghosted","reached":6},{"id":"a44","status":"applied","reached":3},{"id":"a45","status":"applied","reached":3},{"id":"a46","status":"final","reached":7},{"id":"a47","status":"ghosted","reached":3},{"id":"a48","status":"rejected","reached":3},{"id":"a49","status":"interviewing","reached":6},{"id":"a50","status":"applied","reached":3},{"id":"a51","status":"saved","reached":1},{"id":"a52","status":"rejected","reached":5},{"id":"a53","status":"applied","reached":3},{"id":"a54","status":"withdrawn","reached":3},{"id":"a55","status":"oa","reached":5},{"id":"a56","status":"saved","reached":1},{"id":"a57","status":"interviewing","reached":6},{"id":"a58","status":"applied","reached":3},{"id":"a59","status":"applied","reached":3},{"id":"a60","status":"ghosted","reached":4},{"id":"a61","status":"final","reached":7},{"id":"a62","status":"screening","reached":4},{"id":"a63","status":"preparing","reached":2},{"id":"a64","status":"applied","reached":3},{"id":"a65","status":"preparing","reached":2},{"id":"a66","status":"withdrawn","reached":6},{"id":"a67","status":"rejected","reached":3},{"id":"a68","status":"rejected","reached":4},{"id":"a69","status":"saved","reached":1},{"id":"a70","status":"rejected","reached":6},{"id":"a71","status":"final","reached":7},{"id":"a72","status":"rejected","reached":4},{"id":"a73","status":"applied","reached":3},{"id":"a74","status":"screening","reached":4},{"id":"a75","status":"ghosted","reached":6},{"id":"a76","status":"applied","reached":3},{"id":"a77","status":"applied","reached":3},{"id":"a78","status":"saved","reached":1},{"id":"a79","status":"rejected","reached":5},{"id":"a80","status":"rejected","reached":4},{"id":"a81","status":"rejected","reached":3},{"id":"a82","status":"applied","reached":3},{"id":"a83","status":"withdrawn","reached":6},{"id":"a84","status":"applied","reached":3},{"id":"a85","status":"rejected","reached":3},{"id":"a86","status":"saved","reached":1},{"id":"a87","status":"rejected","reached":3},{"id":"a88","status":"oa","reached":5},{"id":"a89","status":"rejected","reached":5},{"id":"a90","status":"ghosted","reached":3},{"id":"a91","status":"screening","reached":4},{"id":"a92","status":"rejected","reached":3},{"id":"a93","status":"interviewing","reached":6},{"id":"a94","status":"screening","reached":4},{"id":"a95","status":"saved","reached":1},{"id":"a96","status":"rejected","reached":4},{"id":"a97","status":"screening","reached":4},{"id":"a98","status":"rejected","reached":4},{"id":"a99","status":"rejected","reached":4},{"id":"a100","status":"saved","reached":1},{"id":"a101","status":"rejected","reached":4},{"id":"a102","status":"preparing","reached":2},{"id":"a103","status":"rejected","reached":4},{"id":"a104","status":"interviewing","reached":6},{"id":"a105","status":"applied","reached":3},{"id":"a106","status":"applied","reached":3},{"id":"a107","status":"applied","reached":3},{"id":"a108","status":"applied","reached":3},{"id":"a109","status":"ghosted","reached":3},{"id":"a110","status":"saved","reached":1},{"id":"a111","status":"withdrawn","reached":4},{"id":"a112","status":"rejected","reached":5},{"id":"a113","status":"ghosted","reached":3},{"id":"a114","status":"ghosted","reached":3},{"id":"a115","status":"rejected","reached":3},{"id":"a116","status":"applied","reached":3},{"id":"a117","status":"rejected","reached":3},{"id":"a118","status":"final","reached":7},{"id":"a119","status":"applied","reached":3},{"id":"a120","status":"saved","reached":1},{"id":"a121","status":"applied","reached":3},{"id":"a122","status":"rejected","reached":3},{"id":"a123","status":"rejected","reached":6},{"id":"a124","status":"applied","reached":3},{"id":"a125","status":"applied","reached":3},{"id":"a126","status":"applied","reached":3},{"id":"a127","status":"rejected","reached":3},{"id":"a128","status":"withdrawn","reached":3},{"id":"a129","status":"interviewing","reached":6},{"id":"a130","status":"applied","reached":3},{"id":"a131","status":"applied","reached":3},{"id":"a132","status":"applied","reached":3},{"id":"a133","status":"rejected","reached":3},{"id":"a134","status":"rejected","reached":3},{"id":"a135","status":"oa","reached":5},{"id":"a136","status":"ghosted","reached":5},{"id":"a137","status":"rejected","reached":6},{"id":"a138","status":"rejected","reached":3},{"id":"a139","status":"applied","reached":3}],"channel":[{"label":"LinkedIn","total":54,"reached":[54,45,44,26,18,12,4,0,0]},{"label":"Company site","total":32,"reached":[32,30,30,13,11,8,2,1,0]},{"label":"Recruiter inbound","total":30,"reached":[30,28,25,11,5,3,0,0,0]},{"label":"Referral","total":24,"reached":[24,22,21,8,5,2,1,0,0]}],"resume":[{"label":"Resume A (backend)","total":54,"reached":[54,46,44,19,15,7,1,0,0]},{"label":"이력서 (국문)","total":50,"reached":[50,48,45,24,16,13,4,0,0]},{"label":"Resume B (data)","total":36,"reached":[36,31,31,15,8,5,2,1,0]}]};
+</script>
+<script>
+(function () {
+  "use strict";
+  var D = window.DATA, $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var plural = function (n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); };
+  var things = D.things.concat(D.undated.map(function (u) { return { key: u.id + ":nextAction", app: u, it: { kind: "nextAction", what: u.what, dayOffset: null } }; }));
+  var phase = {}, open = {}, all = {}, timers = {}, stamp = {}, group = "all";      // phase: "undo", "leaving" or "gone"
+  var live = function (t) { return !phase[t.key]; }, shown = function (t) { return phase[t.key] !== "gone"; };
+  var applied = function (id) { return !!phase[id + ":deadline"]; };
+  var appliedLabel = D.stages.find(function (s) { return s.rank === D.appliedRank; }).label;
+  var stageOf = function (a) { return applied(a.id) ? appliedLabel : a.stage; };
+  var interviews = D.interviews;
+  var slot = function (i) { return i.homeDay + " " + i.homeTime; };
+  var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var nightOf = function (i) { if (i.homeTime >= "06:00") return ""; var d = DAYS.findIndex(function (n) { return n.slice(0, 3) === i.homeDay.slice(0, 3); }); return DAYS[(d + 6) % 7] + " night"; };
+  var thereDay = function (i) { return i.thereDay !== i.homeDay ? i.thereDay.split(",")[0] + " " : ""; };
+  var there = function (i) { return i.thereTime ? thereDay(i) + i.thereTime + " in " + i.place : ""; };
+  var warning = function (i, n) {
+    var before = interviews.slice(0, n).filter(function (o) { return slot(o) === slot(i); });
+    if (before.length) return '<span class="clash">Same time as ' + esc(before.map(function (x) { return x.company; }).join(", ")) + "</span>";
+    return nightOf(i) ? "Late " + nightOf(i) : "";
+  };
+  var prep = function (i) { return !i.prepTotal ? '<span class="prep">No prep list</span>' : i.prepDone === 0 ? '<span class="prep none">No prep yet</span>' : '<span class="prep">Prep ' + i.prepDone + " of " + i.prepTotal + "</span>"; };
+
+  var CIRCLE = '<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><path class="tick" d="M4.2 7.2 6.2 9.2 9.9 5"/></svg>';
+  var CHEVRON = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4"/></svg>';
+  var button = function (label, about, icon, attr) { return '<button class="do" type="button" ' + attr + ' aria-label="' + esc(label + ": " + about) + '">' + icon + label + "</button>"; };
+  var link = function (text, opens) { return '<a class="task" href="#/applications" title="' + esc(text.length > 60 ? text : "") + '" data-say="' + esc("Opens " + opens + ". Not part of this mockup.") + '"><span class="t">' + esc(text) + "</span></a>"; };
+
+  function item(r) {
+    var ph = phase[r.k];
+    if (ph) return { k: r.k, run: r.key, cls: "row undo" + (r.cls || "") + (ph === "leaving" ? " leaving" : ""),
+      html: (r.key ? '<span class="key">' + esc(r.key) + "</span>" : "") + '<span class="what">' + esc(said(r.k)) + '</span><span class="act"><button class="do" type="button" data-undo="' + esc(r.k) + '" aria-label="' + esc("Undo: " + about(r.k)) + '">Undo</button></span>' };
+    return { k: r.k, run: r.key, cls: "row" + (r.cls || ""),
+      html: (r.key ? '<span class="key">' + esc(r.key) + "</span>" : "") +
+        '<span class="what">' + (r.lead ? '<span class="lead">' + esc(r.lead) + "</span>" : "") + link(r.task, r.opens) + (r.note ? '<span class="note">' + r.note + "</span>" : "") + "</span>" +
+        '<span class="org">' + (r.company ? '<span class="co">' + esc(r.company) + "</span> " : "") + '<span class="role">' + esc(r.role) + (r.ago ? '<span class="ago">, ' + esc(r.ago) + "</span>" : "") + "</span></span>" +
+        '<span class="time">' + (r.when ? '<span class="when">' + esc(r.when) + "</span>" : "") + (r.there ? '<span class="there">' + esc(r.there) + "</span>" : "") + "</span>" +
+        '<span class="act">' + (r.act || "") + "</span>" };
+  }
+  var labelOf = function (t) { return t.it.kind === "deadline" ? "Mark applied" : "Done"; };
+  function find(k) { return things.find(function (x) { return x.key === k; }) || D.people.find(function (p) { return "p:" + p.id === k; }); }
+  var short = function (s) { return s.length > 60 ? s.slice(0, 57).replace(/\s+\S*$/, "") + "…" : s; };
+  function about(k) { var t = find(k); return t.it ? short(t.it.what) + ", " + t.app.company : t.name + ", " + t.company; }
+  function said(k) { var t = find(k); return !t.it ? "Contacted " + t.name : t.it.kind === "deadline" ? "Applied to " + t.app.company + ", " + t.app.role : "Done: " + about(k); }
+  function due(t, key, when, cls, note, lead) {
+    return item({ k: t.key, key: key, task: t.it.dayOffset < 0 && t.it.kind === "deadline" ? "Deadline passed" : t.it.what, note: note, lead: lead, company: t.app.company, role: t.app.role, when: when, cls: cls,
+      opens: t.app.company + ", " + t.app.role, act: button(labelOf(t), short(t.it.what) + ", " + t.app.company, CIRCLE, 'data-do="' + esc(t.key) + '"') });
+  }
+  var ago = function (n) { return n === -1 ? "Yesterday" : -n + " days ago"; };
+  function alsoText(t) {
+    return things.filter(function (o) { return o.app.id === t.app.id && o.key !== t.key && live(o) && o.it.kind === "deadline"; }).map(function (o) {
+      return o.it.dayOffset < 0 ? "Deadline passed " + ago(o.it.dayOffset).toLowerCase() : "Deadline " + (o.it.dayOffset < 2 ? o.it.when.toLowerCase() : o.it.when);
+    }).concat(interviews.filter(function (i) { return i.appId === t.app.id; }).slice(0, 1).map(function (i) { return "Interview " + i.homeDay; })).map(esc).join(". ");
+  }
+  var names = function (list, max) {
+    var u = []; list.forEach(function (a) { if (u.indexOf(a.company) < 0) u.push(a.company); });
+    var head = u.slice(0, max);
+    return u.length > max ? head.join(", ") + " and " + (u.length - max) + " more" : head.length > 1 ? head.slice(0, -1).join(", ") + " and " + head[head.length - 1] : head.join("");
+  };
+  /* a line that opens in place: ten rows first, the rest on request */
+  function fold(id, n, what, who, rows) {
+    if (!n && !rows.length) return [];
+    var is = !!open[id], list = is ? (all[id] ? rows : rows.slice(0, 10)) : [];
+    return [{ k: "f:" + id, cls: "fold", html: '<span class="fold-what">' + esc(what) + '</span><span class="fold-who">' + esc(who) + '</span><span class="act"><button class="do" type="button" data-fold="' + id + '" aria-expanded="' + is + '" aria-label="' + esc((is ? "Hide: " : "Show: ") + what) + '">' + CHEVRON + (is ? "Hide" : "Show") + "</button></span>" }]
+      .concat(list, is && rows.length > list.length ? [{ k: "m:" + id, cls: "more-row", html: '<button class="more" type="button" data-more="' + id + '">Show ' + (rows.length - list.length) + " more</button>" }] : []);
+  }
+
+  function patch(id, items) {
+    var ul = $(id), have = {}, at, run, keep = {};
+    items.forEach(function (it) { keep[it.k] = 1; });
+    [].slice.call(ul.children).forEach(function (li) { if (keep[li.dataset.k]) have[li.dataset.k] = li; else li.remove(); });
+    at = ul.firstElementChild;
+    items.forEach(function (it) {
+      var li = have[it.k], cls = it.cls || "";
+      if (it.run !== undefined) { if (it.run !== run) cls += " first"; run = it.run; } else run = undefined;
+      if (!li) { li = document.createElement("li"); li.dataset.k = it.k; ul.insertBefore(li, at); }
+      else if (li === at) at = at.nextElementSibling; else ul.insertBefore(li, at);
+      if (li.className !== cls) li.className = cls;
+      if (li._html !== it.html) { li.innerHTML = it.html; li._html = it.html; }
+    });
+  }
+  var text = function (id, s) { if ($(id) && $(id).textContent !== String(s)) $(id).textContent = s; };
+  var WIDE = matchMedia("(min-width: 1360px)"), NARROW = matchMedia("(max-width: 571px)");
+  function section(id, title, count, aside) {
+    return '<section class="group" id="s-' + id + '" aria-labelledby="h-' + id + '"><div class="group-head"><h2 id="h-' + id + '" tabindex="-1">' + title + "</h2>" + (count ? '<span class="count" id="n-' + id + '"></span>' : "") + '<span class="aside" id="a-' + id + '">' + (aside || "") + '</span></div><ul class="rows" role="list" id="l-' + id + '"></ul></section>';
+  }
+  function build() {
+    var S = {
+      today: '<section aria-label="Due today"><ul class="rows" role="list" id="l-today"></ul><ul class="facts" role="list" id="l-facts" aria-label="What could change the day"></ul></section>',
+      late: section("late", "Late", 1), iv: section("iv", "Interviews", 1), week: section("week", "Due next"), people: section("people", "People to contact", 1), quiet: section("quiet", "Easy to forget")
+    };
+    $("list").innerHTML = S.today + S.late + (WIDE.matches ? S.week : S.iv + S.week + S.people + S.quiet);
+    $("side").innerHTML = WIDE.matches ? S.iv + S.people + S.quiet : "";
+    $("side").hidden = !WIDE.matches;
+    $("foot").innerHTML = '<section class="group" aria-labelledby="h-stages"><div class="group-head"><h2 id="h-stages">Applications by stage</h2><div class="pick" role="radiogroup" aria-label="Show the stages for">' +
+      [["all", "All"], ["channel", "By channel"], ["resume", "By resume"]].map(function (o) { return '<label><input type="radio" name="split" value="' + o[0] + '"' + (group === o[0] ? " checked" : "") + ">" + o[1] + "</label>"; }).join("") + '</div></div><div id="stages"></div><p class="stages-note" id="stages-note"></p></section>';
+    return sync();
+  }
+
+  function sync() {
+    if (!D.total) {                                                   /* a new tracker: one sentence and one button */
+      $("list").innerHTML = '<div class="start"><p>No applications yet. Add the first job you want to apply to, and this page will show what to do next.</p><button class="add" type="button" data-say="Opens the quick add form. Not part of this mockup.">Add job</button></div>';
+      $("side").hidden = true; $("foot").innerHTML = ""; return { open: 0, closed: 0 };
+    }
+    var n = function (list, k) { return list.filter(function (t) { return live(t) && (!k || t.it.kind === k); }).length; };
+    var on = function (a, b, kind) { return things.filter(function (t) { return t.it.dayOffset !== null && t.it.dayOffset >= a && t.it.dayOffset <= b && (!kind || t.it.kind === kind) && shown(t); }); };
+    var people = D.people.map(function (p) { return { key: "p:" + p.id, p: p }; });
+    var today = on(0, 0), late = on(-9999, -1, "nextAction").sort(function (x, y) { return y.app.stageRank - x.app.stageRank || x.it.dayOffset - y.it.dayOffset; });
+    var week = on(1, 6), later = on(7, 9999);
+
+    /* today; when nothing is due, the next dated thing takes the place */
+    var size = function (t) { return " big" + (t.it.what.length > 44 ? " long" : ""); }, lead = null, calls = interviews.filter(function (i) { return i.dayOffset === 0; });
+    var top = calls.map(function (i) { return item({ k: "t:" + i.id, task: i.homeTime + " " + i.what, note: warning(i, interviews.indexOf(i)), company: i.company, role: i.role, there: there(i), act: prep(i), opens: "the " + i.company + " interview", cls: " big" }); })
+      .concat(today.map(function (t, i) { return due(t, undefined, "", i < 3 ? size(t) : " no-key"); }));
+    if (!n(today) && !calls.length) {
+      top.push({ k: "none", cls: "empty", html: (today.length || D.things.some(function (t) { return t.it.dayOffset === 0; }) ? "Today is done" : "Nothing is due today") + "." });
+      lead = late.concat(week, later)[0];
+      if (lead) top.push(due(lead, undefined, "", size(lead), lead.it.dayOffset < 0 ? alsoText(lead) : "", lead.it.dayOffset < 0 ? lead.it.when + ", " + stageOf(lead.app).toLowerCase() : "Next, " + (lead.it.dayOffset === 1 ? "tomorrow" : lead.it.when)));
+    }
+    patch("l-today", top);
+    var notLead = function (t) { return t !== lead; }; var firstLate = lead && lead.it.dayOffset < 0 && live(lead); week = week.filter(notLead); later = later.filter(notLead);
+
+    var facts = [], add = function (k, label, html, attr, cls) { facts.push({ k: k, html: '<a class="fact" href="#/applications" ' + attr + '><span class="label' + (cls || "") + '">' + esc(label) + '</span> <span class="said">' + html + "</span></a>" }); };
+    D.noPlan.filter(function (a) { return a.stageRank >= D.offerRank; }).forEach(function (a) { add("o:" + a.id, a.stage, "<b>" + esc(a.company) + "</b>, " + esc(a.role) + ". Nothing planned\u00a0yet.", 'data-say="Opens the application. Not part of this mockup."'); });
+    var nx = interviews[0];
+    if (nx && nx.dayOffset) add("next", "Interview", "<b>" + esc(nx.company) + "</b>, " + esc(nx.homeDay + " at " + nx.homeTime + (nightOf(nx) ? ", late " + nightOf(nx) : "") + (there(nx) ? " (" + there(nx) + ")" : "")) + "." + (!nx.prepTotal ? "" : nx.prepDone ? " Prep " + nx.prepDone + " of " + nx.prepTotal + "." : " No\u00a0prep\u00a0yet."), 'data-say="Opens the interview. Not part of this mockup."');
+    var slots = {}; interviews.forEach(function (i) { (slots[slot(i)] = slots[slot(i)] || []).push(i); });
+    Object.keys(slots).forEach(function (s) { var c = slots[s]; if (c.length > 1) add("c:" + s, "Same time", "<b>" + c.map(function (i) { return esc(i.company); }).join("</b> and <b>") + "</b> are " + (c.length === 2 ? "both" : "all") + " at " + esc(c[0].homeTime + " on " + c[0].homeDay) + ".", 'data-jump="h-iv"', " clash"); });
+    var wait = people.filter(live);
+    if (!WIDE.matches && wait.length) add("people", "People", "<b>" + wait.length + "</b> to contact, " + esc(wait[0].p.name) + " first.", 'data-jump="h-people"');
+    patch("l-facts", facts);
+
+    /* late */
+    var stillLate = {}; late.forEach(function (t) { stillLate[t.app.id] = 1; }); late = late.filter(notLead);
+    var passed = on(-9999, -1, "deadline").filter(function (t) { return !stillLate[t.app.id]; });
+    var also = things.some(function (t) { return t.it.kind === "deadline" && t.it.dayOffset < 0 && live(t) && stillLate[t.app.id]; }), place = 0;
+    text("n-late", n(late) + (firstLate && n(late) ? " more" : "")); $("n-late").classList.toggle("is-late", n(late) > 0);
+    text("a-late", n(late) > 1 ? "Furthest stage first" : ""); $("s-late").classList.toggle("all", !!all.late); $("s-late").hidden = !late.length && !passed.length;
+    patch("l-late", (late.length ? late.map(function (t) { if (live(t)) place++; return due(t, stageOf(t.app), t.it.when, place > 5 ? " extra" : "", alsoText(t)); }) : [{ k: "none", cls: "empty", html: firstLate ? "Nothing else is late." : "Nothing is late." }])
+      .concat(n(late) > 5 ? [{ k: "all", html: '<button class="show-all" type="button" data-all>Show all ' + n(late) + " late</button>" }] : [])
+      .concat(fold("passed", n(passed), n(passed) + (also ? " more " : " ") + (n(passed) === 1 ? "deadline" : "deadlines") + " passed, not applied", names(passed.filter(live).map(function (t) { return t.app; }), 3), passed.map(function (t) { return due(t, stageOf(t.app), ago(t.it.dayOffset)); }))));
+
+    /* interviews */
+    text("n-iv", interviews.length || "");
+    text("a-iv", !nx ? "" : interviews[interviews.length - 1].dayOffset < 7 ? "Next 7 days" : nx.dayOffset === 0 ? "First one today" : nx.dayOffset === 1 ? "First one tomorrow" : "First in " + nx.dayOffset + " days");
+    var day = "", rows = [];
+    interviews.forEach(function (i, x) {
+      var w = warning(i, x), opens = "the " + i.company + " interview";
+      if (WIDE.matches || NARROW.matches) {
+        if (i.homeDay !== day) rows.push({ k: i.homeDay, cls: "day", html: esc(i.homeDay) });
+        day = i.homeDay;
+        rows.push({ k: "iv" + x, cls: "iv", html: '<span class="when">' + i.homeTime + "</span><span>" + link(i.company, opens) + "</span>" + (prep(i) || "<span></span>") +
+          (i.thereTime ? '<span class="clock">' + i.thereTime + "</span>" : "") + '<span class="sub">' + esc(i.thereTime ? thereDay(i) + "in " + i.place + ", " + i.round.charAt(0).toLowerCase() + i.round.slice(1) : i.round) + (w ? "<br>" + w : "") + "</span>" });
+      } else rows.push(item({ k: "iv" + x, key: i.homeDay, task: i.what, note: w, company: i.company, role: i.role, when: i.homeTime, there: there(i), act: prep(i), opens: opens, cls: " far" }));
+    });
+    if (D.moreInterviews) rows.push({ k: "more-iv", cls: "more-row", html: '<a class="more" href="#/interviews" data-say="Opens the Interviews page. Not part of this mockup.">' + D.moreInterviews + " more after " + esc(interviews[interviews.length - 1].homeDay) + "</a>" });
+    patch("l-iv", rows.length ? rows : [{ k: "none", cls: "empty", html: "No interviews planned." }]);
+
+    /* due next: seven days in full, then two lines that open */
+    text("a-week", "Next 7 days");
+    var undated = things.filter(function (t) { return t.it.dayOffset === null && shown(t); }), byStage = {};
+    undated.filter(live).forEach(function (t) { byStage[t.app.stage] = (byStage[t.app.stage] || 0) + 1; });
+    var liveLater = later.filter(live);
+    patch("l-week", (week.length ? week.map(function (t) { return due(t, t.it.when, t.it.dayOffset === 1 ? "Tomorrow" : "In " + t.it.dayOffset + " days", " by-day"); }) : [{ k: "none", cls: "empty", html: lead && lead.it.dayOffset < 7 ? "Nothing else is due in the next 7 days." : "Nothing is due in the next 7 days." }]).concat(
+      fold("later", liveLater.length, liveLater.length + " after that" + (liveLater[0] ? ", from " + liveLater[0].it.when : ""), names(liveLater.map(function (t) { return t.app; }), 3), later.map(function (t) { return due(t, t.it.when, "In " + t.it.dayOffset + " days", " by-day"); })),
+      fold("undated", n(undated), n(undated) + " with no date", Object.keys(byStage).map(function (s) { return byStage[s] + " " + s.toLowerCase(); }).join(", "), undated.map(function (t) { return due(t, t.app.stage, ""); }))));
+
+    /* people */
+    text("n-people", wait.length); text("a-people", wait.length > 1 ? "By last contact" : "");
+    patch("l-people", people.some(shown) ? people.filter(shown).map(function (x) {
+      return item({ k: x.key, task: x.p.name, company: x.p.company, role: x.p.relation, when: x.p.daysSince === null ? "Never" : plural(x.p.daysSince, "day") + " ago", ago: x.p.daysSince === null ? "never contacted" : plural(x.p.daysSince, "day") + " ago", opens: x.p.name, cls: " person no-key", act: button("Contacted", x.p.name + ", " + x.p.company, CIRCLE, 'data-do="' + x.key + '"') });
+    }) : [{ k: "none", cls: "empty", html: "No one to contact." }]);
+
+    /* easy to forget: a line appears only when it has something */
+    var quiet = function (list, id, when) { return list.map(function (a, x) { return item({ k: id + x, key: a.stage, task: a.company, role: a.role, when: when(a), opens: a.company + ", " + a.role, cls: " far quiet" }); }); };
+    var since = function (a) { return a.daysSinceApplied === null ? "" : a.daysSinceApplied ? "Applied " + plural(a.daysSinceApplied, "day") + " ago" : "Applied today"; };
+    var fresh = D.notPlanned || [];
+    var lines = [].concat(
+      fold("fresh", fresh.length, fresh.length + " not applied yet, nothing planned", names(fresh, 2), quiet(fresh, "q0", function () { return ""; })),
+      fold("planned", D.noPlan.length, D.noPlan.length + " in progress, nothing planned", names(D.noPlan, 2), quiet(D.noPlan, "q1", since)),
+      fold("past", D.past.length, plural(D.past.length, "past interview") + " with no result", names(D.past, 2), quiet(D.past, "q2", function (a) { return a.what + ", " + (a.ago ? plural(a.ago, "day") + " ago" : "today"); })),
+      fold("notime", D.noTime.length, plural(D.noTime.length, "interview") + " with no time yet", names(D.noTime, 2), quiet(D.noTime, "q3", function (a) { return a.what; })),
+      fold("waits", D.lateWaits.length, D.lateWaits.length + " waiting past your date", names(D.lateWaits, 2), quiet(D.lateWaits, "q4", function (a) { return a.dayOffset === -1 ? "1 day past" : -a.dayOffset + " days past"; })),
+      fold("reply", D.noReply.length, D.noReply.length + " with no reply for over 30 days", names(D.noReply, 2), quiet(D.noReply, "q5", since)));
+    patch("l-quiet", lines); $("s-quiet").hidden = !lines.length;
+
+    /* stages */
+    var isApplied = function (a) { return applied(a.id); };
+    var stages = D.stages.map(function (s) {
+      return { id: s.id, label: s.label, rank: s.rank, got: D.applications.filter(function (a) { return (isApplied(a) ? Math.max(a.reached, D.appliedRank) : a.reached) >= s.rank; }).length,
+        now: D.applications.filter(function (a) { return (isApplied(a) ? "applied" : a.status) === s.id; }).length };
+    });
+    var from = stages.findIndex(function (s) { return s.rank === D.appliedRank; }), base = stages[from].got;
+    var pct = function (x, of) { return of >= 10 && x ? Math.round(x / of * 100) + "%" : ""; };
+    if (group === "all") {
+      if (!$("l-stages")) $("stages").innerHTML = '<ol class="stages" role="list" id="l-stages"></ol>';
+      patch("l-stages", [{ k: "head", cls: "stage stages-head", html: '<span class="name"></span><span class="now">Now</span><span class="bar"></span><span class="got">Got this far</span>' }].concat(stages.map(function (s, i) {
+        return { k: s.id, cls: "stage" + (s.now ? "" : " zero"), html: '<a class="name" href="#/applications" data-say="' + esc("Opens the list of applications at " + s.label + ". Not part of this mockup.") + '">' + esc(s.label) + '</a><span class="now">' + s.now + '</span><span class="bar"><i style="width:' + (s.got / D.total * 100).toFixed(2) + '%"></i></span><span class="got">' + s.got + (i > from && pct(s.got, base) ? ", " + pct(s.got, base) : "") + "</span>" };
+      })));
+    } else {
+      var rowsBy = D[group];
+      $("stages").innerHTML = '<table class="split"><thead><tr><th scope="col">' + (group === "channel" ? "Channel" : "Resume") + "</th>" + stages.map(function (s) { return '<th scope="col">' + esc(s.label) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+        rowsBy.map(function (g) { return '<tr><th scope="row">' + esc(g.label) + "</th>" + g.reached.map(function (x, i) { return '<td class="' + (x ? "" : "zero") + '"><b>' + x + "</b>" + (i > from ? pct(x, g.reached[from]) : "") + "</td>"; }).join("") + "</tr>"; }).join("") + '</tbody></table><ul class="split-list" role="list">' +
+        rowsBy.map(function (g) { return "<li><b>" + esc(g.label) + "</b><br><span class=\"muted\">" + g.reached.map(function (x, i) { return x && i >= from ? esc(stages[i].label) + "\u00a0" + x + (i > from && pct(x, g.reached[from]) ? "\u00a0(" + pct(x, g.reached[from]) + ")" : "") : ""; }).filter(Boolean).join(", ") + "</span></li>"; }).join("") + "</ul>";
+    }
+    var openNow = stages.reduce(function (m, s) { return m + s.now; }, 0), closed = D.total - openNow;
+    text("stages-note", (group === "all" ? "" : "How many got this far, and their share of those applied. ") + openNow + " open" + (closed ? ", " + closed + " closed: " + D.closed.map(function (c) { return c.now + " " + c.label.toLowerCase(); }).join(", ") : "") + ".");
+    return { open: openNow, closed: closed };
+  }
+
+  var NAV = ["Dashboard", "Applications", "Companies", "Contacts", "Interviews", "Assets", "Answers", "Prep", "Profile", "Settings"];
+  var navItem = function (n, i) { return '<a class="nav-item" href="#/' + (i ? n.toLowerCase() : "") + '"' + (i ? ' data-say="' + n + ' is not part of this mockup."' : ' aria-current="page" data-top') + ">" + n + "</a>"; };
+  $("nav").innerHTML = NAV.slice(0, 4).map(navItem).join("") + '<div class="nav-rest" id="rest">' + NAV.slice(4).map(function (n) { return navItem(n, 1); }).join("") + '</div><button class="nav-item nav-more" type="button" aria-expanded="false" aria-controls="rest" id="more">More</button>';
+  $("date").textContent = D.today + ", " + D.timeNow + " in " + D.home;
+
+  var sayTimer = 0, HOLD = 8000;
+  var rowOf = function (k) { return document.querySelector('li[data-k="' + CSS.escape(k) + '"]'); };
+  var button$ = function (k) { var li = rowOf(k); return li && li.querySelector("button"); };
+  var focus = function (el) { if (el) el.focus({ preventScroll: true }); };
+  function announce(s) { $("live").textContent = ""; setTimeout(function () { $("live").textContent = s; }, 30); }
+  function say(s) { $("message").textContent = s; announce(s); clearTimeout(sayTimer); sayTimer = setTimeout(function () { $("message").textContent = ""; }, 3500); }
+  function wait(k, ms) { clearTimeout(timers[k]); timers[k] = setTimeout(finish, ms, k); }
+  function complete(k) { var li = rowOf(k); li.style.minHeight = li.offsetHeight + "px"; phase[k] = "undo"; stamp[k] = Date.now(); sync(); focus(button$(k)); announce(said(k) + ". Undo is available."); wait(k, HOLD); }
+  function undo(k) { if (Date.now() - stamp[k] < 400) return; clearTimeout(timers[k]); delete phase[k]; rowOf(k).style.minHeight = ""; sync(); focus(button$(k)); announce("Back on the list: " + about(k)); }
+  function finish(k) {
+    var li = rowOf(k), hover = matchMedia("(hover: hover)").matches;
+    if (li && (li.querySelector(":focus-visible") || (hover && (li.matches(":hover") || document.querySelector(".do:hover"))))) return wait(k, 2000);
+    var end = function () { var next = li && li.contains(document.activeElement) && (li.nextElementSibling || li.previousElementSibling); phase[k] = "gone"; sync(); if (next && next.isConnected) focus(next.querySelector("a, button")); };
+    if (!li || matchMedia("(prefers-reduced-motion: reduce)").matches) return end();
+    li.style.height = li.offsetHeight + "px"; li.getBoundingClientRect(); phase[k] = "leaving"; sync(); setTimeout(end, 190);
+  }
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest("[data-do],[data-undo],[data-fold],[data-more],[data-all],[data-say],[data-top],[data-jump],#more"); if (!el) return closeMore();
+    var d = el.dataset;
+    if (el.id === "more") { el.setAttribute("aria-expanded", $("rest").classList.toggle("open")); return; }
+    if (el.tagName === "A") e.preventDefault();
+    if ("do" in d) complete(d.do);
+    else if ("undo" in d) undo(d.undo);
+    else if ("fold" in d) { open[d.fold] = !open[d.fold]; sync(); focus(document.querySelector('[data-fold="' + d.fold + '"]')); }
+    else if ("more" in d) { var li = el.closest("li"), before = li.previousElementSibling; all[d.more] = true; sync(); focus(before.nextElementSibling.querySelector("a")); }
+    else if ("all" in d) { all.late = true; sync(); focus(document.querySelector(".extra .task")); }
+    else if ("jump" in d) { $(d.jump).scrollIntoView({ block: "start" }); focus($(d.jump)); }
+    else if ("top" in d) scrollTo({ top: 0 });
+    else say(d.say);
+    closeMore();
+  });
+  document.addEventListener("change", function (e) { if (e.target.name === "split") { group = e.target.value; sync(); } });
+  function closeMore() { $("rest").classList.remove("open"); $("more").setAttribute("aria-expanded", "false"); }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && $("rest").classList.contains("open")) { closeMore(); $("more").focus(); } });
+  $("search").addEventListener("submit", function (e) { e.preventDefault(); say("Search is not part of this mockup."); });
+  WIDE.addEventListener("change", build); NARROW.addEventListener("change", build);
+  build();
+})();
+</script>
+</body>
+</html>

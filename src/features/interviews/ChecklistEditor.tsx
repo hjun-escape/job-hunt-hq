@@ -1,13 +1,30 @@
 import { newId } from "../../domain/ids";
+import { textOf } from "../../domain/stage";
 import type { ChecklistItem } from "../../domain/types";
+import { namingChoice, useChosen } from "../../ui/useChosen";
 import type { CommitOutcome } from "../../ui/useDraft";
 import { isEnter, lockedBox, useUnsentHere } from "../../ui/useUnsent";
 
 interface Props {
   items: ChecklistItem[];
-  /** Return the save's promise, so that an item that could not be saved is put back in its box. */
+  /** Return the save's promise, so that an item that could not be saved is put back in its box, and a tick shows at once. */
   onChange: (update: (current: ChecklistItem[]) => ChecklistItem[]) => CommitOutcome;
   disabled?: boolean;
+}
+
+/** A component of its own, so that each item keeps what was chosen in it. */
+function Item({ item, place, onChange, disabled }: Omit<Props, "items"> & { item: ChecklistItem; place: number }) {
+  const { shown: done, choose } = useChosen(!!item.done), text = textOf(item.text), called = text ? `The tick of "${text}"` : "This item";
+  const tick = (now: boolean) => choose(now, namingChoice(called, () => onChange((current) => current.map((x) => (x.id === item.id ? { ...x, done: now } : x)))));
+  return (
+    <li>
+      <label className="row">
+        <input type="checkbox" checked={done} disabled={disabled} onChange={(e) => tick(e.target.checked)} />
+        <span className={done ? "done" : undefined}>{text}</span>
+      </label>
+      <button type="button" className="btn ghost" aria-label={`Remove ${text} (item ${place})`} disabled={disabled} onClick={() => onChange((current) => current.filter((x) => x.id !== item.id))}>×</button>
+    </li>
+  );
 }
 
 export function ChecklistEditor({ items, onChange, disabled }: Props) {
@@ -24,16 +41,7 @@ export function ChecklistEditor({ items, onChange, disabled }: Props) {
       <span className="field-label">Prep checklist</span>
       {items.length ? (
         <ul className="checklist">
-          {items.map((it, i) => (
-            <li key={it.id}>
-              <label className="row">
-                <input type="checkbox" checked={it.done} disabled={disabled}
-                  onChange={(e) => { const checked = e.target.checked; onChange((current) => current.map((x) => (x.id === it.id ? { ...x, done: checked } : x))); }} />
-                <span className={it.done ? "done" : undefined}>{it.text}</span>
-              </label>
-              <button type="button" className="btn ghost" aria-label={`Remove ${it.text} (item ${i + 1})`} disabled={disabled} onClick={() => onChange((current) => current.filter((x) => x.id !== it.id))}>×</button>
-            </li>
-          ))}
+          {items.map((it, i) => <Item key={it.id} item={it} place={i + 1} onChange={onChange} disabled={disabled} />)}
         </ul>
       ) : null}
       <div className="row">

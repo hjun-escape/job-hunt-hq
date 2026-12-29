@@ -1,11 +1,12 @@
 import { readDate } from "./dates";
+import { tagsOf } from "./stage";
 import type { Application, Contact, Interview, StatusEntry } from "./types";
 
 export function contactLinks(contactId: string, apps: Application[], interviews: Interview[]) {
   return {
     asReferrer: apps.filter((a) => a.referrerContactId === contactId),
     asRecruiter: apps.filter((a) => a.recruiterContactId === contactId),
-    asInterviewer: interviews.filter((i) => i.interviewerContactIds.includes(contactId)),
+    asInterviewer: interviews.filter((i) => tagsOf(i.interviewerContactIds).includes(contactId)),
   };
 }
 

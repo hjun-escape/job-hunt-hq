@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { dueThisWeek, followUpFlags, overdue, upcomingInterviews } from "../../domain/agenda";
 import { CONTACTS_HIDDEN } from "../../domain/hidden";
 import { formatSlot } from "../../domain/interviews";
+import { companyName, nameOf } from "../../domain/stage";
 import { useAppState, useSettings } from "../../store/context";
 import { PickChip } from "../../ui/Chip";
 import { AgendaList } from "./AgendaList";
@@ -30,7 +31,7 @@ export function DashboardPage() {
   }, [state.applications, state.companies, state.contacts, state.interviews, settings, now]);
   const label = (applicationId: string) => {
     const a = state.applications[applicationId];
-    return a ? `${state.companies[a.companyId]?.name ?? "?"} · ${a.title}` : "(deleted application)";
+    return a ? `${companyName(state.companies, a.companyId)} · ${a.title}` : "(deleted application)";
   };
   return (
     <section>
@@ -71,7 +72,7 @@ export function DashboardPage() {
               {flags.map(({ contact, followUp }) => (
                 <li key={contact.id} className="agenda-item">
                   <PickChip list={settings.pickLists.contactRelationships} id={contact.relationshipId} />
-                  <a href={`#/contacts/${contact.id}`}>{contact.name}</a>
+                  <a href={`#/contacts/${contact.id}`}>{nameOf(contact)}</a>
                   <span className="muted">{followUp.reason}</span>
                 </li>
               ))}
