@@ -40,16 +40,16 @@ values:
       en: >-
         NVIDIA's five core values, set out in its Code of Conduct, ask staff to take bold risks and learn
         fast, admit and share mistakes, adapt quickly, hold a very high bar through long efforts, and put the
-        company ahead of their own team.
+        company ahead of their own interests.
       ko: >-
         NVIDIA 행동 강령에 담긴 다섯 가지 핵심 가치로, 과감하게 시도하고 빨리 배우기, 실수를 솔직히 인정하고
-        공유하기, 변화에 빠르게 적응하기, 오래 걸리는 일에도 높은 기준 지키기, 자기 팀보다 회사 전체를 먼저
+        공유하기, 변화에 빠르게 적응하기, 오래 걸리는 일에도 높은 기준 지키기, 자기 이익보다 회사를 먼저
         생각하기를 강조한다.
   kind: official
   sources:
     - url: https://images.nvidia.com/aem-dam/en-zz/Solutions/about-us/NVIDIA-Code-of-Conduct-External.pdf
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 applicationRules:
   - value:
       en: >-
@@ -59,8 +59,8 @@ applicationRules:
     kind: official
     sources:
       - url: https://www.nvidia.com/en-us/about-nvidia/careers/how-we-hire/
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+        seen: "2026-12-28"
+    checked: "2026-12-28"
   - value:
       en: >-
         Bringing in an outside tool NVIDIA has not approved, ChatGPT for example, during an interview ends
@@ -69,31 +69,31 @@ applicationRules:
     kind: official
     sources:
       - url: https://www.nvidia.com/en-us/about-nvidia/careers/how-we-hire/
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+        seen: "2026-12-28"
+    checked: "2026-12-28"
   - value:
       en: To be considered for an offer, you first need an onsite interview in person at an NVIDIA office.
       ko: 오퍼를 검토받으려면 먼저 NVIDIA 사무실에서 대면 면접을 봐야 한다.
     kind: official
     sources:
       - url: https://www.nvidia.com/en-us/about-nvidia/careers/how-we-hire/
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+        seen: "2026-12-28"
+    checked: "2026-12-28"
 hiringProcess:
   value:
     en: >-
-      Apply online or with LinkedIn; selected candidates usually hear back within a couple of weeks.
+      Apply online or with LinkedIn; NVIDIA aims to contact selected candidates within a couple of weeks.
       Interviews of 30 to 60 minutes follow by phone, video and in person with the hiring manager, team and
-      other groups, often with coding for technical roles. Decisions take a few weeks.
+      other groups; technical roles may include coding. Decisions take a few weeks.
     ko: >-
-      웹사이트나 LinkedIn 프로필로 지원하며, 선발되면 보통 2주 안에 연락을 받는다. 이후 채용 매니저, 팀원,
-      다른 부서 직원과 전화, 화상, 대면으로 30~60분씩 면접을 보고, 기술 직군은 코딩 과제를 풀기도 한다.
-      결과는 몇 주 안에 나온다.
+      웹사이트나 LinkedIn 프로필로 지원하며, NVIDIA는 선발된 지원자에게 2주 안에 연락하는 것을 목표로 한다.
+      이후 채용 매니저, 팀원, 다른 부서 직원과 전화, 화상, 대면으로 30~60분씩 면접을 보고, 기술 직군은 코딩
+      과제를 풀기도 한다. 결과는 몇 주 안에 나온다.
   kind: official
   sources:
     - url: https://www.nvidia.com/en-us/about-nvidia/careers/how-we-hire/
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 reapplyWait:
   - value:
       after: any
