@@ -275,13 +275,14 @@ interface TagProps {
 export function TagInput({ label, value, onChange, placeholder = "Add and press Enter", suggestions, disabled }: TagProps) {
   const id = useId();
   const listId = useId();
-  const [draft, setDraft, sendDraft] = useUnsentHere(label, "");
+  const [draft, setDraft, sendDraft, readDraft] = useUnsentHere(label, "");
   /** The person has typed since this box came on screen or last sent a tag. */
   const typed = useRef(false);
   const add = () => {
     if (disabled) return;
     typed.current = false;
-    if (!draft.trim()) return setDraft("");
+    // Something can take the focus out of the box before the page has drawn what was typed.
+    if (!readDraft().trim()) return setDraft("");
     sendDraft((text) => {
       const tag = text.trim();
       // Re-checked against `current` at write time, so a tag a concurrent write already added
