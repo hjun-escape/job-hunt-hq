@@ -1,6 +1,6 @@
 import { nowIso } from "../domain/ids";
 import type { StoredFile } from "../domain/types";
-import { describeDownloadsError } from "./downloads";
+import { saveFile } from "./downloads";
 import { errorCode } from "./errors";
 import type { AssetsLike, DownloadsLike } from "./types";
 
@@ -42,14 +42,7 @@ export async function saveStoredFile(
   } catch {
     throw new Error("The file could not be read from storage. Check your connection and try again.");
   }
-  try {
-    await downloads.save({ filename: downloadFileName(file.fileName), data: blob });
-    return true;
-  } catch (e) {
-    const message = describeDownloadsError(e);
-    if (message === null) return false;
-    throw new Error(message);
-  }
+  return saveFile(downloads, downloadFileName(file.fileName), blob);
 }
 
 export function validateDocument(file: File): string | null {

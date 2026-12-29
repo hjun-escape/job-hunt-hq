@@ -6,12 +6,12 @@ import { allTags, emptyFilter, filterApplications, type AppFilter, type Sponsors
 import { dayOf, daysToDeadline, formatDay, formatForHome, isPastDate, rawAt, rawDate, readDate, sortDate, urgency, type Urgency } from "../../domain/dates";
 import { slotOf } from "../../domain/interviews";
 import { boardOrder } from "../../domain/kanban";
-import { companyLabel } from "../../domain/notLoaded";
+import { companyLabel, notAllHere } from "../../domain/notLoaded";
 import { priorityScore } from "../../domain/scoring";
 import { hasStep, isWaiting, stepText, textOf, titleOf } from "../../domain/stage";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
-import { moreMayCome } from "../../store/store";
+import { maySayNone, moreMayCome } from "../../store/store";
 import { Chip, PickChip } from "../../ui/Chip";
 import { inOnePiece, Table } from "../../ui/Table";
 import { Shown } from "../../ui/Shown";
@@ -19,12 +19,15 @@ import type { Column, SortDir } from "../../ui/sortRows";
 import { ApplicationDetail, type Tab } from "./ApplicationDetail";
 import { ColumnChooser } from "./ColumnChooser";
 import { loadColumnPrefs, saveColumnPrefs } from "./columnPrefs";
+import { FlowView } from "./FlowView";
 import { KanbanBoard } from "./KanbanBoard";
 
 const URGENCY_COLOR: Record<Urgency, ColorToken> = { overdue: "red", urgent: "red", soon: "amber", later: "gray" };
 const SPONSORSHIP_OPTIONS: { value: SponsorshipFilter; label: string }[] = [
   { value: "", label: "Any" }, { value: "needs", label: "Needs sponsorship" }, { value: "no_need", label: "No sponsorship needed" }, { value: "offered", label: "Sponsorship offered" }, { value: "not_offered", label: "Sponsorship not offered" },
 ];
+/** The views of the page. The first one is there without a word in the address. */
+const VIEWS = [{ id: "table", label: "Table view", query: "" }, { id: "board", label: "Board view", query: "?view=board" }, { id: "flow", label: "Flow view", query: "?view=flow" }] as const;
 
 export function ApplicationsPage({ parts, query }: PageProps) {
   const { repo } = useApp();
@@ -62,12 +65,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
   if (!parts[0] && tab !== "overview") setTab("overview");
   const pl = settings.pickLists;
   const tz = settings.homeTz;
-  const view = query.get("view") === "board" ? "board" : "table";
-  const viewQuery = view === "board" ? "?view=board" : "";
+  const { id: view, query: viewQuery } = VIEWS.find(({ id }) => id === query.get("view")) ?? VIEWS[0];
 
   const rows = useMemo(
-    () => filterApplications(Object.values(state.applications), filter, { companies: state.companies, settings }),
-    [state.applications, state.companies, settings, filter],
+    // The flow is about the stages themselves, and has no ends without the closed jobs. Both choices stay for the other views.
+    () => filterApplications(Object.values(state.applications), view === "flow" ? { ...filter, statusId: "", includeClosed: true } : filter, { companies: state.companies, settings }),
+    [state.applications, state.companies, settings, filter, view],
   );
   /** What it says without a row while more can come. A text also looks in the names of the companies. */
   const coming = moreMayCome(state, "applications", ...(filter.text.trim() ? ["companies" as const] : []));
@@ -134,32 +137,37 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     setVisible(keys);
     saveColumnPrefs(keys);
   };
-  const openDetail = (id: string) => navigate(`/applications/${id}${viewQuery}`);
+  const addressOf = (id: string) => `/applications/${id}${viewQuery}`;
+  const openDetail = (id: string) => navigate(addressOf(id));
+  const emptyText = coming || (repo.readOnly ? "No applications match." : 'No applications match. Add one with "Add job".');
 
   return (
     <section>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h1>Applications</h1>
         <div className="row">
-          <div className="row" role="group" aria-label="View">
-            <button type="button" className={view === "table" ? "btn primary" : "btn"} aria-pressed={view === "table"} onClick={() => navigate("/applications")}>Table view</button>
-            <button type="button" className={view === "board" ? "btn primary" : "btn"} aria-pressed={view === "board"} onClick={() => navigate("/applications?view=board")}>Board view</button>
+          <div className="row views" role="group" aria-label="View">
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" className={view === v.id ? "btn primary" : "btn"} aria-pressed={view === v.id} onClick={() => navigate(`/applications${v.query}`)}>{v.label}</button>
+            ))}
           </div>
           {view === "table" ? <ColumnChooser visible={visible} onChange={chooseColumns} /> : null}
         </div>
       </div>
-      <div className="toolbar filters">
+      <div className={view === "flow" ? "toolbar" : "toolbar filters"}>{/* only a bar that ends with the count, see app.css */}
         <label className="field text-field"><span className="field-label">Search</span><input value={filter.text} onChange={(e) => set({ text: e.target.value })} placeholder="Company, title, city, tag" /></label>
         <label className="field"><span className="field-label">Filter by country</span>
           <select aria-label="Filter by country" value={filter.countryId} onChange={(e) => set({ countryId: e.target.value })}>
             <option value="">All</option>{pl.countries.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         </label>
-        <label className="field"><span className="field-label">Filter by status</span>
-          <select aria-label="Filter by status" value={filter.statusId} onChange={(e) => set({ statusId: e.target.value })}>
-            <option value="">All open</option>{pl.statuses.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-        </label>
+        {view === "flow" ? null : (
+          <label className="field"><span className="field-label">Filter by status</span>
+            <select aria-label="Filter by status" value={filter.statusId} onChange={(e) => set({ statusId: e.target.value })}>
+              <option value="">All open</option>{pl.statuses.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </label>
+        )}
         <label className="field"><span className="field-label">Filter by tier</span>
           <select aria-label="Filter by tier" value={filter.tier} onChange={(e) => set({ tier: e.target.value as AppFilter["tier"] })}>
             <option value="">Any</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
@@ -180,10 +188,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
             <option value="">Any</option>{tags.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
-        <div className="row">
-          <label className="row"><input type="checkbox" checked={filter.includeClosed} onChange={(e) => set({ includeClosed: e.target.checked })} /> Include closed</label>
-          <Shown rows={rows.length} coming={coming} />
-        </div>
+        {view === "flow" ? null : (
+          <div className="row">
+            <label className="row"><input type="checkbox" checked={filter.includeClosed} onChange={(e) => set({ includeClosed: e.target.checked })} /> Include closed</label>
+            <Shown rows={rows.length} coming={coming} />
+          </div>
+        )}
       </div>
       {view === "board" ? (
         <>
@@ -191,10 +201,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
           {rows.length === 0 && coming ? <p className="muted">{coming}</p> : null}
           <KanbanBoard apps={rows} notKnown={rows.length === 0 && !!coming} includeClosed={filter.includeClosed || !!filter.statusId} selectedId={parts[0]} onOpen={openDetail} />
         </>
+      ) : view === "flow" ? (
+        <FlowView apps={rows} emptyText={emptyText} late={coming && notAllHere(state, maySayNone(state, "applications") ? undefined : "applications")} openedId={parts[0]} hrefOf={(id) => `#${addressOf(id)}`} />
       ) : (
         <Table rows={rows} columns={shownColumns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
           onRowClick={(a) => openDetail(a.id)} selectedId={parts[0]}
-          emptyText={coming || (repo.readOnly ? "No applications match." : 'No applications match. Add one with "Add job".')} />
+          emptyText={emptyText} />
       )}
       {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
     </section>

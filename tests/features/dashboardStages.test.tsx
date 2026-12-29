@@ -52,6 +52,16 @@ it("offers All, By channel and By resume as one group of choices, of which one i
   }
 });
 
+it("leads to the flow view, whichever choice is shown, also for somebody who may only look", async () => {
+  for (const [canEdit, choices] of [[true, ["All", "By channel", "By resume"]], [false, ["All", "By channel"]]] as const) {
+    await openAt(now, { apps: [app("a")], canEdit });
+    for (const name of choices) {
+      choose(name); expect(within(region("Applications by stage")).getByRole("link", { name: "Flow view" }).getAttribute("href"), `${name} ${canEdit}`).toBe("#/applications?view=flow");
+    }
+    cleanup();
+  }
+});
+
 describe("the share", () => {
   it("stands behind the number of those who got this far, and counts who has only an applied date", async () => {
     await openAt(now, { apps: [...many(10, "applied"), ...many(3, "screening"), ...many(12, "rejected", { appliedAt: "2026-12-01" })] });

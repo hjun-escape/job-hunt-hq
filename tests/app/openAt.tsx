@@ -3,7 +3,7 @@ import type { DateTime } from "luxon";
 import { vi } from "vitest";
 import { App } from "../../src/app/App";
 import { createFakeDb, type FakeDb } from "../../src/capabilities/fakeDb";
-import { absentCapabilities, type DbLike } from "../../src/capabilities/types";
+import { absentCapabilities, type DbLike, type DownloadsLike } from "../../src/capabilities/types";
 import { defaultProfile } from "../../src/domain/defaults";
 import type { Application, AssetDoc, Contact, Interview, Settings } from "../../src/domain/types";
 import { PROFILE_PATH, SETTINGS_PATH } from "../../src/store/sync";
@@ -26,6 +26,8 @@ interface Seed {
   hash?: string;
   /** What the app gets for its storage, given the real fake one, such as a slow one. Null for none. */
   db?: (real: FakeDb) => unknown;
+  /** What saves a file. Null where nothing can be saved, as when it is not given. */
+  downloads?: DownloadsLike | null;
 }
 
 /** Opens the app and gives the storage behind it, to look at what was stored.
@@ -33,7 +35,7 @@ interface Seed {
  * Text that was typed and is on its way to a storage that holds writes back is kept by the name of the job, also after the
  * test. So a test lets every held write land, or uses the name of a job that no other test of its file has. */
 export async function openAt(when: DateTime, seed: Seed = {}): Promise<FakeDb> {
-  const { apps = [], interviews = [], contacts = [], assets = [], settings = usual, canEdit = true, hash = "#/", db = (real) => real } = seed;
+  const { apps = [], interviews = [], contacts = [], assets = [], settings = usual, canEdit = true, hash = "#/", db = (real) => real, downloads = null } = seed;
   vi.useRealTimers(); // a clock that is a made-up one already would keep its own time
   vi.useFakeTimers({ now: when.toMillis() });
   ownTime(when.toMillis());
@@ -45,7 +47,7 @@ export async function openAt(when: DateTime, seed: Seed = {}): Promise<FakeDb> {
   const lists = { ...records(apps, interviews, contacts), assets: Object.fromEntries(assets.map((asset) => [asset.id, asset])) };
   for (const [name, list] of Object.entries(lists)) for (const [id, record] of Object.entries(list)) await put(`${name}/${id}`, record);
   window.location.hash = hash;
-  render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db(real) as DbLike | null), user: Promise.resolve({ canEdit: async () => canEdit }) }} />);
+  render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db(real) as DbLike | null), downloads: Promise.resolve(downloads), user: Promise.resolve({ canEdit: async () => canEdit }) }} />);
   await pass(0);
   return real;
 }

@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { daysToDeadline, formatForHome, rawDate, urgency } from "../../domain/dates";
 import { nowIso } from "../../domain/ids";
-import { kanbanColumns } from "../../domain/kanban";
+import { columnNames, kanbanColumns } from "../../domain/kanban";
 import { appLabel, companyLabel } from "../../domain/notLoaded";
 import { textOf, titleOf } from "../../domain/stage";
 import type { Application, ColorToken } from "../../domain/types";
@@ -107,16 +107,7 @@ export function KanbanBoard({ apps, notKnown, includeClosed, selectedId, onOpen 
     if (held?.id !== appId) changing.current = { appId };
     return saved;
   };
-  // Later occurrences of a status label (two statuses sharing a display name) get a
-  // disambiguated region name so screen readers and tests can tell the columns apart.
-  const labelCounts = new Map<string, number>();
-  for (const { status: s } of columns) labelCounts.set(s.label, (labelCounts.get(s.label) ?? 0) + 1);
-  const seenLabels = new Set<string>();
-  const regionName = (s: { id: string; label: string }) => {
-    const isRepeat = (labelCounts.get(s.label) ?? 0) > 1 && seenLabels.has(s.label);
-    seenLabels.add(s.label);
-    return isRepeat ? `${s.label} (${s.id})` : s.label;
-  };
+  const names = columnNames(columns.map((column) => column.status));
   const onDrop = (e: DragEvent<HTMLElement>, statusId: string) => {
     if (repo.readOnly) return;
     e.preventDefault();
@@ -132,8 +123,8 @@ export function KanbanBoard({ apps, notKnown, includeClosed, selectedId, onOpen 
     <div>
       <div className="row" style={{ justifyContent: "flex-end" }}><SaveIndicator status={status} /></div>
       <div className="kanban">
-        {columns.map(({ status: s, apps: cards, gone }) => (
-          <section key={s.id} className={over === s.id ? "kanban-col over" : "kanban-col"} aria-label={regionName(s)}
+        {columns.map(({ status: s, apps: cards, gone }, place) => (
+          <section key={s.id} className={over === s.id ? "kanban-col over" : "kanban-col"} aria-label={names[place]}
             onDragOver={(e) => { if (repo.readOnly || gone) return; e.preventDefault(); if (over !== s.id) setOver(s.id); }} onDragLeave={() => setOver(null)} onDrop={(e) => { if (!gone) onDrop(e, s.id); }}>
             <h3 className="kanban-head">{s.label} {notKnown ? null : <span className="muted">{cards.length}</span>}</h3>
             {cards.map((a) => {

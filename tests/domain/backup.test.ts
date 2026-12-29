@@ -120,6 +120,21 @@ describe("backup", () => {
     }
   });
 
+  it("keeps what a stage says of the jobs that get further, in both ways to restore it, and takes no other word for it", () => {
+    const now = state(), usual = now.settings.pickLists.statuses, said: Record<string, unknown> = { screening: "some", oa: "every", ghosted: "some" };
+    const file = (more: Record<string, unknown>) => {
+      const statuses = usual.map((s) => (s.id in more ? { ...s, through: more[s.id] } : s)) as PickLists["statuses"];
+      const read = validateBackup(JSON.parse(JSON.stringify(buildBackup({ ...now, settings: { ...now.settings, pickLists: { ...now.settings.pickLists, statuses } } }, NOW))));
+      if (!read.ok) throw new Error(read.problems.join(" "));
+      return read.backup;
+    };
+    const kept = (more: Record<string, unknown>, mode: RestoreMode) => settingsAfter(planRestore(file(more), now, mode), now.settings).pickLists.statuses.flatMap((s) => ("through" in s ? [[s.id, s.through]] : []));
+    for (const mode of ["merge", "replace"] as const) {
+      expect(kept(said, mode)).toEqual([["screening", "some"], ["oa", "every"], ["ghosted", "some"]]);
+      expect(kept({ screening: "always", oa: true, final: "every" }, mode)).toEqual([["final", "every"]]);
+    }
+  });
+
   it("plans a merge as settings, profile, then upserts in dependency order", () => {
     const b = buildBackup(state(), NOW);
     const steps = planRestore(b, empty(), "merge");

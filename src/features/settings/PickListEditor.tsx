@@ -1,9 +1,10 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { rawDate } from "../../domain/dates";
+import { boardOf } from "../../domain/flow";
 import { notAllHere } from "../../domain/notLoaded";
-import { addEntry, addStage, groupsInUse, moveEntry, moveToGroup, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, stagePlaces, updateEntry, type StagePlace } from "../../domain/pickLists";
+import { addEntry, addStage, groupsInUse, moveEntry, moveToGroup, PICK_LIST_LABELS, referencedPickIds, removeEntry, slugId, stagePlaces, THROUGH_LABELS, updateEntry, type StagePlace } from "../../domain/pickLists";
 import { APPLIED, textOf } from "../../domain/stage";
-import { COLLECTIONS, type ColorToken, type PickEntry, type PickListName, type StatusEntry } from "../../domain/types";
+import { COLLECTIONS, COLORS, type ColorToken, type PickEntry, type PickListName, type StatusEntry } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { maySayNone, type StoreState } from "../../store/store";
 import { DropDown, NumberField, TextField } from "../../ui/fields";
@@ -12,17 +13,23 @@ import { useToast } from "../../ui/Toast";
 import { namingChoice, useChosen } from "../../ui/useChosen";
 import type { CommitOutcome } from "../../ui/useDraft";
 import { useGoOn } from "../../ui/useGoOn";
+import { useMedia } from "../../ui/useMedia";
 import { NothingSaved, useSaver } from "../../ui/useSaver";
 import { DraftPlace, isEnter, lockedBox, useUnsent, useUnsentHere } from "../../ui/useUnsent";
 
-const asOptions = (ids: string[]) => ids.map((id) => ({ id, label: id }));
-const COLORS = asOptions(["gray", "blue", "purple", "green", "red", "amber"] satisfies ColorToken[]);
+const asOptions = (ids: readonly string[]) => ids.map((id) => ({ id, label: id }));
+const COLOR_OPTIONS = asOptions(COLORS);
 const NAMES = Object.keys(PICK_LIST_LABELS) as PickListName[];
 const GROUPS: StatusEntry["group"][] = ["open", "won", "lost"];
+const THROUGH_OPTIONS = Object.entries(THROUGH_LABELS).map(([id, label]) => ({ id, label }));
 
 /** Before the storage itself has answered for every list, and while a restore still writes them, nobody can say that an entry is not in
  * use. */
 export const allArrived = (state: StoreState): boolean => maySayNone(state, ...COLLECTIONS);
+
+/** In a window of less than 1,280 px the table of the stages has no room for one more column: what is said there of the jobs that get
+ * further stands in a line of its own below its stage. With that column the table needs 1,024 px, and its frame has 1,044 at 1,280. */
+export const OWN_LINE = "(max-width: 1279px)";
 
 /** What is in the row for a new entry. Only a stage has a place. */
 interface NewEntry {
@@ -91,6 +98,15 @@ export function PickListEditor() {
   const isStatus = name === "statuses";
   const ro = repo.readOnly;
   const places = isStatus ? stagePlaces(list as StatusEntry[]) : [];
+  /** The open stages after Applied, by their ids. Only of these it says something whether the jobs that get further went through. */
+  const later = isStatus ? boardOf(settings)?.later : undefined;
+  const hasOwnLine = useMedia(OWN_LINE);
+  // Each of the two places has a drop-down of its own, and one that has the focus as the window comes to that width leaves the page. The
+  // other one of that stage gets it then. Asked here, while the first one is still there.
+  const table = useRef<HTMLTableElement>(null), focused = document.activeElement, had = focused?.matches(".through") ? focused.getAttribute("aria-label") : null;
+  useLayoutEffect(() => {
+    if (had) table.current?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(had)}]`)?.focus({ preventScroll: true });
+  }, [hasOwnLine]);
   // A stage that is gone since it was chosen is no place any more, and the box asks again.
   const stagePlace = places.find((p) => p.value === (typed ? typed.place : nextPlace))?.value;
   const clash = (curList: PickEntry[], text: string, exceptId?: string) =>
@@ -208,11 +224,11 @@ export function PickListEditor() {
       </div>
       {addError ? <p className="field-hint danger-text" role="alert" aria-label={`New entry ${addError.about} problem`}>{addError.text}</p> : null}
       <div className="table-wrap keep-names" {...showFocused}>
-        <table className="table">
+        <table ref={table} className={isStatus ? "table wide" : "table"}>
           <thead>
             <tr>
               <th>Label</th><th>Color</th>
-              {isStatus ? <><th>Group</th><th>Rank</th></> : null}
+              {isStatus ? <><th>Group</th><th>Rank</th>{hasOwnLine ? null : <th>Jobs that get further</th>}</> : null}
               <th>Archived</th><th>Order</th><th></th>
             </tr>
           </thead>
@@ -221,9 +237,13 @@ export function PickListEditor() {
               const s = e as StatusEntry;
               const inUse = used.has(e.id);
               const row = `${place} ${name} ${e.id}`;
+              const through = later?.has(e.id) ? (
+                <DropDown className="through" aria-label={`Jobs that get further ${e.id}`} value={s.through ?? ""} options={THROUGH_OPTIONS} empty="Not set" disabled={ro}
+                  onChange={(chosen) => edit(e.id, `Jobs that get further ${e.id}`, { through: (chosen || undefined) as StatusEntry["through"] })} />
+              ) : null;
               return (
                 <DraftPlace key={row} value={row}>
-                  <tr>
+                  <tr className={hasOwnLine && through ? "with-line" : undefined}>
                     <td>
                       <TextField inTable label={`Label ${e.id}`} value={rawDate(e.label)} disabled={ro}
                         onCommit={(text) => {
@@ -240,7 +260,7 @@ export function PickListEditor() {
                         }} />
                     </td>
                     <td>
-                      <DropDown aria-label={`Color ${e.id}`} value={e.color ?? "gray"} options={COLORS} disabled={ro} onChange={(color) => edit(e.id, `Color ${e.id}`, { color: color as ColorToken })} />
+                      <DropDown aria-label={`Color ${e.id}`} value={e.color ?? "gray"} options={COLOR_OPTIONS} disabled={ro} onChange={(color) => edit(e.id, `Color ${e.id}`, { color: color as ColorToken })} />
                     </td>
                     {isStatus ? (
                       <>
@@ -251,6 +271,7 @@ export function PickListEditor() {
                         <td>
                           <NumberField inTable label={`Rank ${e.id}`} value={s.stageRank} disabled={ro} onCommit={(n) => (n === null ? false : edit(e.id, `Rank ${e.id}`, { stageRank: n }))} />
                         </td>
+                        {hasOwnLine ? null : <td>{through}</td>}
                       </>
                     ) : null}
                     <td className="tick-cell">
@@ -270,6 +291,7 @@ export function PickListEditor() {
                         onClick={(ev) => { goOn(ev, { entry: "tr", add: 'input[placeholder="Label"]' }); remove(e.id, row); }}>Delete</button>
                     </td>
                   </tr>
+                  {hasOwnLine && through ? <tr><td colSpan={7}><label className="field through-line"><span className="field-label">Jobs that get further</span>{through}</label></td></tr> : null}
                 </DraftPlace>
               );
             })}

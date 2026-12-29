@@ -78,7 +78,7 @@ This is what the tracker has, page by page.
 *Example data again.*
 
 - **Dashboard:** what to do today, what is late and what is next, with one click to mark a job applied, a step done or a person contacted, and Undo; the next interviews, in your own time zone and in the interview's; what is easy to forget; and how far applications get, overall or by channel or resume version.
-- **Applications:** a table with a column chooser and filters for country, status, tier (A, B or C), channel (where you found the job), sponsorship and tag, or a board view you can drag cards on (or move with the "Move to" select); an "Add job" button on every page; a page for each job, where Claude can draft answers and pull the requirements out of the job description.
+- **Applications:** a table with a column chooser and filters for country, status, tier (A, B or C), channel (where you found the job), sponsorship and tag, a board view you can drag cards on (or move with the "Move to" select), or a flow view that shows how your jobs started, how they moved from stage to stage and where they ended, and saves it as a picture; an "Add job" button on every page; a page for each job, where Claude can draft answers and pull the requirements out of the job description.
 - **Companies:** a list of companies with their applications and a note for each country on whether they sponsor visas.
 - **Contacts:** recruiters, referrers, interviewers and references, with follow-up-due tracking and referral status.
 - **Interviews:** interview rounds grouped by upcoming and past, with scheduling and per-round prep checklists.

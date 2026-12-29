@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../../src/app/App";
 import { createFakeDownloads } from "../../src/capabilities/downloads";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
@@ -12,6 +12,7 @@ import type { Application, CollectionName, RecordSets } from "../../src/domain/t
 import { app, person, records, round, settings } from "../domain/made";
 import { deafDb } from "../store/deafDb";
 import { failingDb } from "../store/gatedDb";
+import { canvas } from "./canvas";
 
 /** The browser opens the page with its own old copy, and the storage answers later. What the copy lacks has only not come in yet;
  * what is still missing after the answer is gone. The copy has the records of Fernway, those of Oakline come with the answer, and
@@ -97,6 +98,7 @@ describe("a company that the browser's own copy lacks", () => {
   const PLACES: Place[] = [
     ["the table of Applications", "#/applications", () => words("tbody td:first-child"), (o, t) => ["Fernway", o, t]],
     ["its board", "#/applications?view=board", () => [words(".kanban-card strong"), named("Move ")], (o, t) => [["Fernway", o, t], ["Fernway", o, t].map((name) => `Move ${job(name)} to`)]],
+    ["the list below its flow", "#/applications?view=flow", () => words(".flow-jobs strong"), (o, t) => ["Fernway", o, t]],
     ["Interviews", "#/interviews", () => [words(".slot > span:nth-child(2)"), words("tbody td:nth-child(2)"), options("New round application")], (o, t) => [0, 1, 2].map(() => ["Fernway", o, t].map(job))],
     ["the drawer of a round", `#/interviews/Oakline-${DAY.replace(":", "-")}`, () => [words(".drawer-title a"), chips()], (o, t) => [[job(o)], ["Noor Haddad", `Ada Moss (${t})`, "Ben Cole (Fernway)"]]],
     ["Contacts", "#/contacts", () => words("tbody td:nth-child(3)"), (o, t) => expect.arrayContaining(["Fernway", o, t])],
@@ -399,6 +401,43 @@ describe("what has not been loaded, in a sorted table and in a search", () => {
   });
 });
 
+describe("the flow of the jobs", () => {
+  const button = () => screen.getByRole("button", { name: "Save as picture" });
+  const state = () => [words(".flow-late"), button().getAttribute("aria-disabled")];
+  beforeEach(() => { canvas(); });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("says that it lacks some, and is no picture before it has all", async () => {
+    const downloads = createFakeDownloads();
+    const { answer } = await open("#/applications?view=flow", "applications", { caps: { downloads: Promise.resolve(downloads) } });
+    expect(state()).toEqual([["Not all applications have arrived yet."], "true"]);
+    await press("Save as picture");
+    expect(downloads.saved).toEqual([]);
+    await answer();
+    expect(state()).toEqual([[], null]);
+  });
+  it("says so too where a company that comes can bring some to a search, and not without one", async () => {
+    const { answer } = await open("#/applications?view=flow", "companies", { caps: { downloads: Promise.resolve(createFakeDownloads()) } });
+    expect(state()).toEqual([[], null]);
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Fernway" } });
+    expect(state()).toEqual([["Not all records have arrived yet."], "true"]);
+    await answer();
+    expect(state()).toEqual([[], null]);
+  });
+  it.each(["Applied", "How it started"])("does not say with the start %s that none was applied to without a word on those that lack", async (start) => {
+    const { answer } = await open("#/applications?view=flow", "applications", { change: { "applications/Fernway": { statusId: "saved", appliedAt: null, activity: [] }, "applications/Oakline": { statusId: "applied" } } });
+    await press(start);
+    expect(words("main .empty")).toEqual(["None of these jobs was applied to. Not all applications have arrived yet."]);
+    await answer();
+    expect([words("main .empty"), document.querySelectorAll(".flow-box").length > 0]).toEqual([[], true]);
+  });
+  it("says so for good when the storage has failed before", async () => {
+    const { around, fail } = failing();
+    await open("#/applications?view=flow", "applications", { around, caps: { downloads: Promise.resolve(createFakeDownloads()) } });
+    await fail();
+    expect(state()).toEqual([["Some applications could not be loaded."], "true"]);
+  });
+});
+
 describe("the words in place of a name", () => {
   it("are never stored, whatever is changed around them", async () => {
     const { real } = await open("#/applications?view=board", "companies");
@@ -636,6 +675,20 @@ describe("a list that has nothing to show", () => {
     expect([...isThere(LATE), document.querySelectorAll(".kanban-col").length > 0]).toEqual([false, true]);
   });
 
+  it("says so in place of the flow, too, also once the storage has failed for good", async () => {
+    const { clear, answer } = await open("#/applications?view=flow", "applications", { empty: true });
+    const flow = () => words("main .empty");
+    expect(flow()).toEqual(["The applications have not arrived yet."]);
+    await clear();
+    await answer();
+    expect(flow()).toEqual(['No applications match. Add one with "Add job".']);
+    cleanup();
+    const { around, fail } = failing();
+    await open("#/applications?view=flow", "applications", { empty: true, around });
+    await fail();
+    expect(flow()).toEqual(["The applications could not be loaded."]);
+  });
+
   it("says it above the board only while there is no job at all, and there is another sentence when a filter leaves none", async () => {
     const { clear } = await open("#/applications?view=board", "applications");
     const board = () => [words(".kanban-card strong"), ...isThere("The applications have not arrived yet.", SO_FAR)];
@@ -770,6 +823,17 @@ describe("a page or a tab that shows nothing while the browser's own copy holds 
     expect(board()).toEqual([["Oakline"], false]);
     await fill("Search", "zzz");
     expect(board()).toEqual([[], false]);
+  });
+
+  it("says the same in place of the flow", async () => {
+    const { answer } = await open("#/applications?view=flow", "companies");
+    const flow = () => [words(".flow-jobs strong"), words("main .empty")];
+    await fill("Search", "oakline");
+    expect(flow()).toEqual([[], [SO_FAR]]);
+    await answer();
+    expect(flow()).toEqual([["Oakline"], []]);
+    await fill("Search", "zzz");
+    expect(flow()).toEqual([[], [JOBS]]);
   });
 
   it("says it of a filter as well, which waits only for the lists that it looks in", async () => {

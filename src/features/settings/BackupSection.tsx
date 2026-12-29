@@ -1,5 +1,5 @@
 import { useContext, useRef, useState } from "react";
-import { saveText } from "../../capabilities/downloads";
+import { saveFile } from "../../capabilities/downloads";
 import { buildBackup, inWords, leftOutOf, leftOutSays, missingIn, partsAre, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
 import { nowIso } from "../../domain/ids";
@@ -73,7 +73,7 @@ export function BackupSection() {
   const download = async (filename: string, text: string) => {
     if (!downloads) return;
     try {
-      if (await saveText(downloads, filename, text)) toast.show(`Saved ${filename}.`, "success");
+      if (await saveFile(downloads, filename, text)) toast.show(`Saved ${filename}.`, "success");
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "Could not save the file.", "error");
     }

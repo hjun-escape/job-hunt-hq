@@ -145,6 +145,9 @@ const pickEntries = (list: unknown[]): unknown[] => {
 
 const GROUPS: string[] = ["open", "won", "lost"];
 
+/** What a stage says of the jobs that get further. Any other word is none. */
+const throughOf = (value: unknown): StatusEntry["through"] => (value === "every" || value === "some" ? value : undefined);
+
 /** The stages of a list, each with one of the three groups and with a rank, by which every page counts its jobs. The group is the
  * word that stands there, in any letters. Without such a word it is that of the usual stage of that id or that label, and else
  * open. A rank that is a number, or a text that is one, stays. Without one a lost stage gets 0, a usual one its usual rank, and any
@@ -153,12 +156,12 @@ const GROUPS: string[] = ["open", "won", "lost"];
 const stageEntries = (list: unknown[], usual: StatusEntry[]): unknown[] => {
   const stages = pickEntries(list) as Body[];
   const made = stages.map((stage) => {
-    const { id, group, color } = stage, word = textOf(group).toLowerCase(), rank = numberIn(stage.stageRank);
-    if (GROUPS.includes(word) && rank !== undefined) return withValues(stage, { group: word, stageRank: rank });
+    const { id, group, color } = stage, word = textOf(group).toLowerCase(), rank = numberIn(stage.stageRank), through = throughOf(stage.through);
+    if (GROUPS.includes(word) && rank !== undefined) return withValues(stage, { group: word, stageRank: rank, through });
     const name = textOf(stage.label).toLowerCase();
     const like = usual.find((other) => other.id === id) ?? usual.find((other) => other.label.toLowerCase() === name);
     const is = GROUPS.includes(word) ? word : like?.group ?? "open";
-    return withValues(stage, { group: is, stageRank: rank ?? (is === "lost" ? 0 : like?.stageRank || undefined), ...(like && { color: color ?? like.color }) });
+    return withValues(stage, { group: is, stageRank: rank ?? (is === "lost" ? 0 : like?.stageRank || undefined), through, ...(like && { color: color ?? like.color }) });
   });
   // The others take their places one after the other, each beside those that have a rank by then.
   const lastOpen = made.reduce((last, { group, stageRank }, i) => (group === "open" && stageRank !== undefined ? i : last), -1);

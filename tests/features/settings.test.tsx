@@ -1,4 +1,4 @@
-import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { afterEach, describe, it, expect, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
@@ -12,6 +12,8 @@ import { kanbanColumns } from "../../src/domain/kanban";
 import { referencedPickIds } from "../../src/domain/pickLists";
 import { Repository } from "../../src/store/repository";
 import type { CollectionName, PickListName, Settings } from "../../src/domain/types";
+import { OWN_LINE } from "../../src/features/settings/PickListEditor";
+import { media } from "../app/openAt";
 import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
 
@@ -47,6 +49,8 @@ function withLateList(db: DB, name: CollectionName) {
   const late = { ...db.collection(name), onSnapshot };
   return { db: { ...db, collection: (path: string) => (path === name ? late : db.collection(path)) } as DB, arrive: () => act(async () => arrive()) };
 }
+
+afterEach(() => media());
 
 describe("SettingsPage", () => {
   it("saves a cadence change on blur", async () => {
@@ -1263,6 +1267,136 @@ describe("SettingsPage", () => {
       expect(toasts()).toEqual([]);
     });
 
+    describe("whether the jobs that get further went through a stage", () => {
+      const name = (id: string) => `Jobs that get further ${id}`;
+      const choice = (id: string) => screen.queryByLabelText<HTMLSelectElement>(name(id));
+      const offeredAt = (ids: string[]) => ids.filter((id) => choice(id));
+
+      it("can be said of each open one after Applied, and of no other", async () => {
+        const { settings, write } = await show(), ids = settings.pickLists.statuses.map(({ id }) => id);
+        expect(offeredAt(ids)).toEqual(["screening", "oa", "interviewing", "final", "offer", "negotiating"]);
+        expect(choice("oa")!.closest("table")?.className).toBe("table wide");
+        expect([...choice("screening")!.options].map(({ value, text }) => [value, text])).toEqual([["", "Not set"], ["every", "Always went through it"], ["some", "Went through it only if they were here"]]);
+        expect([choice("screening")!.value, screen.getAllByRole("columnheader").map((th) => th.textContent)]).toEqual(["", ["Label", "Color", "Group", "Rank", "Jobs that get further", "Archived", "Order", ""]]);
+        // Nothing comes after Applied where that is not open, and an archived one is still open.
+        const applied = (parts: object) => act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses: settings.pickLists.statuses.map((s) => (s.id === "applied" ? { ...s, ...parts } : s)) } }));
+        await applied({ group: "lost" });
+        expect(offeredAt(ids)).toEqual([]);
+        await applied({ archived: true, stageRank: 6 });
+        expect(offeredAt(ids)).toEqual(["interviewing", "final", "offer", "negotiating"]);
+        fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+        expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Label", "Color", "Archived", "Order", ""]);
+        // The one column more is why only in this list nothing breaks, see app.css.
+        expect(screen.getByLabelText("Label linkedin").closest("table")?.className).toBe("table");
+      });
+
+      it("stands in a line of its own below its stage where the table has no room for its column, and the name of that stage stays in sight", async () => {
+        media(OWN_LINE);
+        const { slow, settings, status } = await show(), heads = () => screen.getAllByRole("columnheader").map((th) => th.textContent);
+        const usual = ["Label", "Color", "Group", "Rank", "Archived", "Order", ""], ids = settings.pickLists.statuses.map(({ id }) => id), later = ["screening", "oa", "interviewing", "final", "offer", "negotiating"];
+        const lines = () => [...choice("oa")!.closest("tbody")!.rows].map((row) => row.querySelector("input, select")?.getAttribute("aria-label"));
+        expect([heads(), offeredAt(ids)]).toEqual([usual, later]);
+        expect(lines()).toEqual(ids.flatMap((id) => (later.includes(id) ? [`Label ${id}`, name(id)] : [`Label ${id}`])));
+        // One cell under all the headings, with the words that its column has elsewhere.
+        const cell = choice("oa")!.closest("td")!;
+        expect([cell.colSpan, cell.parentElement!.childElementCount, choice("oa")!.closest("label")?.firstElementChild?.textContent]).toEqual([usual.length, 1, "Jobs that get further"]);
+        type(name("oa"), "some");
+        await act(slow.release);
+        expect([choice("oa")!.value, (await status("oa"))?.through]).toEqual(["some", "some"]);
+        // A stage before Applied has none, and what is typed in the row of the stage stays there.
+        const rank = box("Rank oa"), typed = "2.5";
+        type("Rank oa", typed);
+        fireEvent.blur(rank);
+        await act(slow.release);
+        expect([choice("oa"), box("Rank oa") === rank, rank.value]).toEqual([null, true, typed]);
+        media();
+        expect([heads().includes("Jobs that get further"), choice("final")!.closest("tr") === box("Label final").closest("tr")]).toEqual([true, true]);
+        fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+        media(OWN_LINE);
+        expect(heads()).toEqual(["Label", "Color", "Archived", "Order", ""]);
+      });
+
+      it("keeps the focus, and the page where it is, when the window comes to the width at which it changes its place", async () => {
+        await show();
+        const queries = [[], [OWN_LINE]], focused = vi.spyOn(HTMLElement.prototype, "focus");
+        onTestFinished(() => focused.mockRestore());
+        for (const [from, to] of [queries, [...queries].reverse()]) {
+          media(...from);
+          const before = choice("oa")!;
+          act(() => before.focus());
+          focused.mockClear();
+          media(...to);
+          expect([before.isConnected, document.activeElement, focused.mock.calls]).toEqual([false, choice("oa"), [[{ preventScroll: true }]]]);
+          // Any other box stays the same one, and nothing takes the focus from it.
+          for (const label of ["Rank oa", "Label screening"]) { act(() => box(label).focus()); media(...from); expect(document.activeElement).toBe(box(label)); media(...to); expect(document.activeElement).toBe(box(label)); }
+          act(() => box("Label screening").blur());
+          media(...from);
+          expect(document.activeElement).toBe(document.body);
+        }
+      });
+
+      it.each([["beside the other boxes", []], ["in its own line", [OWN_LINE]]])("leaves the focus in the box of the rank by which it goes and comes back, %s", async (_, queries) => {
+        media(...queries);
+        const { slow } = await show(), rank = box("Rank oa");
+        act(() => rank.focus());
+        for (const [typed, isThere] of [["2.5", false], ["5", true]] as const) {
+          type("Rank oa", typed); fireEvent.keyDown(rank, { key: "Enter" });
+          await act(slow.release);
+          expect([!!choice("oa"), rank.isConnected, document.activeElement]).toEqual([isThere, true, rank]);
+        }
+      });
+
+      it("is stored with the stage, and no longer once it is not set", async () => {
+        const { slow, settings, status, lists } = await show(), usual = settings.pickLists.statuses;
+        for (const said of ["every", "some"]) {
+          type(name("oa"), said);
+          expect(choice("oa")!.value).toBe(said);
+          await act(slow.release);
+          expect([choice("oa")!.value, await status("oa")]).toEqual([said, { ...usual.find((s) => s.id === "oa"), through: said }]);
+        }
+        type(name("oa"), "");
+        await act(slow.release);
+        expect([choice("oa")!.value, Object.keys((await status("oa"))!).includes("through"), (await lists()).statuses, toasts()]).toEqual(["", false, usual, []]);
+      });
+
+      it("stays with a stage that goes to another group or before Applied, and shows again when it is back", async () => {
+        const { slow, status } = await show();
+        type(name("screening"), "some");
+        await act(slow.release);
+        const put = async (label: string, value: string) => { type(label, value); fireEvent.blur(box(label)); await act(slow.release); return [choice("screening")?.value, (await status("screening"))?.through]; };
+        expect([await put("Group screening", "won"), await put("Group screening", "lost"), await put("Group screening", "open")]).toEqual([[undefined, "some"], [undefined, "some"], ["some", "some"]]);
+        expect([await put("Rank screening", "2.5"), await put("Rank screening", "4")]).toEqual([[undefined, "some"], ["some", "some"]]);
+      });
+
+      it("shows as not set what is stored in another word", async () => {
+        const { settings, write } = await show();
+        await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses: settings.pickLists.statuses.map((s) => ({ ...s, through: "always" as never })) } }));
+        expect([choice("oa")!.value, choice("oa")!.options.length]).toEqual(["", 3]);
+      });
+
+      it("goes back and says so when it could not be saved", async () => {
+        const { slow, status } = await show();
+        type(name("oa"), "every");
+        await act(() => slow.release(false));
+        expect([choice("oa")!.value, (await status("oa"))?.through, toasts()]).toEqual(["", undefined, [expect.stringMatching(/^Jobs that get further oa was not saved\./)]]);
+      });
+
+      it("says which one was not saved when its stage has been removed meanwhile", async () => {
+        const { slow, status } = await show();
+        fireEvent.click(screen.getByLabelText("Delete final"));
+        type(name("final"), "some");
+        for (let n = 0; n < 2; n++) await act(slow.release);
+        expect([toasts(), await status("final")]).toEqual([["Jobs that get further final was not saved: its entry has been removed from the list."], undefined]);
+      });
+
+      it("cannot be changed where nothing can be saved", async () => {
+        window.location.hash = "#/settings";
+        render(<App capabilities={absentCapabilities()} />);
+        await screen.findByRole("heading", { name: "Settings" });
+        expect([choice("oa")!.disabled, choice("saved")]).toEqual([true, null]);
+      });
+    });
+
     it("changes no day of applying when the group of a stage in use is set to won by mistake and back", async () => {
       const { db, slow, settings, write, stored, lists } = await show();
       // As the published version adds a stage: the last in the list, with the next rank.
@@ -1305,7 +1439,7 @@ describe("SettingsPage", () => {
         await act(() => db.doc(`applications/${id}`).set(job as unknown as Record<string, unknown>));
       }
       await go("#/");
-      const counts = within(screen.getByRole("region", { name: "Applications by stage" })).getAllByRole("link").map((link) => link.getAttribute("aria-label"));
+      const counts = within(screen.getByRole("region", { name: "Applications by stage" })).getAllByRole("link", { name: /got this far/ }).map((link) => link.getAttribute("aria-label"));
       expect(counts.slice(2, 5)).toEqual(["Applied, 0 now, 3 got this far", "Phone call, 3 now, 3 got this far", "Screening, 0 now, 0 got this far"]);
     });
 
