@@ -2,7 +2,8 @@ export type ISODateTime = string; // "2026-09-11T14:00:00.000Z"
 export type ISODate = string; // "2026-09-11"
 export type Rating = 1 | 2 | 3 | 4 | 5;
 export type Tier = "A" | "B" | "C";
-export type ColorToken = "gray" | "blue" | "purple" | "green" | "red" | "amber";
+export const COLORS = ["gray", "blue", "purple", "green", "red", "amber"] as const;
+export type ColorToken = (typeof COLORS)[number];
 
 export interface BaseDoc {
   id: string;
@@ -20,6 +21,12 @@ export interface PickEntry {
 export interface StatusEntry extends PickEntry {
   group: "open" | "won" | "lost";
   stageRank: number;
+  /** Whether the jobs that got further went through this one, as the person says it of an open stage after Applied. Anywhere else
+   * it says nothing. "every": all of them did, so the flow draws them through it where no move says so. The dashboard counts them
+   * there anyway. "some": only those that were at it, so "Got this far" counts no others. The flow never draws others there
+   * anyway. Missing: nobody has said it. These are three answers and not two: a stage without one differs from "every" in the
+   * flow alone, and from "some" on the dashboard alone. */
+  through?: "every" | "some";
 }
 
 export interface PickLists {

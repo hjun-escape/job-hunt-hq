@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { flowOf } from "../../src/domain/flow";
+import { FLOW } from "../../src/domain/flowLayout";
 import { media, openAt } from "../app/openAt";
-import { app as job, now, person, round } from "../domain/made";
+import { app as job, now, person, round, settings } from "../domain/made";
 import { read, rulesOf, weight } from "./rules";
 
 const tokens = read("src/styles/tokens.css");
@@ -74,8 +76,10 @@ function shown(el: Element, property: string): string | undefined {
   const usual = taken(el, property);
   const all = sayings(property);
   const here = new Set(all.filter((one) => fits(el, one.selector)));
-  // By its last part, without what must stand around it.
-  const elsewhere = all.filter((one) => !here.has(one) && fits(el, one.selector.replace(/^.*[\s>+~](?![^()]*\)|[^[\]]*\])/, "")));
+  // By its last part, without what must stand around it. A part that names only a place, as in `.filters > :last-child`, would fit
+  // any element, so such a rule counts only where the element really stands there.
+  const lastOf = ({ selector }: Saying) => selector.replace(/^.*[\s>+~](?![^()]*\)|[^[\]]*\])/, "");
+  const elsewhere = all.filter((one) => !here.has(one) && !/^:(first|last)-child$/.test(lastOf(one)) && fits(el, lastOf(one)));
   const changes = new Set<string>();
   for (const window of [...WINDOWS, ...FORCED]) for (const extra of [undefined, ...elsewhere.filter((one) => holds(one, window))]) {
     const won = winner(all.filter((one) => one === extra || (here.has(one) && holds(one, window))));
@@ -127,6 +131,8 @@ const CHOICES = {
   rating: [ROUND, '[aria-label="Self rating 3"]', '[aria-label="Self rating 4"]'],
   row: [ROUND, "tr.selected", "tr.clickable:not(.selected)"],
   card: ["#/applications/Fernway?view=board", ".kanban-card.selected", ".kanban-card:not(.selected)"],
+  box: ["#/applications?view=flow", '.flow-box[aria-pressed="true"] .flow-name', '.flow-box[aria-pressed="false"] .flow-name'], // both boxes are grey
+  job: ["#/applications/Fernway?view=flow", ".flow-jobs .selected a", ".flow-jobs li:not(.selected) a"],
 };
 /** Opens the app there and gives the two. */
 async function choice(name: keyof typeof CHOICES): Promise<Element[]> {
@@ -139,14 +145,15 @@ async function choice(name: keyof typeof CHOICES): Promise<Element[]> {
   });
 }
 
-/** What a person sees of an element where it stands: its ground, its text, its edge if that can be seen, and how heavy the text is. */
+/** What a person sees of an element where it stands: its ground, its text, its edge if that can be seen, how heavy the text is,
+ *  and the line under it. */
 function look(el: Element, theme: Record<string, string>, window: Window) {
   const colour = (at: Element, property: string) => /#\w{6}/.exec((taken(at, property, window) ?? "").replace(/var\(--([\w-]+)\)/g, (_, name: string) => theme[name]))?.[0];
   // Without a ground of its own it shows the one behind it, and without a colour of its own its text has the one around it. (A
   // button has the browser's own then, as the numbers of a rating do. It is as strong as ours, in light and in dark.)
   const nearest = (property: string) => { for (let at: Element | null = el; at; at = at.parentElement) { const found = colour(at, property); if (found) return found; } };
   const [ground, edge] = [nearest("background"), colour(el, "border")];
-  return { ground, text: nearest("color"), edge: contrast(edge, ground) >= 3 ? edge : undefined, weight: taken(el, "font-weight", window) };
+  return { ground, text: nearest("color"), edge: contrast(edge, ground) >= 3 ? edge : undefined, weight: taken(el, "font-weight", window), line: taken(el, "text-decoration", window) };
 }
 
 /** What a rule keeps of the ground, the text and the edge of an element where the system puts its own colours over ours. Without
@@ -201,7 +208,7 @@ describe("the colours", () => {
   });
 
   it("put a blue ring around a button that the keyboard is on, with a gap, or nobody sees it on the blue and the red one", () => {
-    for (const kind of ["btn", "btn ghost", "btn primary", "btn danger", "rating-dot", "rating-dot on"]) {
+    for (const kind of ["btn", "btn ghost", "btn primary", "btn danger", "rating-dot", "rating-dot on", "flow-box"]) {
       const ring = (state: string) => ["outline", "outline-offset"].map((property) => shown(element(`<button class="${kind}" ${state}></button>`), property));
       // A chosen rating has the system's own blue where that puts its colours over ours, as every chosen control does.
       expect(ring("data-focus data-focus-visible"), kind).toEqual([`2px solid var(--accent)${kind === "rating-dot on" ? `, but 2px solid Highlight by .rating-dot.on:focus-visible in @media ${SYSTEM}` : ""}`, "2px"]);
@@ -223,7 +230,8 @@ describe("the colours", () => {
     }
   });
 
-  // An open row and an open card have no mark there: their record lies over the page and says which one it is.
+  // An open row, card and job of the flow have no mark there: their record lies over the page and says which one it is. A chosen
+  // box of the flow has the line under its name, which nobody takes away.
   it.each(["page", "tab", "chip", "view", "rating"] as const)("tell the chosen %s from another one, and with the focus from itself without it, where the system puts its own colours over ours", async (name) => {
     const [chosen, other] = await choice(name);
     for (const window of FORCED) for (const state of ["data-rest", "data-hover", "data-active", "data-focus-visible"]) {
@@ -371,5 +379,148 @@ describe("a date with a tick box beside it", () => {
     expect(shown(both, "display")).toBe("flex");
     // Safari reckons the width of the column with the least width of the date and not with the 140 px that it starts from.
     expect([shown(both.firstElementChild!, "min-width"), shown(both.firstElementChild!, "flex")]).toEqual(["140px", "1 0 140px"]);
+  });
+});
+
+describe("the flow of jobs", () => {
+  afterEach(() => { document.body.replaceChildren(); });
+  const box = (name: string) => element(`<div class="flow"><div class="flow-area"><svg><path class="flow-${name}"></path><path class="flow-${name} on"></path></svg><button class="flow-box flow-${name}"><span class="flow-bar"></span></button></div></div>`);
+  /** The words of a box, where they stand in it. */
+  const wordsOf = (name: string) => element(`<div class="flow"><div class="flow-area"><button class="flow-box flow-${name}"><span class="flow-bar"></span><span class="flow-words"><span class="flow-name"></span><b></b></span></button></div></div>`).querySelector(".flow-words")!;
+  /** What is seen of a colour that lies thinned over another. */
+  const over = (top: string, share: number, ground: string) => `#${[1, 3, 5].map((i) => Math.round(parseInt(top.slice(i, i + 2), 16) * share + parseInt(ground.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
+
+  it.each(CHIPS)("draws a stage that is %s in the colour of the text in its chip, and lets the bands be seen and the names on them be read", (name) => {
+    const [flow, key] = [box(name), element(`<span class="flow-key flow-${name}"></span>`)];
+    const [band, marked] = flow.querySelectorAll("path"), bar = flow.querySelector(".flow-bar")!;
+    expect([band, marked, bar.parentElement!, key].map((el) => shown(el, "color"))).toEqual(Array(4).fill(`var(--chip-${name}-text)`));
+    expect([band, marked].map((el) => shown(el, "fill"))).toEqual(["currentColor", "currentColor"]);
+    for (const el of [band, marked]) expect(["stroke", "stroke-width", "vector-effect"].map((what) => shown(el, what))).toEqual(["currentColor", "1", "non-scaling-stroke"]); // else a steep one is a hair line
+    const system = (rule: string) => `currentColor, but CanvasText by ${rule} in @media ${SYSTEM}`;
+    expect([shown(bar, "background"), shown(key, "background")]).toEqual([system(".flow-bar"), system(".flow-key")]);
+    const shares = [band, marked].map((el) => Number(shown(el, "opacity")));
+    for (const theme of [light, dark]) {
+      const strong = theme[`chip-${name}-text`], [plain, on] = shares.map((share) => over(strong, share, theme.bg));
+      expect(contrast(strong, theme.bg)).toBeGreaterThanOrEqual(3);
+      expect(contrast(plain, theme.bg)).toBeGreaterThanOrEqual(1.3);
+      expect(contrast(on, theme.bg)).toBeGreaterThanOrEqual(1.7);
+      for (const ground of [plain, on]) expect(contrast(theme.text, ground)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  it("lays the bands and the boxes on one sheet, over each other", () => {
+    const flow = box("red"), [area, sheet, one] = [".flow-area", "svg", ".flow-box"].map((part) => flow.querySelector(part)!);
+    expect([area, sheet, one].map((el) => shown(el, "position"))).toEqual(["relative", "absolute", "absolute"]);
+    expect(["inset", "overflow"].map((what) => shown(sheet, what))).toEqual(["0", "visible"]); // the line around a band lies half outside
+    // The icons in the bar at the top have a size of their own, so `shown` would name them.
+    for (const window of [...WINDOWS, ...FORCED]) expect(["width", "height"].map((what) => taken(sheet, what, window)), `${window.width} ${window.also}`).toEqual(["100%", "100%"]);
+  });
+  it("gives the name of a box a second line where it needs one, which ends in three dots where the box ends", () => {
+    const words = wordsOf("red"), name = words.querySelector(".flow-name")!, one = words.parentElement!;
+    expect(["display", "-webkit-box-orient", "-webkit-line-clamp", "overflow", "overflow-wrap"].map((what) => shown(name, what))).toEqual(["-webkit-box", "vertical", "2", "hidden", "anywhere"]);
+    expect(taken(name, "white-space")).toBeUndefined(); // or it would stay on one line
+    expect([shown(one, "display"), shown(words, "min-width"), shown(one, "max-width")]).toEqual(["flex", "0", "200px"]); // else the words are as wide as the name
+  });
+  it("has room for two lines and the number between one row and the next, and for those of the lowest box", () => {
+    const words = wordsOf("red"), name = words.querySelector(".flow-name")!, flow = words.closest(".flow")!, px = (el: Element, what: string) => parseFloat(shown(el, what)!);
+    const line = px(name, "line-height"), number = px(words, "line-height"), around = 2 * px(name, "padding") + px(name, "margin-bottom");
+    expect(around + line).toBe(number); // so a name of one line and its number stand where the picture has them
+    expect(around + 2 * line + number).toBeLessThanOrEqual(FLOW.row + FLOW.gap);
+    const [ring, , below] = shown(flow, "padding")!.split(" ").map(parseFloat);
+    expect(below).toBeGreaterThanOrEqual(FLOW.gap); // or it would scroll up and down inside itself
+    expect(shown(flow, "margin")).toBe(`4px -4px ${ring - below}px`); // what comes next stays where it is
+  });
+  it("has room for the whole name of every usual stage in the narrowest box, chosen or not", () => {
+    const words = wordsOf("red"), one = words.parentElement!, [bar, name, number] = [".flow-bar", ".flow-name", "b"].map((part) => one.querySelector(part)!);
+    expect([taken(one, "width"), taken(bar, "width"), shown(one, "gap")]).toEqual(["126px", "10px", "4px"]);
+    expect([shown(words, "margin"), shown(name, "padding")]).toEqual(["0 -2px", "1px 2px"]); // the edge of the letters lies beside their place
+    // How wide each is in px, in the font of a Mac, as Chromium and WebKit measure them. One that is not in here has to be measured. Of
+    // the usual channels only "Recruiter reached out" needs a second line.
+    const measured: Record<string, number> = {
+      Added: 39.39, Applied: 46.02, Screening: 60.8, "Online assessment": 114.11, Interviewing: 73.7, "Final round": 67.13, Offer: 31.16, Negotiating: 70.39, Accepted: 57.73, Rejected: 53.2, Withdrawn: 64.94, Ghosted: 51.3,
+      "Not applied yet": 92.14, "Waiting for a reply": 110, "Unknown status": 97.23,
+    };
+    const place = 126 - 10 - 4, closer = parseFloat(shown(name, "letter-spacing")!), usual = [...settings.pickLists.statuses.map(({ id }) => id), "gone"].map((id) => job(id, id));
+    const labels = flowOf(usual, settings, "all")!.boxes.map(({ label }) => label);
+    expect(labels).toEqual(expect.arrayContaining(["Added", "Not applied yet", "Waiting for a reply", ...settings.pickLists.statuses.slice(2).map(({ label }) => label)]));
+    for (const label of labels) expect((measured[label] ?? NaN) + label.length * closer, label).toBeLessThan(place - 0.25);
+    // What says that a box is chosen takes no room: a line under the name and a bar that is wider at its outer side.
+    const sizes = () => [...WINDOWS, ...FORCED].map((window) => [one, words, name, number].map((el) => ["font", "font-weight", "letter-spacing", "width", "gap", "padding", "margin", "border"].map((what) => taken(el, what, window))));
+    const atRest = sizes();
+    one.setAttribute("aria-pressed", "true");
+    expect(sizes()).toEqual(atRest);
+    for (const window of [...WINDOWS, ...FORCED]) expect([taken(name, "text-decoration", window), taken(bar, "width", window), taken(bar, "margin-left", window)]).toEqual(["underline", "12px", "-2px"]);
+  });
+  it("keeps its words as large as it was drawn for, whatever size of text a phone is set to, and not those of the list and the table", () => {
+    const flow = box("red");
+    expect([shown(flow, "-webkit-text-size-adjust"), shown(flow, "text-size-adjust")]).toEqual(["100%", "100%"]); // the first one is for Safari
+    for (const html of ['<section class="flow-panel"><ul class="flow-jobs"><li></li></ul></section>', '<details class="flow-table"><summary></summary></details>']) {
+      for (let el: Element | null = element(html); el; el = el.firstElementChild) expect([shown(el, "-webkit-text-size-adjust"), shown(el, "text-size-adjust")], html).toEqual([undefined, undefined]);
+    }
+  });
+  it("comes into sight with the ring of a box", () => {
+    const flow = box("red"), one = flow.querySelector(".flow-box")!;
+    one.setAttribute("data-focus-visible", "");
+    const ring = ["outline", "outline-offset"].reduce((sum, what) => sum + parseFloat(shown(one, what)!), 0);
+    expect([shown(one, "scroll-margin"), shown(flow, "padding")]).toEqual([`${ring}px`, `${ring}px ${ring}px 12px`]);
+  });
+  it("has where the jobs of a box came from and went on to beside them where a window has room for both, and below them elsewhere", () => {
+    const shell = element('<div class="shell"><nav class="nav"></nav><main class="main"><section class="flow-panel"><div><ul class="flow-jobs"></ul><button class="btn"></button></div><div class="flow-sides"><div></div><div></div></div></section></main></div>');
+    const [main, panel, list, more, sides] = [".main", ".flow-panel", "ul", "button", ".flow-sides"].map((part) => shell.querySelector(part)!);
+    for (const window of [...WINDOWS, ...FORCED, { width: 1099, also: "" }]) {
+      const isWide = window.width >= 1100, what = ([[panel, "display"], [sides, "display"], [panel, "max-width"], [sides, "max-width"]] as const).map(([el, property]) => taken(el, property, window));
+      expect(what, `${window.width} ${window.also}`).toEqual(isWide ? ["grid", "block", "none", "300px"] : [undefined, "flex", "640px", undefined]);
+    }
+    // The least window that has them side by side holds the menu, the edges of the page, a list as wide as elsewhere, and a column for the numbers.
+    const [least, px] = [{ width: 1100, also: "" }, (el: Element, property: string) => [...(taken(el, property, least) ?? "").matchAll(/([\d.]+)px/g)].map(([, n]) => Number(n))];
+    const [[menu], [edge], columns, [gap]] = [px(shell, "grid-template-columns"), px(main, "padding"), px(panel, "grid-template-columns"), px(panel, "gap")];
+    expect([menu, edge, ...columns]).toEqual([152, 24, 640, 200]);
+    expect(menu + 2 * edge + columns[0] + gap + columns[1]).toBeLessThanOrEqual(least.width);
+    expect([taken(list, "margin"), taken(more, "margin-bottom")]).toEqual(["0 0 12px", "12px"]); // so what stands below keeps away from either
+  });
+  it("writes the name and the number of a box in the colour of text, with an edge in the one of the page, because a band can lie under them", () => {
+    const words = wordsOf("red");
+    expect(shown(words, "color")).toBe("var(--text)");
+    expect(shown(words, "text-shadow")).toMatch(/^[^,]*var\(--bg\)(, [^,]*var\(--bg\))+$/);
+  });
+  it("scrolls inside itself, has room for the last box, and breaks a long word", () => {
+    const flow = box("red"), [area, last] = [flow.querySelector(".flow-area")!, flow.querySelector(".flow-box")!];
+    expect([shown(flow, "overflow-x"), shown(area, "margin-right")]).toEqual(["auto", `${FLOW.column}px`]);
+    expect(parseFloat(shown(last, "width")!)).toBeLessThan(FLOW.column);
+    for (const html of ['<div class="flow-start"><button class="btn"></button></div>', '<section class="flow-panel"></section>']) {
+      const el = element(html);
+      expect(shown(el.firstElementChild ?? el, "overflow-wrap"), html).toBe("anywhere");
+    }
+    const place = element('<ul class="flow-jobs"><li><a></a><span class="muted"></span></li></ul>').querySelector(".muted")!;
+    expect([shown(place, "flex"), shown(place, "max-width")]).toEqual(["none", "50%"]); // else "Rejected" breaks in the middle
+  });
+  it("floats the card of a box over the page, under a record that opens, lets the pointer through, is no wider than the window, and keeps its name on two lines and each job on one", () => {
+    const card = element('<div class="flow"><div class="flow-card"><p><b></b> <span class="muted"></span></p><ul><li><span></span><span class="flow-now muted"></span></li></ul></div></div>').querySelector(".flow-card")!;
+    const [head, name, count, job, stage] = ["p", "p > b", "p > span", "li > span", ".flow-now"].map((part) => card.querySelector(part)!);
+    expect(["position", "pointer-events", "border", "background"].map((what) => shown(card, what))).toEqual(["fixed", "none", "1px solid var(--border)", "var(--raised)"]); // forced colours keep an edge
+    const level = (html: string) => Number(taken(element(html), "z-index"));
+    expect([Number(shown(card, "z-index")) > level('<div class="chooser-menu"></div>'), Number(shown(card, "z-index")) < level('<div class="drawer-backdrop"></div>')]).toEqual([true, true]);
+    for (const el of [job, stage]) expect(["overflow", "white-space", "text-overflow"].map((what) => shown(el, what))).toEqual(["hidden", "nowrap", "ellipsis"]);
+    expect(["display", "-webkit-box-orient", "-webkit-line-clamp", "overflow", "overflow-wrap"].map((what) => shown(name, what))).toEqual(["-webkit-box", "vertical", "2", "hidden", "anywhere"]);
+    expect(taken(name, "white-space")).toBeUndefined();
+    expect([shown(job, "min-width"), shown(stage, "flex"), taken(stage, "max-width")]).toEqual(["0", "none", "45%"]); // the title gives way first
+    expect([shown(head, "display"), shown(name, "min-width"), shown(count, "flex")]).toEqual(["flex", "0", "none"]); // and in the first line the name, and not the number
+    for (const window of [...WINDOWS, ...FORCED]) expect([taken(card, "width", window), taken(card, "max-width", window)], `${window.width}`).toEqual(["420px", "calc(100% - 16px)"]); // or it would be wider than a phone
+  });
+  it("gives the job that is open the ground of an open row in the table", () => {
+    const [job, row] = ['<ul class="flow-jobs"><li class="selected"></li></ul>', '<table class="table"><tr class="selected"></tr></table>'].map((html) => element(html).querySelector(".selected")!);
+    expect([shown(job, "background"), shown(row, "background")]).toEqual(["var(--surface-2)", "var(--surface-2)"]);
+  });
+  it("has the button for the picture at the right of the start, and on a phone below it", () => {
+    const row = element('<div class="row flow-start"><div class="row"></div><button class="btn"></button></div>'), start = row.firstElementChild!;
+    expect([shown(row, "display"), shown(row, "flex-wrap")]).toEqual(["flex", "wrap"]);
+    for (const window of WINDOWS) expect([taken(row, "justify-content", window), taken(start, "flex-basis", window)], `${window.width}`).toEqual(["space-between", window.width <= 720 ? "100%" : undefined]);
+  });
+  it("is large enough for a thumb on a phone", () => {
+    const phone = WINDOWS.find(({ width }) => width === 390)!;
+    for (const html of ['<div class="row views"><button class="btn"></button></div>', '<div class="chooser"><button class="btn"></button></div>', '<div class="flow-start"><button class="btn"></button></div>', '<section class="flow-panel"><button class="btn"></button></section>', '<details class="flow-table"><summary></summary></details>', '<ul class="flow-jobs"><li><a></a></li></ul>']) {
+      const el = element(html).querySelector("button, summary, a")!;
+      // A line of text is 20px high.
+      expect(taken(el, "min-height", phone) ?? `20px and ${taken(el, "padding", phone)}`, html).toMatch(/^(44px|20px and 12px 0)$/);
+    }
   });
 });

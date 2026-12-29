@@ -2,7 +2,7 @@ import { defaultPickLists } from "./defaults";
 import { isRow } from "./profile";
 import { APPLIED, hasAppliedDate, isSent, stageIdsOf, textOf } from "./stage";
 import { listOf, rankOf } from "./status";
-import type { PickEntry, PickListName, PickLists, Profile, RecordSets, StatusEntry } from "./types";
+import type { PickEntry, PickListName, PickLists, Profile, RecordSets, Settings, StatusEntry } from "./types";
 
 export const PICK_LIST_LABELS: Record<PickListName, string> = {
   statuses: "Statuses",
@@ -20,6 +20,18 @@ export const PICK_LIST_LABELS: Record<PickListName, string> = {
   answerThemes: "Answer themes",
   prepKinds: "Prep kinds",
   closedReasons: "Closed reasons",
+};
+
+/** What Settings calls the two answers of a stage to whether the jobs that get further went through it. */
+export const THROUGH_LABELS: Record<NonNullable<StatusEntry["through"]>, string> = {
+  every: "Always went through it",
+  some: "Went through it only if they were here",
+};
+
+/** What the dashboard and the flow call a channel by its id: the id itself for one that is no longer in the list, or has no name there. */
+export const channelLabel = ({ pickLists }: Pick<Settings, "pickLists">) => (id: string): string => {
+  const channel = pickLists.channels.find((entry) => entry.id === id);
+  return textOf(channel?.label) || id || (channel ? "?" : "No channel");
 };
 
 /** Lower-case, letters and digits of any script, hyphen-joined, unique within `existing`. */

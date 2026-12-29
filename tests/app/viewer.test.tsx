@@ -14,6 +14,7 @@ import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, 
 import { PICK_LIST_LABELS } from "../../src/domain/pickLists";
 import { failingDb } from "../store/gatedDb";
 import { watchedDb } from "../store/watchedDb";
+import { canvas } from "./canvas";
 import { aSecondLater, pressEverything, settle, snapshot, type Stop } from "./pressEverything";
 
 const NOW = "2026-09-11T00:00:00.000Z";
@@ -126,6 +127,11 @@ const STOPS: Stop[] = [
   } },
   { name: "/applications", open: async () => { await visit("/applications"); await press("Columns"); } },
   page("/applications?view=board"),
+  page("/applications?view=flow"),
+  { name: "/applications?view=flow started", open: async () => {
+    await visit("/applications?view=flow");
+    if (screen.queryByRole("button", { name: "How it started" })) await press("How it started"); // an empty tracker has no flow
+  } },
   ...["Overview", "Interviews", "Answers", "Activity", "Notes"].map((name) => tab("/applications/app_1", name)),
   drawer("/applications/app_2"),
   page("/companies"),
@@ -146,9 +152,12 @@ const STOPS: Stop[] = [
 /** What a viewer may use on each of them: everything that only looks. The first two are on every page. */
 const TOP = ["button More", "input Search everything"];
 const FILTERS = [
-  "button Table view", "button Board view", "input Search", "input Include closed",
+  "button Table view", "button Board view", "button Flow view", "input Search", "input Include closed",
   ...["country", "status", "tier", "channel", "sponsorship", "tag"].map((by) => `select Filter by ${by}`),
 ];
+/** In the flow of the jobs their stages are what is drawn, so nothing asks for them. */
+const IN_FLOW = [...TOP, ...FILTERS.filter((name) => !["input Include closed", "select Filter by status"].includes(name))];
+const STARTS = ["button Every job", "button Applied", "button How it started"];
 const DETAIL = ["Close", "Overview", "Interviews", "Answers", "Activity", "Notes"].map((name) => `button ${name}`);
 /** The lines of the dashboard that open, as they are there with these records. */
 const LINES = ["1 more deadline passed, not applied", "1 with no date", "1 not applied yet, nothing planned", "1 past interview with no result"];
@@ -162,6 +171,13 @@ const MAY: Record<string, string[]> = {
     "button Company", "button Role",
   ],
   "/applications?view=board": [...TOP, ...FILTERS],
+  "/applications?view=flow": [
+    ...IN_FLOW, ...STARTS, "button Save as picture",
+    ...["Added", "Applied", "Not applied yet", "Waiting for a reply", "Rejected"].map((box) => `button ${box} (jobs)`),
+  ],
+  "/applications?view=flow started": [
+    ...IN_FLOW, ...STARTS, "button Save as picture", ...["LinkedIn", "Waiting for a reply"].map((box) => `button ${box} (jobs)`),
+  ],
   "/applications/app_1 Overview": DETAIL,
   "/applications/app_1 Interviews": DETAIL,
   "/applications/app_1 Answers": DETAIL,
@@ -200,6 +216,8 @@ const EDITOR: Record<string, string[]> = {
   "/ opened": [...ON_DASHBOARD, "button Mark applied: Deadline passed, Fernway, Release Engineer", "button Done: Write to the team lead, Fernway, Cloud Engineer"],
   "/applications": [ADD],
   "/applications?view=board": [ADD],
+  "/applications?view=flow": [ADD],
+  "/applications?view=flow started": [ADD],
   "/companies": [ADD],
   "/interviews": [ADD],
   "/prep": [ADD],
@@ -215,10 +233,11 @@ const isOff = (el: Control) => ("disabled" in el && el.disabled) || ("readOnly" 
 /** A text that may be longer than its box and that Tab passes over: what lies below the last visible row cannot be read then. */
 const isOutOfReach = (el: Control) => el.matches("textarea:disabled") || (el.matches("input:disabled") && /^(text|url|email)$/.test((el as HTMLInputElement).type) && (el as HTMLInputElement).value !== "");
 
-/** What the person knows the control by: its `aria-label`, else its label, else its own text. */
+/** What the person knows the control by: its `aria-label`, else its label, else its own text. A filter changes how many jobs a
+ * box of the flow has, so "Applied (4 jobs)" is "Applied (jobs)" here. */
 function nameOf(el: Control): string {
   const named = el.getAttribute("aria-label");
-  if (named) return named;
+  if (named) return named.replace(/ \(\d+ jobs?\)$/, " (jobs)");
   const text = (("labels" in el ? el.labels?.[0] : undefined) ?? el).cloneNode(true) as Element;
   // What stands in a box is not its name, nor is a box in the label or on a card.
   text.querySelectorAll("input, select, textarea").forEach((box) => box.remove());
@@ -267,9 +286,9 @@ function use(el: Control) {
 const errors = () => [...document.querySelectorAll('.toast-error, [role="alert"]')].map((el) => el.textContent);
 
 describe("somebody who may only look", () => {
-  // Only the date stands still. What waits for an answer goes on as always.
-  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(TODAY) }); });
-  afterEach(() => { vi.useRealTimers(); });
+  // Only the date stands still. What waits for an answer goes on as always. Without a canvas the picture of the flow is an error.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(TODAY) }); canvas(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
   it("stops at every page that is not private", () => {
     const open = Object.keys(PAGES).filter((key) => !NAV.some((n) => n.key === key && n.private));
@@ -301,8 +320,8 @@ describe("somebody who may only look", () => {
     const pages = STOPS.filter((stop) => !stop.inDrawer);
     const { on } = await walk(pages);
     // Without a round there is no list of them, and so nothing to open or to sort. Without an application the dashboard is that
-    // sentence, so it has neither the choice between the stages nor a line that opens.
-    const gone = byStop(Object.fromEntries(["/interviews", "/", "/ opened"].map((path) => [path, without(MAY[path], TOP)])));
+    // sentence, so it has neither the choice between the stages nor a line that opens. And there is no flow.
+    const gone = byStop(Object.fromEntries(["/interviews", "/", "/ opened", "/applications?view=flow", "/applications?view=flow started"].map((path) => [path, without(MAY[path], [...TOP, ...FILTERS])])));
     const here = without(listed, gone).filter((one) => pages.some(({ name }) => one.startsWith(`${name}: `)));
     expect(without(on, here), "switched on, and not in the list of what a viewer may use").toEqual([]);
     expect(without(here, on), "a viewer may use it, and it is gone or switched off").toEqual([]);

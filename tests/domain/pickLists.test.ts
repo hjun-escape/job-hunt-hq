@@ -235,6 +235,12 @@ describe("a stage that goes to another group", () => {
     expect(moveToGroup(list, "phoned", "open")).toEqual(list);
   });
 
+  it("keeps what it says of the jobs that get further, whichever group or place it goes to", () => {
+    const said = list.map((s) => (s.id === "screening" ? { ...s, through: "every" as const } : s)), of = (stages: StatusEntry[]) => stages.find((s) => s.id === "screening")?.through;
+    for (const group of ["won", "lost"] as const) expect([of(moveToGroup(said, "screening", group)), moveToGroup(moveToGroup(said, "screening", group), "screening", "open")]).toEqual(["every", said]);
+    expect(of(updateEntry(said, "screening", { stageRank: 1.5 }))).toBe("every");
+  });
+
   it("takes the highest of several won stages, and copes with no open one and with an entry that is none", () => {
     const more = frozen([...list, { id: "started", label: "Started", group: "won", stageRank: "12" }]);
     expect(moved("ghosted", "won", more)).toEqual(["won", 12]);
@@ -516,6 +522,11 @@ describe("the lists after a reset", () => {
     const own = { ...usual, channels: [{ id: "fair", label: "Fair", archived: true }, { id: "club", label: "Club" }, { ...usual.channels[1], label: "Mine" }], levels: [{ id: "guild", label: "Guild" }] };
     const lists = resetPickLists(own, tracker(job("a", "applied", { channelId: "fair", levelId: "guild" }), job("b", "applied", { channelId: "gone" })));
     expect(lists).toEqual({ ...usual, channels: [...usual.channels, own.channels[0]], levels: [...usual.levels, own.levels[0]] });
+  });
+
+  it("keep of what the stages say about the jobs that get further only that of one's own in use", () => {
+    const lists = reset([...usual.statuses.map((s) => ({ ...s, through: "some" })), { ...call, through: "every" }], job("a", "phone-call"), job("b", "screening"));
+    expect(lists.statuses.flatMap((s) => (s.through ? [[s.id, s.through]] : []))).toEqual([["phone-call", "every"]]);
   });
 
   it("keep the stages that a job or only its activity names, so that every job stays on the board with its day of applying", () => {

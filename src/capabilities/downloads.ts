@@ -17,10 +17,10 @@ export function describeDownloadsError(e: unknown): string | null {
   }
 }
 
-/** Offers a text file. True when saved, false when declined; throws an Error carrying viewer copy otherwise. */
-export async function saveText(downloads: DownloadsLike, filename: string, text: string): Promise<boolean> {
+/** Offers a file. True when saved, false when declined; throws an Error carrying viewer copy otherwise. */
+export async function saveFile(downloads: DownloadsLike, filename: string, data: string | Blob): Promise<boolean> {
   try {
-    await downloads.save({ filename, data: text });
+    await downloads.save({ filename, data });
     return true;
   } catch (e) {
     const message = describeDownloadsError(e);

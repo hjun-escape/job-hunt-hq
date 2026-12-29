@@ -204,8 +204,11 @@ describe("in the stylesheet", () => {
     tap();
     const bar = [...document.querySelectorAll(".nav > .nav-item")], list = [...document.querySelectorAll(".nav-rest .nav-item")];
     expect([bar.length, list.length]).toEqual([5, 6]);
-    // jsdom knows only the name with the prefix, which a phone with iOS asks for. Android asks for the other one.
-    expect(css.match(/[\w-]*text-size-adjust: [^;]+;/g)).toEqual(["-webkit-text-size-adjust: 100%;", "text-size-adjust: 100%;"]);
+    // jsdom knows only the name with the prefix, which a phone with iOS asks for. Android asks for the other one. The flow has it too: the
+    // places of its names are reckoned for one size.
+    const kept = [...css.matchAll(/([^{}]+)\{([^{}]*text-size-adjust[^{}]*)\}/g)].map(([, places, rule]) => [places.replace(/\/\*.*?\*\//gs, "").trim(), rule.match(/[\w-]*text-size-adjust: [^;]+;/g)]);
+    const both = ["-webkit-text-size-adjust: 100%;", "text-size-adjust: 100%;"];
+    expect(kept).toEqual([[".flow", both], [".nav > .nav-item, .nav-more", both]]);
     for (const item of bar) expect(styleOf(item, "-webkit-text-size-adjust"), item.textContent!).toBe("100%");
     for (const item of list) {
       expect(["-webkit-text-size-adjust", "height", "white-space"].map((property) => styleOf(item, property)), item.textContent!).toEqual(["", "auto", "nowrap"]);

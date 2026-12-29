@@ -124,6 +124,7 @@ export function StageSection() {
     >
       <div className="d-group-head">
         <h2 id={title}>Applications by stage</h2>
+        <a className="d-flow" href="#/applications?view=flow">Flow view</a>
         <div className="d-pick" role="radiogroup" aria-label="Show the stages for">
           {choices.map((id) => (
             <label key={id}><input type="radio" name={radios} checked={by === id} onChange={() => choose(id)} />{CHOICES[id]}</label>

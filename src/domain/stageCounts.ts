@@ -1,6 +1,7 @@
-import { openStages } from "./funnel";
+import { gotTo, openStages } from "./funnel";
 import { boardOrder } from "./kanban";
-import { highestRank, stageRules, textOf, versionedName } from "./stage";
+import { channelLabel } from "./pickLists";
+import { stageRules, textOf, versionedName } from "./stage";
 import { rankOf } from "./status";
 import type { Application, AssetDoc, PickEntry, Settings, StatusEntry } from "./types";
 
@@ -9,7 +10,7 @@ export interface StageCount {
   label: string;
   /** How many are at this stage. */
   now: number;
-  /** How many got this far, wherever they are now. */
+  /** How many got this far, wherever they are now. See `gotTo`. */
   got: number;
   /** `got` in whole percent of those that got to Applied: 0 is less than half a percent, and 100 is all of them, never
    * nearly all. Null where that says nothing, also where nobody got to. */
@@ -37,17 +38,15 @@ const countAt = (apps: Application[], { id }: StatusEntry): number => apps.filte
 export const shownStages = (apps: Application[], settings: Settings): StatusEntry[] =>
   openStages(settings).filter((stage) => !stage.archived || countAt(apps, stage) > 0);
 
-/** How many applications are at each of these stages, and how many got that far by `highestRank`. The share is of those
- * that got to Applied, so only a later stage has one. Where Applied was deleted, it is of all, at every stage. */
+/** How many applications are at each of these stages, and how many got that far by `gotTo`. The share is of those that got
+ * to Applied, so only a later stage has one. Where Applied was deleted, it is of all, at every stage. */
 export function stageCounts(apps: Application[], stages: StatusEntry[], settings: Settings): StageCount[] {
-  const rules = stageRules(settings);
-  const ranks = apps.map((app) => highestRank(app, rules));
-  const gotTo = (rank: number) => ranks.filter((highest) => highest >= rank).length;
-  const appliedRank = rules.applied && rankOf(rules.applied.stageRank);
-  const base = appliedRank === undefined ? apps.length : gotTo(appliedRank);
+  const { applied } = stageRules(settings);
+  const countTo = (stage: StatusEntry) => apps.filter(gotTo(stage, settings)).length;
+  const base = applied ? countTo(applied) : apps.length;
   return stages.map((stage) => {
-    const rank = rankOf(stage.stageRank), got = gotTo(rank);
-    const hasShare = base >= SHARE_FROM && got > 0 && (appliedRank === undefined || rank > appliedRank);
+    const got = countTo(stage);
+    const hasShare = base >= SHARE_FROM && got > 0 && (!applied || rankOf(stage.stageRank) > rankOf(applied.stageRank));
     const share = Math.min(Math.round((got * 100) / base), got < base ? 99 : 100);
     return { id: stage.id, label: nameOf(stage), now: countAt(apps, stage), got, share: hasShare ? share : null };
   });
@@ -78,12 +77,6 @@ export function splitBy(apps: Application[], settings: Settings, by: "channel" |
     // The id at the end, so that no order depends on how the records are stored.
     .sort((a, b) => b.size - a.size || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 }
-
-/** The stored id for a channel that is no longer in the list. */
-const channelLabel = ({ pickLists }: Settings) => (id: string): string => {
-  const channel = pickLists.channels.find((entry) => entry.id === id);
-  return channel ? nameOf(channel) : id || "No channel";
-};
 
 /** As in the list that a job chooses its resume from. */
 const resumeLabel = (assets: Record<string, AssetDoc>) => (id: string): string => {

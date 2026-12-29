@@ -85,7 +85,7 @@ input:disabled::-webkit-datetime-edit-meridiem-field, input:disabled::-webkit-da
 .btn.danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 /* With a gap, or a blue ring could not be seen on the blue button. */
-.btn:focus-visible, .rating-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:focus-visible, .rating-dot:focus-visible, .flow-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
 .field-label { font-size: 13px; color: var(--text-muted); }
 .field-hint { font-size: 13px; color: var(--text-muted); }
@@ -164,6 +164,19 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
    "Online assessment", takes 142 px. */
 .table select { min-width: 84px; }
 .table input[type="text"] { min-width: 144px; }
+/* The stages have one choice more. Its longest words, "Went through it only if they were here", take 243 px, and the edge and the arrow
+   39. Nothing in that table breaks, such as between its two arrows. It has no least width of its own: each column would get a part of
+   that, and the names would be wider than .keep-names says. */
+.table .through { width: 284px; }
+.table.wide td { white-space: nowrap; }
+/* Where the table has no room for a column with that choice (OWN_LINE in PickListEditor.tsx), it has a line of its own below its stage,
+   and stays in sight there as the names do. On a phone the frame is 68 px narrower than the window. Where the box is wider still, it is
+   moved with the table until its end is in sight. */
+.table .with-line td { border-bottom: 0; }
+.table .with-line + tr td { padding-top: 0; }
+.through-line { position: sticky; left: min(10px, 100vw - 362px); width: fit-content; }
+/* With its words beside it where there is room for both: a table with many stages is long enough without them above it. */
+@media (min-width: 721px) { .table .through-line { flex-direction: row; align-items: center; gap: 8px; margin-bottom: 0; } }
 .table th { font-size: 13px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
 /* The names stay in sight while the table is moved, because one press on Delete takes an entry away. Each cell has its own line below it,
    or that of the names would move away. The names are 144 px wide at least, and a cell has 20 beside that. */
@@ -182,7 +195,7 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
 /* drawer & modal */
 /* What floats stands on --raised, and there the thin line of the page cannot be seen in dark. Every new part that floats
    belongs in this list, or its thin line is lost. */
-.toast, .modal, .drawer, .chooser-menu, .nav-rest { --border: var(--line-run); }
+.toast, .modal, .drawer, .chooser-menu, .flow-card, .nav-rest { --border: var(--line-run); }
 .drawer-backdrop, .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 30; display: flex; justify-content: flex-end; }
 .modal-backdrop { align-items: center; justify-content: center; z-index: 60; }
 /* What the extra step of a question says stands above the backdrop, at the top. The box is in the middle. Its buttons begin
@@ -258,6 +271,71 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
 .kanban-card:focus-visible { outline: 2px solid var(--accent); }
 .kanban-move { min-height: calc(1.45em + 10px); margin-top: 6px; font-size: 13px; padding: 4px 24px 4px 6px; background-position: right 6px center; }
 .kanban-empty { font-size: 13px; text-align: center; margin: 12px 0; }
+/* applications: the flow from stage to stage. A box and the bands that lead to it have the colour of the text in the chip of
+   its stage: the ground of a chip is so close to the page that a thin band in it could not be seen. */
+.flow-gray { color: var(--chip-gray-text); }
+.flow-blue { color: var(--chip-blue-text); }
+.flow-purple { color: var(--chip-purple-text); }
+.flow-green { color: var(--chip-green-text); }
+.flow-red { color: var(--chip-red-text); }
+.flow-amber { color: var(--chip-amber-text); }
+.flow-start { justify-content: space-between; }
+.flow-start .btn, .flow-panel { overflow-wrap: anywhere; }
+/* It scrolls sideways, and the page does not. Around it is room for the ring of a box that has the focus. It is a drawing in pixels, so
+   its words stay as large as it was made for, whatever size of text a phone is set to. The list and the table below it do grow. */
+.flow { overflow-x: auto; margin: 4px -4px -8px; padding: 4px 4px 12px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* below also for the second line of a name in the lowest box */
+/* As wide as to the bars of the last column. Its boxes stand in the margin, which is as wide as the least column. */
+.flow-area { position: relative; margin-right: 130px; }
+.flow svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* The thickness of a band is measured straight down, so one that drops steeply is much thinner across. The line around it keeps
+   that in sight. Both are thinned as one, or the band would be darker where its line lies on it. */
+.flow path { fill: currentColor; stroke-width: 1; stroke: currentColor; vector-effect: non-scaling-stroke; opacity: 0.2; }
+.flow path.on { opacity: 0.35; }
+.flow-box { position: absolute; display: flex; align-items: flex-start; gap: 4px; width: 126px; max-width: 200px; scroll-margin: 4px; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.flow-bar { flex: none; width: 10px; background: currentColor; }
+/* Nothing that says which box is chosen makes it wider, as bold letters would, or its name could be cut by the press. The line under
+   its name is 2px away: at 3px it stood on the lower edge of the name, which cut it off in Safari at 3 dots to a pixel. */
+.flow-box[aria-pressed="true"] .flow-bar { width: 12px; margin-left: -2px; }
+.flow-box[aria-pressed="true"] .flow-name { text-decoration: underline; text-underline-offset: 2px; }
+/* A band can lie under the words, so they have an edge in the colour of the page. The 2px on both sides are for that of the first
+   and of the last letter, which would be cut off. */
+.flow-words { min-width: 0; margin: 0 -2px; color: var(--text); font-size: 13px; line-height: 18px; text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); }
+/* Two lines and the number fit between one row and the next. Inside of it, more than 1px below them would show the top of a third
+   line. The letters stand a little closer, or "Online assessment" would be 2px too wide for the narrowest box. */
+.flow-name { margin-bottom: 1px; padding: 1px 2px; overflow: hidden; letter-spacing: -0.15px; line-height: 15px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.flow-words b { display: block; padding-left: 2px; font-weight: 600; }
+/* The jobs of the box under the pointer. It lies over other boxes, so the pointer goes through it to them. Its name has two lines at
+   most, and each job one, however long they are: its place in the window depends on how high it is. */
+.flow-card { position: fixed; z-index: 25; width: 420px; max-width: calc(100% - 16px); padding: 10px 14px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 13px; line-height: 18px; pointer-events: none; }
+.flow-card p { margin: 0; }
+.flow-card p:first-child { display: flex; gap: 4px; }
+.flow-card p > .muted { flex: none; }
+.flow-card ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.flow-card li, .flow-card ul + p { padding: 3px 0; }
+.flow-card li { display: flex; justify-content: space-between; gap: 16px; }
+.flow-card p > b { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.flow-card li > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-now { flex: none; max-width: 45%; }
+.flow-card b { font-weight: 600; }
+.flow-panel { max-width: 640px; margin: 16px 0; }
+.flow-panel ul { margin: 0 0 12px; padding: 0; list-style: none; }
+.flow-panel .btn { margin-bottom: 12px; }
+.flow-sides { display: flex; flex-wrap: wrap; gap: 0 32px; }
+.flow-sides > div { flex: 1 1 220px; }
+.flow-sides li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.flow-sides b { margin-left: auto; font-weight: 600; }
+/* With room for both, where the jobs came from and went on to stands beside them, which stay as wide as they are elsewhere. */
+@media (min-width: 1100px) {
+  .flow-panel { display: grid; grid-template-columns: minmax(0, 640px) minmax(200px, 1fr); gap: 56px; max-width: none; }
+  .flow-sides { display: block; max-width: 300px; }
+}
+.flow-key { flex: none; width: 10px; height: 10px; background: currentColor; }
+.flow-jobs li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 -8px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.flow-jobs a { padding: 7px 0; }
+.flow-jobs .muted { flex: none; max-width: 50%; } /* or a long title would break it inside a word */
+.flow-jobs .selected { background: var(--surface-2); }
+.flow-jobs .selected a { color: var(--text); }
+.flow-table summary { width: fit-content; padding: 7px 0; cursor: pointer; }
 /* search */
 .search-results ul { margin: 0; padding-left: 18px; }
 .search-results li { padding: 3px 0; }
@@ -292,6 +370,7 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
   .kanban-move { padding-right: 6px; }
   .nav-item.active, .tab.active, .chip-toggle[aria-pressed="true"], .btn[aria-pressed="true"], .rating-dot.on { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
   .nav-item.active:focus-visible, .tab.active:focus-visible, .chip-toggle[aria-pressed="true"]:focus-visible, .btn[aria-pressed="true"]:focus-visible, .rating-dot.on:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .flow-bar, .flow-key { background: CanvasText; }
 }
 /* An item fills the bar of a phone, so its ring lies inside it: the lower side would be outside the window. On the chosen one it
    has the colour of the text there. */
@@ -335,6 +414,9 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
   .tabs { gap: 0; }
   .tab { padding: 8px 7px; }
   .kanban-col { flex-basis: 82vw; }
+  .views .btn, .chooser > .btn, .flow-start .btn, .flow-panel .btn { min-height: 44px; }
+  .flow-start > .row { flex-basis: 100%; } /* so the button for the picture stands below it */
+  .flow-jobs a, .flow-table summary { padding: 12px 0; } /* with the line of text, as high as a thumb */
   /* The button can stand at the left edge, where nothing as wide as the menu can hang from its right side. So the menu keeps to the
      right side of the page, where the button is in most windows. */
   .chooser { position: static; }

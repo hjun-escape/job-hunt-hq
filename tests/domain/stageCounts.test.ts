@@ -4,7 +4,7 @@ import { openStages } from "../../src/domain/funnel";
 import { shareOf, shareWords, shownStages, splitBy, stageCounts, stageSentence } from "../../src/domain/stageCounts";
 import { applyStatusChange, findStatus } from "../../src/domain/status";
 import type { Application, Settings, StatusEntry } from "../../src/domain/types";
-import { app, appliedArchived, settings, stages, withoutApplied } from "./made";
+import { app, appliedArchived, early, earlyChosen, earlyJobs, goingThrough, settings, stages, went, withoutApplied } from "./made";
 
 const many = (n: number, status: string, extra: Partial<Application> = {}) => Array.from({ length: n }, (_, i) => app(`${status} ${i}`, status, extra));
 const count = (apps: Application[], set: Settings = settings) => Object.fromEntries(stageCounts(apps, shownStages(apps, set), set).map((s) => [s.id, [s.now, s.got, s.share]]));
@@ -90,6 +90,84 @@ describe("the share", () => {
       return [applied, screening];
     };
     expect([got("2026-12-10"), got("12/10/2026")]).toEqual([[[10, 25, null], [3, 3, 12]], [[10, 13, null], [3, 3, 23]]]);
+  });
+});
+
+describe("a stage that only some of the jobs go through", () => {
+  const EARLY = ["applied", "passed", "call", "test", "interviewing"];
+  /** How many got to each of these. */
+  const got = (apps: Application[], set: Settings, ids = EARLY) => { const by = count(apps, set); return ids.map((id) => by[id][1]); };
+
+  it.each<[string, number[], number[]]>([
+    ["straight to the test", [1, 1, 1, 1, 0], [1, 1, 0, 1, 0]],
+    ["to the call", [1, 1, 1, 0, 0], [1, 1, 1, 0, 0]],
+    ["test, then call", [1, 1, 1, 1, 0], [1, 1, 1, 1, 0]],
+    ["straight to an interview", [1, 1, 1, 1, 1], [1, 1, 0, 0, 1]],
+    ["rejected right after Applied", [1, 0, 0, 0, 0], [1, 0, 0, 0, 0]],
+    ["accepted right after Applied", [1, 1, 1, 1, 1], [1, 1, 0, 0, 1]],
+    ["an import with a rank and no moves", [1, 1, 1, 1, 0], [1, 1, 0, 1, 0]],
+  ])("counts the ones that were at it, and one that every job goes through as before: %s", (company, before, then) => {
+    const jobs = earlyJobs.filter(({ id }) => id === app(company).id);
+    expect(jobs.length).toBe(1);
+    expect(got(jobs, early)).toEqual(before);
+    expect(got(jobs, earlyChosen)).toEqual(then);
+    expect(got(jobs, goingThrough({ passed: "every", call: "every", test: "every" }, early))).toEqual(before); // that is for the flow
+  });
+  it("takes its share from the same number", () => {
+    const twice = [...earlyJobs, ...earlyJobs.map((job) => ({ ...job, id: `${job.id}-2` }))], of = (set: Settings) => { const by = count(twice, set); return EARLY.map((id) => by[id]); };
+    expect(of(early)).toEqual([[0, 14, null], [0, 12, 86], [4, 12, 86], [2, 10, 71], [2, 4, 29]]);
+    expect(of(earlyChosen)).toEqual([[0, 14, null], [0, 12, 86], [4, 4, 29], [2, 6, 43], [2, 4, 29]]);
+  });
+  it("does not count one that was there only by a slip, and counts one that went back to Applied also while it is open", () => {
+    const set = goingThrough({ oa: "some" }), to = (job: Application, id: string, time: string) => applyStatusChange(job, findStatus(set, id) as StatusEntry, `2026-12-${time}:00.000Z`);
+    const slip = to(to(app("a", "applied"), "oa", "02T15:00"), "applied", "02T15:01"), back = to(to(app("b", "applied"), "oa", "02T15:00"), "applied", "03T15:00");
+    const all = [slip, to(slip, "rejected", "09T15:00"), back, to(back, "rejected", "09T15:00")];
+    expect(all.map((job) => got([job], set, ["oa"])[0])).toEqual([0, 0, 1, 1]);
+    expect(all.map((job) => got([job], settings, ["oa"])[0])).toEqual([1, 1, 1, 1]);
+    // Further back than Applied, and dropped there on the way from an interview to the same interview.
+    expect(got([to(back, "saved", "04T15:00")], set, ["oa"])).toEqual([1]);
+    const talk = to(app("c", "applied"), "interviewing", "02T15:00");
+    expect(got([to(to(talk, "oa", "05T15:00"), "interviewing", "05T15:01")], set, ["oa"])).toEqual([0]);
+    expect(got([to(to(talk, "oa", "05T15:00"), "interviewing", "06T15:00")], set, ["oa"])).toEqual([1]);
+  });
+  it("counts one that only a move without a time names there, open or closed", () => {
+    const set = goingThrough({ oa: "some" }), named = (list: string[]): Application => { const job = went("a", list); return { ...job, activity: [{ at: "soon", type: "status", from: "oa" }, ...job.activity] }; };
+    expect([["saved", "applied"], ["saved", "applied", "rejected"]].map((list) => got([named(list)], set, ["oa"])[0])).toEqual([1, 1]);
+  });
+  it("goes by a stored rank only where the activity does not tell the whole way, and the rank is the one of that stage alone", () => {
+    const set = goingThrough({ oa: "some" }), twice = { id: "quiz", label: "Quiz", group: "open" as const, stageRank: 5 };
+    const told = went("a", ["saved", "applied", "rejected"], { maxStageRank: 5 }), at5 = app("b", "rejected", { maxStageRank: 5 });
+    const count5 = (job: Application, by = set) => got([job], by, ["oa"])[0];
+    expect([told, at5, app("c", "rejected", { maxStageRank: 6 }), app("d", "gone", { maxStageRank: 5 })].map((job) => count5(job))).toEqual([0, 1, 0, 0]);
+    // Also an open one, whose first move is missing.
+    expect(count5(went("e", ["rejected", "applied"], { maxStageRank: 5 }))).toBe(1);
+    const two = { ...set, pickLists: { ...set.pickLists, statuses: [...set.pickLists.statuses, twice] } };
+    expect([at5, went("f", ["applied", "oa", "rejected"]), went("g", ["applied", "quiz", "rejected"])].map((job) => count5(job, two))).toEqual([0, 1, 0]);
+    const signed = { ...set, pickLists: { ...set.pickLists, statuses: [...set.pickLists.statuses, { ...twice, group: "won" as const }] } };
+    expect(count5(at5, signed)).toBe(0); // it may have been the won one
+  });
+  it("is counted as before where it does not come after Applied, or where another word stands there", () => {
+    const jobs = [...earlyJobs, app("a"), app("b", "preparing"), app("c", "ghosted", { maxStageRank: 4 })], before = count(jobs, early);
+    const ends = Object.fromEntries(["saved", "preparing", "applied", "accepted", "rejected"].map((id) => [id, "some"]));
+    expect(count(jobs, goingThrough(ends, early))).toEqual(before);
+    for (const word of [undefined, null, "", "Some", "only", 1, ["some"]]) expect([word, count(jobs, goingThrough({ passed: word, call: word }, early))]).toEqual([word, before]);
+    const moved = (set: Settings, parts: Partial<StatusEntry>): Settings => ({ ...set, pickLists: { ...set.pickLists, statuses: set.pickLists.statuses.map((s) => (s.id === "call" ? { ...s, ...parts } : s)) } });
+    const said = goingThrough({ call: "some" }, early);
+    expect(count(jobs, said)).not.toEqual(before);
+    for (const parts of [{ stageRank: 2.5 }, { group: "lost" as const }]) expect(count(jobs, moved(said, parts))).toEqual(count(jobs, moved(early, parts)));
+    // Nothing comes after Applied where that is gone or not open.
+    for (const change of [(s: StatusEntry) => [], (s: StatusEntry) => [{ ...s, group: "won" as const }]]) {
+      const without = (set: Settings): Settings => ({ ...set, pickLists: { ...set.pickLists, statuses: set.pickLists.statuses.flatMap((s) => (s.id === "applied" ? change(s) : [s])) } });
+      expect(count(jobs, without(said))).toEqual(count(jobs, without(early)));
+    }
+  });
+  it("is counted the same way for each channel and each resume", () => {
+    const sent = earlyJobs.map((job, i) => ({ ...job, channelId: i % 2 ? "linkedin" : "referral", resumeAssetId: i < 3 ? "r1" : "r2" }));
+    const rows = (by: "channel" | "resume", set: Settings) => splitBy(sent, set, by, {}).map(({ id, stages: its }) => [id, ...EARLY.map((stage) => its.find((s) => s.id === stage)?.got)]);
+    expect(rows("channel", early)).toEqual([["referral", 4, 3, 3, 3, 0], ["linkedin", 3, 3, 3, 2, 2]]);
+    expect(rows("channel", earlyChosen)).toEqual([["referral", 4, 3, 1, 3, 0], ["linkedin", 3, 3, 1, 0, 2]]);
+    expect(rows("resume", early)).toEqual([["r2", 4, 3, 3, 3, 2], ["r1", 3, 3, 3, 2, 0]]);
+    expect(rows("resume", earlyChosen)).toEqual([["r2", 4, 3, 0, 1, 2], ["r1", 3, 3, 2, 2, 0]]);
   });
 });
 

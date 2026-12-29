@@ -812,6 +812,13 @@ it("puts the board back sideways, too, also below a record", async () => {
   expect(board().scrollLeft).toBe(300);
 });
 
+it("puts the flow of the jobs back sideways, too", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps });
+  document.querySelector(".flow")!.scrollLeft = 240;
+  await go("#/companies"); await travel(-1);
+  expect(document.querySelector(".flow")!.scrollLeft).toBe(240);
+});
+
 it("lets go of the pages that were left", async () => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;

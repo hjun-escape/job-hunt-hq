@@ -167,7 +167,12 @@
 .d-stages-head .d-bar { background: none; }
 .d-stages-note { margin-top: 12px; font-size: var(--fs-small); color: var(--text-muted); }
 
-/* The same by channel or by resume, as a table or as one line of text for each. */
+/* It leads away, and the choices beside it do not. So it has a line under it. */
+.d-flow { position: relative; font-size: var(--fs-small); color: var(--text-muted); text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px; white-space: nowrap; }
+
+/* The same by channel or by resume, as a table or as one line of text for each. The choice goes below the heading wherever the
+   two do not fit, which depends on the size of the text too, and far enough that a finger hits it or the link and not both. */
+.d-group-head:has(.d-pick) { flex-wrap: wrap; row-gap: 10px; }
 .d-pick { display: flex; gap: 4px; margin: -6px -8px -6px auto; }
 .d-pick label { position: relative; display: flex; align-items: center; padding: 6px 8px; border-radius: var(--radius); font-size: var(--fs-small); color: var(--text-muted); white-space: nowrap; cursor: pointer; }
 .d-pick input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
@@ -204,6 +209,7 @@
   .d-undo.d-big .d-do:hover { background: var(--pressed); border-color: var(--control); color: var(--text); }
   .d-fact:hover .d-said, .d-starts a:first-child:hover, .d-more:hover { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px; }
   a.d-name:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  .d-flow:hover { color: var(--text); }
 }
 @media (hover: none) { .d-do { color: var(--text); } }
 
@@ -302,8 +308,7 @@
   .d-starts li > :first-child { flex-basis: 100%; }
   .d-stages li { grid-template-columns: minmax(0, calc(124em / 14)) calc(28em / 14) minmax(0, 1fr) calc(80em / 14); }
 }
-@container list (max-width: 29.93em) { /* 419 px: the choice below its heading */
-  .d-group-head:has(.d-pick) { flex-wrap: wrap; }
+@container list (max-width: 34.22em) { /* 479 px: the choice always below its heading, and at the left */
   .d-pick { flex-wrap: wrap; flex-basis: 100%; margin: 0 -8px -6px; }
 }
 /* 340 px: a small phone, and the side column. Beside the button there would be room for "1 more deadline passed, not applied", but not
@@ -356,6 +361,7 @@
   .d-more { width: 100%; min-height: 44px; }
   .d-pick label { min-height: 44px; }
   .d-pick { margin-block: -10px; }
+  .d-flow::before { content: ""; position: absolute; inset: auto 0 0; min-height: 44px; } /* up into the space above, as the choice stands below */
   .d-stages li { padding: 0; }
   .d-stages-head { min-height: 28px; }
   a.d-name { display: flex; align-items: center; min-height: 44px; }

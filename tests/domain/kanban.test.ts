@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { defaultSettings } from "../../src/domain/defaults";
 import { buildApplication } from "../../src/domain/factories";
-import { boardOrder, kanbanColumns } from "../../src/domain/kanban";
+import { boardOrder, columnNames, kanbanColumns } from "../../src/domain/kanban";
 import { stagePlaces } from "../../src/domain/pickLists";
 import type { StatusEntry } from "../../src/domain/types";
 
@@ -68,5 +68,16 @@ describe("kanbanColumns", () => {
     const s = { ...settings, pickLists: { ...settings.pickLists, statuses: settings.pickLists.statuses.map((st) => (st.id === "oa" ? { ...st, archived: true } : st)) } };
     expect(kanbanColumns([], s, false).some((c) => c.status.id === "oa")).toBe(false);
     expect(kanbanColumns([app("x", "oa")], s, false).some((c) => c.status.id === "oa")).toBe(true);
+  });
+
+  it("are called by their labels, and from the second one with the same label on by their ids too", () => {
+    const list = [["first", "Interview"], ["offer", "Offer"], ["own6", "Interview"], ["own7", "Interview"], ["own8", "interview"]].map(([id, label]) => ({ id, label }));
+    expect(columnNames(list)).toEqual(["Interview", "Offer", "Interview (own6)", "Interview (own7)", "interview"]);
+  });
+
+  it("have a name each, also where a label is the name of another one", () => {
+    const names = (...list: [id: string, label: string][]) => columnNames(list.map(([id, label]) => ({ id, label })));
+    expect(names(["a", "Call"], ["b", "Call (c)"], ["c", "Call"])).toEqual(["Call", "Call (c)", "Call (c) (c)"]);
+    expect(names(["a", "Call"], ["c", "Call"], ["b", "Call (c)"])).toEqual(["Call", "Call (c)", "Call (c) (b)"]);
   });
 });

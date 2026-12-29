@@ -26,7 +26,7 @@ export function defaultPickLists(): PickLists {
     ],
     channels: [
       entry("company-site", "Company site"), entry("linkedin", "LinkedIn"), entry("referral", "Referral"),
-      entry("recruiter-inbound", "Recruiter inbound"), entry("indeed", "Indeed"), entry("glassdoor", "Glassdoor"),
+      entry("recruiter-inbound", "Recruiter reached out"), entry("indeed", "Indeed"), entry("glassdoor", "Glassdoor"),
       entry("wanted", "Wanted"), entry("saramin", "사람인"), entry("jobkorea", "JobKorea"),
       entry("programmers", "프로그래머스"), entry("linkareer", "링커리어"), entry("career-fair", "Career fair"),
       entry("cold-outreach", "Cold outreach"), entry("other", "Other"),

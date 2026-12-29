@@ -205,7 +205,7 @@ describe("settings", () => {
   it("that are whole are given back themselves, whatever the person made of them", () => {
     const call: PickEntry = { id: "call", label: " Call ", color: "blue", archived: true };
     for (const own of [
-      stored({}), frozen(usual()), withList("levels", []), withList("channels", [call, { ...call, id: "Call" }]), withList("statuses", [{ ...call, group: "open", stageRank: 0 }, { id: "gone", label: "Gone", group: "lost", stageRank: 3.5 }]),
+      stored({}), frozen(usual()), withList("levels", []), withList("channels", [call, { ...call, id: "Call" }]), withList("statuses", [{ ...call, group: "open", stageRank: 0, through: "some" }, { id: "gone", label: "Gone", group: "lost", stageRank: 3.5, through: "every" }]),
       stored({ homeTz: "KST" }), stored({ displayCurrency: "USDT" }), stored({ fxRates: { USD: 1.36, "C$": 0 } }), stored({ followUpCadenceDays: 0 }),
       stored({ priorityWeights: { desire: 0, fit: -1, likelihood: 90 } }), stored({ updatedAt: undefined }), stored({ theme: { dark: null }, pickLists: { ...usual().pickLists, moods: "warm" } }),
     ]) expect(wholeSettings(own, frozen(usual()))).toBe(own);
@@ -338,6 +338,13 @@ describe("settings", () => {
       const [made] = stages([...usually("applied", "negotiating", "accepted"), row]).slice(-1);
       expect({ ...made, id: 0, label: 0 }).toEqual({ ...parts, id: 0, label: 0 });
     });
+
+    it.each<[string, object]>([["is whole", { group: "open", stageRank: 3.5 }], ["lacks its group and its rank", {}], ["is closed", { group: "lost", stageRank: 0 }]])(
+      "and keep what one says of the jobs that get further, but no other word there, where it %s", (_, parts) => {
+        const said = (through: unknown) => { const [made] = stages([...usually("applied"), { id: "call", label: "Call", ...parts, through }]).slice(-1); return "through" in made ? made.through : "none"; };
+        expect(["every", "some"].map(said)).toEqual(["every", "some"]);
+        expect([undefined, null, "", "Every", " some", "always", true, 1, ["every"], { every: true }].map(said)).toEqual(Array(10).fill("none"));
+      });
 
     describe("and give one that jobs are at already one of the three groups and a rank", () => {
       const is = (parts: object) => stages([...usually("applied", "negotiating"), { id: "on-hold", label: "On hold", ...parts }]).at(-1);

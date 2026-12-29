@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { defaultSettings } from "../../src/domain/defaults";
 import { buildApplication } from "../../src/domain/factories";
-import { openStages, screenRate } from "../../src/domain/funnel";
+import { gotTo, openStages, screenRate } from "../../src/domain/funnel";
 import { stagePlaces } from "../../src/domain/pickLists";
 import { splitBy, stageCounts } from "../../src/domain/stageCounts";
 import type { StatusEntry } from "../../src/domain/types";
@@ -91,6 +91,17 @@ describe("funnel", () => {
     stageCounts([one], [], { pickLists: from0.pickLists });
     // @ts-expect-error: here neither.
     splitBy([one], { pickLists: from0.pickLists }, "channel", {});
+  });
+
+  it("counts for the screen-rate as at every stage: only those that were at Screening, where only some go through it", () => {
+    const moves = (...ids: string[]) => ({ activity: ids.slice(1).map((to, i) => ({ at: `2026-09-0${i + 1}T15:00:00.000Z`, type: "status" as const, from: ids[i], to })) });
+    const apps = [app("a", "oa", 5, moves("applied", "oa")), app("b", "rejected", 4, moves("applied", "screening", "rejected")), app("c", "rejected", 4), app("d", "applied", 3)];
+    const said = (through?: "every" | "some") => ({ ...settings, pickLists: { ...settings.pickLists, statuses: settings.pickLists.statuses.map((s) => (s.id === "screening" ? { ...s, through } : s)) } });
+    expect([said(), said("every"), said("some")].map((set) => screenRate(apps, set))).toEqual([{ reached: 3, rate: 0.75 }, { reached: 3, rate: 0.75 }, { reached: 2, rate: 0.5 }]);
+    for (const set of [said(), said("some")]) {
+      const stage = openStages(set).find((s) => s.id === "screening")!, there = apps.filter(gotTo(stage, set)).length;
+      expect([screenRate(apps, set)?.reached, stageCounts(apps, [stage], set)[0].got, splitBy(apps, set, "channel", {})[0].stages[3].got]).toEqual([there, there, there]);
+    }
   });
 
   it("counts no job that got nowhere for the screen-rate, also when Screening has the rank 0", () => {

@@ -37,6 +37,41 @@ export function app(company: string, statusId = "saved", extra: Partial<Applicat
   return buildApplication({ companyId: id, title: "Data Engineer", countryId: "CA", channelId: "company-site", statusId, maxStageRank, ...extra }, id, CREATED);
 }
 
+/** A job that went through these stages, one day after the other. */
+export const went = (company: string, ids: string[], extra: Partial<Application> = {}): Application =>
+  app(company, ids.at(-1), {
+    maxStageRank: 0, activity: ids.slice(1).map((to, i) => ({ at: `2026-12-${String(i + 1).padStart(2, "0")}T12:00:00.000Z`, type: "status" as const, from: ids[i], to })), ...extra,
+  });
+/** Settings whose stages say this of the jobs that get further, by their ids. */
+export const goingThrough = (through: Record<string, unknown>, from: Settings = settings): Settings => ({
+  ...from, pickLists: { ...from.pickLists, statuses: from.pickLists.statuses.map((s) => (s.id in through ? { ...s, through: through[s.id] as StatusEntry["through"] } : s)) },
+});
+/** Three early stages of one's own in place of the two usual ones. */
+export const early: Settings = stages((list) => [
+  ...list.filter(({ id }) => id !== "screening" && id !== "oa"),
+  ...([["passed", "Passed resume", 3.5], ["call", "Recruiter call", 4], ["test", "Online assessment", 5]] as const).map(([id, label, stageRank]) => ({ id, label, group: "open" as const, stageRank })),
+]);
+/** The same, where every job that gets further has passed, and only some have a call or a test. */
+export const earlyChosen: Settings = goingThrough({ passed: "every", call: "some", test: "some" }, early);
+/** One job for each way that says something about these three, each named after it. */
+export const earlyJobs: Application[] = [
+  went("straight to the test", ["applied", "test"]), went("to the call", ["applied", "call"]), went("test, then call", ["applied", "test", "call"]),
+  went("straight to an interview", ["applied", "interviewing"]), went("rejected right after Applied", ["applied", "rejected"]), went("accepted right after Applied", ["applied", "accepted"]),
+  app("an import with a rank and no moves", "rejected", { maxStageRank: 5 }),
+];
+
+/** Jobs with any history, the same ones for the same seed: stages in any order, back and forth, with and without a date. */
+export function anyJobs(seed: number, size: number, ids: string[]): Application[] {
+  let x = seed;
+  const below = (n: number) => { x = (x * 1103515245 + 12345) % 2147483648; return Math.floor((x / 2147483648) * n); };
+  return Array.from({ length: size }, (_, i) =>
+    went(`j${i}`, Array.from({ length: 1 + below(6) }, () => ids[below(ids.length)]), { ...(below(3) ? {} : { maxStageRank: below(12) }), ...(below(4) ? {} : { appliedAt: "2026-12-01" }) }));
+}
+/** The same jobs, each from any channel, the same ones for the same seed: one of the list, one that is gone, or none. */
+export const fromAnywhere = (jobs: Application[], seed: number): Application[] => {
+  const channels = ["recruiter-inbound", "recruiter-inbound", "referral", "linkedin", "company-site", "old-board", ""];
+  return jobs.map((job, i) => ({ ...job, channelId: channels[(Math.imul(seed * 101 + i + 1, 0x9e3779b1) >>> 16) % channels.length] }));
+};
 /** A log in the order that an import or a mail gives it: by the day at home, and within a day as it was stored. */
 export const byDay = (log: ActivityEntry[], zone = TZ): ActivityEntry[] => {
   const days = new Map(log.map((entry) => [entry, dayOf(entry.at, zone) ?? ""]));

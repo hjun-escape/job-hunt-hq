@@ -101,10 +101,28 @@ describe("beside the mockup", () => {
   });
 
   it("gives a finger 44 px for whatever it can press on a phone", () => {
-    for (const target of [".d-row", ".d-iv", ".d-more", ".d-fact", ".d-pick label", ".d-start-buttons > *", ".d-starts a:first-child", ".d-starts li > :not(:first-child)", "a.d-name"]) {
+    for (const target of [".d-row", ".d-iv", ".d-more", ".d-fact", ".d-pick label", ".d-flow::before", ".d-start-buttons > *", ".d-starts a:first-child", ".d-starts li > :not(:first-child)", "a.d-name"]) {
       expect(said(target, PHONE), target).toContain("min-height: 44px");
     }
     expect(said(".d-do", PHONE)).toContain("height: 44px");
+  });
+
+  it("keeps the link to the flow as high as its words, so that the ring of the keyboard stands around them, and its place for a finger behind it", () => {
+    for (const line of ["position: relative", "text-decoration: underline"]) expect(said(".d-flow")).toContain(line); // the choices beside it have no line
+    expect(rules.filter(({ selectors, body }) => selectors.includes(".d-flow") && /(^|[\s;])(display|(min-)?height|margin|padding)/.test(body))).toEqual([]);
+    // From the lower edge of the words into the space above, as the choice stands below them. And it is there on a phone alone.
+    for (const line of ['content: ""', "position: absolute", "inset: auto 0 0"]) expect(said(".d-flow::before", PHONE)).toContain(line);
+    expect(said(".d-flow::before")).toBe("");
+  });
+
+  it("lets the choice of the stages go below the heading wherever the two do not fit, not at one width", () => {
+    // How much room they need depends on the size of the text. The heading alone can break, so without this it would, letter by letter.
+    const wraps = rules.filter(({ selectors, body }) => selectors.some((one) => one.startsWith(".d-group-head")) && body.includes("flex-wrap"));
+    // The other headings do so only where the text is so large that nothing on a phone fits beside anything.
+    expect(wraps.map(({ selectors, queries }) => [...selectors, ...queries])).toEqual([[".d-group-head:has(.d-pick)"], [".d-group-head", "container list (max-width: 16em)"]]);
+    for (const line of ["flex-wrap: wrap", "row-gap: 10px"]) expect(wraps[0].body).toContain(line);
+    // But a narrow list never has them in one line, or a heading beside the link and the choice would break into two.
+    expect(rules.filter(({ selectors, body }) => selectors.includes(".d-pick") && body.includes("flex-basis: 100%")).map(({ queries }) => queries)).toEqual([["container list (max-width: 34.22em)"]]); // 479 px
   });
 
   it("lets no other rule make a target lower than 44 px up to 720 px", () => {

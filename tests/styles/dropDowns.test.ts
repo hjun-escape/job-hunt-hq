@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { THROUGH_LABELS } from "../../src/domain/pickLists";
+import { OWN_LINE } from "../../src/features/settings/PickListEditor";
 import { media, openAt } from "../app/openAt";
 import { app as job, now, person, round } from "../domain/made";
 import { cut, px, read, rulesOf, weight, ZEROS } from "./rules";
@@ -280,7 +282,11 @@ it("the labels of the filters do not stand close under the buttons above them, a
   for (const queries of WINDOWS) expect(sides(element("div", "toolbar"), "margin", queries), queries.join(" ")).toEqual([12, 0, 12, 0]);
 });
 
-it("keeps the name of an entry in sight in Settings while the table is moved to its Delete button, on a ground of its own", async () => {
+/** The two forms that the stages have in Settings, and what asks for each. */
+const FORMS: [string, string[]][] = [["with a column for the choice about a stage", []], ["with that in a line of its own", [OWN_LINE]]];
+
+it.each(FORMS)("keeps the name of an entry in sight in Settings while the table is moved to its Delete button, on a ground of its own, %s", async (_, asked) => {
+  media(...asked);
   await openAt(now, { hash: "#/settings" });
   const table = document.querySelector(".table-wrap .table")!, wrap = table.parentElement!, rows = [...table.querySelectorAll("tr")];
   expect(rows.length).toBeGreaterThan(5);
@@ -298,7 +304,90 @@ it("keeps the name of an entry in sight in Settings while the table is moved to 
     expect(["overflow-x", "overflow"].map((name) => last(wrap, name, queries))).toEqual(["auto", undefined]);
     // What gets the focus from the keyboard comes out from below the names.
     expect(last(wrap, "scroll-padding-left", queries)).toBe(`${column}px`);
+    // That is as wide as the names are only while nothing else makes the table wider than its boxes: each column gets a part of that.
+    expect(["min-width", "width"].map((name) => last(table, name, queries))).toEqual([undefined, "100%"]);
   }
+});
+
+/** Whether a width is one that a query asks for, such as "media (max-width: 720px)". Not one that asks for more. */
+const isAt = (query: string, width: number) => {
+  const [, side, px] = /^(?:media )?\((max|min)-width: (\d+)px\)$/.exec(query) ?? [];
+  return side === "max" ? width <= Number(px) : side === "min" && width >= Number(px);
+};
+/** What the stylesheets ask for that holds in a window of this width. */
+const holdingAt = (width: number) => [...new Set(rules.flatMap(({ queries }) => queries))].filter((query) => isAt(query, width));
+
+/** How wide the choices about a stage are at 14 px in Chrome and Safari. jsdom lays nothing out, so a new one has to be measured. */
+const MEASURED: Record<string, number> = { "Not set": 48, "Always went through it": 147, "Went through it only if they were here": 243 };
+/** The same for the headings of that table, at 13 px, and for its buttons with their edges. */
+const HEADINGS: Record<string, number> = { Label: 34.4, Color: 34.1, Group: 38.8, Rank: 31.6, "Jobs that get further": 131.4, Archived: 56.1, Order: 36.5 }, BUTTONS: Record<string, number> = { "↑": 36.8, "↓": 36.8, Delete: 67.8 };
+/** How wide a part of that table is with all that stands in it. A word that nobody has measured makes it no number. */
+function widthOf(el: Element, queries: string[]): number {
+  if (el.matches("button")) return BUTTONS[el.textContent!];
+  if (el.matches("select, input")) return parseFloat([last(el, "width", queries), last(el, "min-width", queries)].find((width) => width?.endsWith("px")) ?? "0"); // a tick box is narrower than its heading
+  const [, right, , left] = sides(el, "padding", queries), parts = [...el.children].map((part) => widthOf(part, queries)), gap = parseFloat(last(el, "gap", queries) ?? "0");
+  const inside = !parts.length ? (el.textContent ? HEADINGS[el.textContent] : 0) : last(el, "flex-direction", queries) === "column" ? Math.max(...parts) : parts.reduce((sum, part) => sum + gap + part);
+  return left + right + inside;
+}
+/** How wide a table is at least: each column as its widest cell, and all of them as a line that goes over several. */
+function tableWidth(table: HTMLTableElement, queries: string[]): number {
+  const isLine = (cell: HTMLTableCellElement) => cell.colSpan > 1, cells = [...table.rows].flatMap((row) => [...row.cells]), widest = (list: Element[]) => Math.max(0, ...list.map((cell) => widthOf(cell, queries)));
+  const columns = [...table.tHead!.rows[0].cells].map((_, n) => widest(cells.filter((cell) => !isLine(cell) && cell.cellIndex === n)));
+  return Math.max(widest(cells.filter(isLine)), columns.reduce((sum, column) => sum + column, 0));
+}
+/** How wide a part of the page is inside in a window of this width: what is around it has its edges and its room beside the menu. */
+function roomOf(el: Element, width: number): number {
+  const queries = holdingAt(width), shell = el.closest(".shell")!, menu = last(shell, "display", queries) === "grid" ? parseFloat(last(shell, "grid-template-columns", queries)!) : 0;
+  let room = width - menu;
+  for (let around: Element | null = el; around && around !== shell; around = around.parentElement) {
+    const [, right, , left] = around === el ? [0, 0, 0, 0] : sides(around, "padding", queries);
+    room -= left + right + 2 * parseFloat(last(around, "border", queries) ?? "0");
+  }
+  return room;
+}
+
+// 1,280 px and not less than that: it has to fit beside a scroll bar that takes room as well, up to 17 px on Windows.
+it.each([[1024, false], [1279, false], [1280, true], [1440, true]])("has all of the table of the stages in its frame in a window of %i px, and says there with a column of its own what the jobs that get further did: %s", async (width, isColumn) => {
+  media(...[OWN_LINE].filter((query) => isAt(query, width)));
+  await openAt(now, { hash: "#/settings" });
+  const box = document.querySelector<HTMLSelectElement>('[aria-label="Jobs that get further oa"]')!, table = box.closest("table")!;
+  expect(document.querySelector('[aria-label="Label oa"]')!.closest("tr")!.contains(box)).toBe(isColumn);
+  expect(tableWidth(table, holdingAt(width))).toBeLessThanOrEqual(roomOf(table.parentElement!, width) - 17);
+});
+it("has the words of that beside the choice where a line of its own has room for both, and above it on a phone", async () => {
+  media(OWN_LINE);
+  await openAt(now, { hash: "#/settings" });
+  const line = document.querySelector('[aria-label="Jobs that get further oa"]')!.closest("label")!, wrap = line.closest(".table-wrap")!, [, right, , left] = sides(line.closest("td")!, "padding");
+  for (const width of [320, 390, 720, 721, 899, 900, 1024, 1279]) {
+    const queries = holdingAt(width), isBeside = width > 720;
+    expect([last(line, "display", queries), last(line, "flex-direction", queries) !== "column", ...(isBeside ? [last(line, "align-items", queries)] : [])], `${width}`).toEqual(["flex", isBeside, ...(isBeside ? ["center"] : [])]);
+    if (isBeside) expect(widthOf(line, queries), `${width}`).toBeLessThanOrEqual(roomOf(wrap, width) - 17 - left - right);
+  }
+});
+
+it.each(FORMS)("shows the words of a choice about a stage whole, and the arrows of a stage beside each other, %s", async (_, asked) => {
+  media(...asked);
+  await openAt(now, { hash: "#/settings" });
+  const boxes = [...document.querySelectorAll<HTMLSelectElement>('select[aria-label^="Jobs that get further"]')];
+  expect(boxes.length).toBeGreaterThan(3);
+  expect(Object.keys(MEASURED)).toEqual(expect.arrayContaining(Object.values(THROUGH_LABELS)));
+  for (const box of boxes) for (const queries of [...WINDOWS, [FORCED]]) {
+    const [, right, , left] = sides(box, "padding", queries), width = parseFloat(last(box, "width", queries)!);
+    expect(last(box, "width", queries)).toMatch(/^\d+px$/); // and not a part of the table, which is wider than a phone
+    expect(width).toBeGreaterThanOrEqual(Math.max(...Array.from(box.options, ({ text }) => MEASURED[text])) + left + right + 2);
+    if (!asked.length) continue;
+    // There it stands alone in its line and stays in sight while the table is moved. The frame is 68 px narrower than the window.
+    const line = box.closest("label")!, start = sides(line.closest("td")!, "padding", queries)[3];
+    expect([line.closest("td")!.previousElementSibling, last(line, "position", queries), last(line, "width", queries)]).toEqual([null, "sticky", "fit-content"]);
+    const [, usual, rest] = /^min\((\d+)px, 100vw - (\d+)px\)$/.exec(last(line, "left", queries) ?? "")!.map(Number);
+    expect(usual).toBe(start);
+    // Where the frame is narrower than the box, it goes along until its other end is as far from the edge as this one was.
+    for (const phone of [320, 360, 390, 720]) expect(Math.min(usual, phone - rest) + width, `${phone}`).toBeLessThanOrEqual(phone - 68 - start);
+    expect(390 - rest).toBeGreaterThan(usual);
+  }
+  const ups = [...document.querySelectorAll('[aria-label^="Move up"]')];
+  expect(ups.length).toBeGreaterThan(5);
+  for (const up of ups) for (const queries of WINDOWS) expect([up.nextElementSibling?.getAttribute("aria-label"), last(up.closest("td")!, "white-space", queries)]).toEqual([up.getAttribute("aria-label")!.replace("up", "down"), "nowrap"]);
 });
 
 it("a long name in the head of a drawer breaks, and its close button stays in the window", () => {

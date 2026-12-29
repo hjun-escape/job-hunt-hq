@@ -143,8 +143,8 @@ function titleOver(page: HTMLElement, spot: Spot | undefined): HTMLElement | und
   return titleOf(partsOf(spot.around).find((part) => part.querySelector(TITLE)) ?? page, TITLE);
 }
 
-/** What scrolls apart from the page: the board and a table sideways, a record down. */
-const SCROLLERS = [".kanban", ".table-wrap", ".drawer-body"];
+/** What scrolls apart from the page: the board, the flow and a table sideways, a record down. */
+const SCROLLERS = [".kanban", ".flow", ".table-wrap", ".drawer-body"];
 const scrollers = () => SCROLLERS.map((name) => [...document.querySelectorAll(name)]);
 
 /** How much of `el` is in view, as a share of what there is room for: 1 where it could not show more, 0 where none of it shows. */

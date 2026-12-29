@@ -1,9 +1,9 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, type MouseEvent as ReactMouseEvent } from "react";
 
 /** A press of a finger or a pen can be the second one of a double tap for this long, up to this far from the press before it. */
 const DOUBLE = { ms: 500, px: 40 };
-/** How long after a drawer or a question came or went a press that was stopped can stop the next one. Longer than four quick taps
- * take, and then steady taps get through. */
+/** How long after what is there changed a press that was stopped can stop the next one. Longer than four quick taps take, and then steady
+ * taps get through. */
 const STEADY_MS = 1500;
 /** For how long what was found out about a press holds for the events that it still sends. */
 const SETTLED_MS = 1000;
@@ -34,13 +34,13 @@ let isRest = false, settledAt = -Infinity;
 /** When it was made, and where. Nowhere before the first one. All times here are those of `performance.now()`, which nobody can set, and
  * which the events of a browser carry. */
 let madeAt = -Infinity, place = { x: NaN, y: NaN };
-/** When a drawer or a question came or went last, unless the row of taps has ended since, and when the last press was made that was
- * stopped. */
+/** When something else came to be there last, as a drawer or a question came or went or a press moved the page, unless the row of taps has
+ * ended since, and when the last press was made that was stopped. */
 let turnedAt = -Infinity, stoppedAt = -Infinity;
 
 /** Whether a press of a finger or a pen, which is at `x`, `y` now, is the rest of a double one, by the time and the place alone. One that
- * was made before the drawer or the question came or went was not meant for what is there now, wherever it lies: the finger was down
- * meanwhile, or the page was busy and heard of it only later. */
+ * was made before something else came to be there was not meant for that, wherever it lies: the finger was down meanwhile, or the page was
+ * busy and heard of it only later. */
 const isSecondTap = (x: number, y: number) =>
   madeAt < turnedAt ||
   (Math.hypot(x - place.x, y - place.y) < DOUBLE.px &&
@@ -98,13 +98,28 @@ window.addEventListener("pointerup", (e) => {
 window.addEventListener("mousedown", onlyOwn, true);
 window.addEventListener("click", onlyOwn, true);
 
+/** Something else is there now. What the press that did it still sends is no longer meant for that. */
+function noteTurn() {
+  turnedAt = performance.now();
+  settledAt = -Infinity;
+}
+
 /** For a drawer or a question, with whether it is open. */
 export function useOwnClicks(isOpen: boolean) {
   useLayoutEffect(() => {
     if (!isOpen) return;
-    // What the press that did it still sends is no longer meant for what lies there.
-    const note = () => { turnedAt = performance.now(); settledAt = -Infinity; };
-    note();
-    return note;
+    noteTurn();
+    return noteTurn;
   }, [isOpen]);
+}
+
+/** For a part of the page that moves or grows after a press, as its `onClickCapture`: a double click is one press there too, whatever the
+ * first click brought under the second. All that comes here from a finger or a pen is a press of its own, whatever the count says. */
+export function onePress(e: ReactMouseEvent) {
+  if (e.detail === 0) return; // of a key
+  if (isFinger) noteTurn();
+  else if (e.detail > 1) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
 }
