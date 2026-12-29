@@ -9,6 +9,9 @@ import { failingDb, heldDb } from "../store/gatedDb";
 import { madeBefore } from "../ui/clicks";
 import { layOut } from "./layout";
 
+// These draw the whole page several times over. On a slow computer some took 17 of the usual 20 seconds.
+vi.setConfig({ testTimeout: 60_000 });
+
 afterEach(() => { media(); vi.useRealTimers(); });
 
 const has = (...parts: string[]) => expect.stringMatching(new RegExp(parts.join(".*")));
@@ -1024,11 +1027,12 @@ describe("a press is for what stood there", () => {
       await moves(db); expect([el.isConnected, place() !== before]).toEqual([true, true]);
     };
 
-    it.each(WHAT)("does nothing until 400 ms after it has moved: %s", async (_what, el, look, before, after, first) => {
-      for (const [ms, seen] of [[1, before], [399, before], [400, after]]) {
-        const { db } = await start(first); await away(el(), db); await pass(Number(ms));
-        pressOn(el()); await pass(1); expect([ms, look()]).toEqual([ms, seen]); cleanup(); go.mockReset();
-      }
+    // One test for each moment: all three in one came close to the time limit on a slow computer.
+    describe.each([1, 399, 400])("does nothing until 400 ms after it has moved, pressed after %i ms:", (ms) => {
+      it.each(WHAT)("%s", async (_what, el, look, before, after, first) => {
+        const { db } = await start(first); await away(el(), db); await pass(ms);
+        pressOn(el()); await pass(1); expect(look()).toEqual(ms < 400 ? before : after);
+      });
     });
     it.each(WHAT)("does nothing when it began before that, however long it takes: %s", async (_what, el, look, before, _after, first) => {
       const { db } = await start(first), pressed = el();
