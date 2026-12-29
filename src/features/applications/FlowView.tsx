@@ -4,10 +4,10 @@ import { entryNow } from "../../app/router";
 import { useAtEntry } from "../../app/wayBack";
 import { saveFile } from "../../capabilities/downloads";
 import { todayIso } from "../../domain/dates";
-import { flowOf, type FlowBand, type FlowStart } from "../../domain/flow";
+import { beforeEnd, boardOf, flowOf, type FlowBand, type FlowStart } from "../../domain/flow";
 import { FLOW, layoutFlow, shapeOf, type FlowLayout, type PlacedBox } from "../../domain/flowLayout";
 import { companyLabel, isOnItsWay } from "../../domain/notLoaded";
-import { byCompany, byStage, highestRank, jobOf, progressOf, stageRules, type Job, type StageRules } from "../../domain/stage";
+import { byCompany, byStage, jobOf, progressOf, stageRules, type Job, type StageRules } from "../../domain/stage";
 import type { Application, Company, Settings } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
@@ -152,31 +152,37 @@ function usePageMoves(): PageMoves {
   return moves;
 }
 
-/** A job of a box, with all that says where it stands among the others. */
-interface Placed extends Job { part: number; got: number; isUnnamed: boolean }
+/** A job of a box, with all that says where it stands among the others. `words`: what came before its end, see `beforeEnd`. */
+interface Placed extends Job { part: number; place: number; words: string; isUnnamed: boolean }
 const IN_PROGRESS = 0, CLOSED = 1, WAITS = 2;
 const partOf = (app: Application, rules: StageRules): number => {
   const progress = progressOf(app, rules);
   return progress === null ? CLOSED : progress === "inProgress" ? IN_PROGRESS : WAITS;
 };
-/** The jobs that are past Applied, the furthest stage first, then the closed ones by how far they got. Below them stand those that still
- * wait at Applied, of which there are often many with nothing to tell yet, and last the ones not applied to. By their companies where that
- * is the same, and those whose company has not come in yet behind the others, as in a table. */
+/** The jobs that are past Applied, the furthest stage first, then the closed ones by the stage before their end, which their line says.
+ * Below them stand those that still wait at Applied, of which there are often many with nothing to tell yet, and last the ones not applied
+ * to. By their companies where that is the same, and those whose company has not come in yet behind the others, as in a table. */
 const furthestFirst = (a: Placed, b: Placed): number =>
-  a.part - b.part || (a.part === CLOSED ? b.got - a.got : byStage(a, b)) || Number(a.isUnnamed) - Number(b.isUnnamed) || byCompany(a, b);
+  a.part - b.part || (a.part === CLOSED ? b.place - a.place : byStage(a, b)) || Number(a.isUnnamed) - Number(b.isUnnamed) || byCompany(a, b);
 
 /** The jobs of a box, in the order of now. */
 function useJobs(box: PlacedBox): Placed[] {
   const { companies, fromServer, restoring, gone } = useAppState();
   const settings = useSettings();
   return useMemo(() => {
-    const rules = stageRules(settings), lists = { companies, fromServer, restoring, gone };
+    const rules = stageRules(settings), board = boardOf(settings)!, lists = { companies, fromServer, restoring, gone };
     const placed = (app: Application): Placed => ({
       ...jobOf(app, companies, rules), company: companyLabel(lists, app.companyId), isUnnamed: isOnItsWay(lists, "companies", app.companyId),
-      part: partOf(app, rules), got: highestRank(app, rules),
+      part: partOf(app, rules), ...beforeEnd(app, board),
     });
     return box.apps.map(placed).sort(furthestFirst);
   }, [box, companies, fromServer, restoring, gone, settings]);
+}
+
+/** The stage of a job, and what came before its end. In a box where all jobs ended the same way only the second, if there is one. */
+function Beside({ box, job: { stage, words }, className }: { box: PlacedBox; job: Placed; className: string }) {
+  const text = isEnd(box) ? words : `${stage} ${words}`.trim();
+  return text ? <> <span className={className} dir="auto">{text}</span></> : null;
 }
 
 /** The boxes and what went between them, both in the order in which the stages stand. Null without an open stage Applied. */
@@ -462,8 +468,8 @@ function Card({ box, at }: { box: PlacedBox; at: Pointed }) {
     <div ref={card} className="flow-card" aria-hidden="true" style={style}>
       <p><b dir="auto">{box.name}</b> <span className="muted">{jobsIn(box)}</span></p>
       <ul>
-        {named.map(({ id, company, role, stage }) => (
-          <li key={id}><span dir="auto"><b>{company}</b> {role}</span>{isEnd(box) ? null : <span className="flow-now muted" dir="auto">{stage}</span>}</li>
+        {named.map((job) => (
+          <li key={job.id}><span dir="auto"><b>{job.company}</b> {job.role}</span><Beside box={box} job={job} className="flow-now muted" /></li>
         ))}
       </ul>
       {more > 0 ? <p className="muted">and {more} more. Click for the list.</p> : null}
@@ -514,9 +520,9 @@ function Chosen({ box, press, boxes, lines, openedId, hrefOf }: { box: PlacedBox
         {/* No job is in two boxes of one stage. */}
         {ofStage.length > 1 ? <p className="muted">{ofStage.reduce((sum, { apps }) => sum + apps.length, 0)} jobs were at {box.stageName} in all.</p> : null}
         <ul ref={list} className="flow-jobs" role="list" aria-label="Jobs">
-          {jobs.slice(0, jobs.length - more).map(({ id, company, role, stage }) => (
-            <li key={id} className={id === openedId ? "selected" : undefined}>
-              <a href={hrefOf(id)}><strong>{company}</strong> {role}</a>{isEnd(box) ? null : <> <span className="muted">{stage}</span></>}
+          {jobs.slice(0, jobs.length - more).map((job) => (
+            <li key={job.id} className={job.id === openedId ? "selected" : undefined}>
+              <a href={hrefOf(job.id)}><strong>{job.company}</strong> {job.role}</a><Beside box={box} job={job} className="muted" />
             </li>
           ))}
         </ul>

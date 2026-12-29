@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reachedApplied } from "../../src/domain/appliedOn";
-import { boardOf, flowOf, wayOf, type FlowStart } from "../../src/domain/flow";
+import { beforeEnd, boardOf, flowOf, wayOf, type FlowStart } from "../../src/domain/flow";
 import { layoutFlow } from "../../src/domain/flowLayout";
 import { gotTo } from "../../src/domain/funnel";
 import { columnNames, kanbanColumns } from "../../src/domain/kanban";
@@ -627,6 +627,47 @@ it.each<[string, (seed: number) => Settings]>([
   expect(faults.slice(0, 5)).toEqual([]);
   expect(withMore).toBeGreaterThan(3_000); // of 6,000, or these lists would say little about the second boxes
   expect(first).toBeGreaterThan(300);
+});
+
+describe("what came before the end of a job", () => {
+  const wordsOf = (job: Application, set: Settings = settings) => beforeEnd(job, boardOf(set)!).words;
+  it.each<[string, Application, string]>([
+    ["the last stage that it was at", went("a", ["applied", "screening", "oa", "rejected"]), "after Online assessment"],
+    ["also where that is not the furthest one", went("a", ["applied", "oa", "screening", "withdrawn"]), "after Screening"],
+    ["no more than an application", went("a", ["saved", "applied", "ghosted"]), "after applying"],
+    ["not even that", went("a", ["saved", "preparing", "withdrawn"]), "before applying"],
+    ["entered as closed, with the date typed after that", app("a", "rejected", { appliedAt: "2026-12-01" }), "after applying"],
+    ["an import that only knows how far it got", app("a", "rejected", { maxStageRank: 6 }), "after Interviewing"],
+    ["closed twice: where it was before the last end", went("a", ["applied", "screening", "rejected", "oa", "withdrawn"]), "after Online assessment"],
+    ["a recruiter wrote first", went("a", ["saved", "screening", "rejected"], { channelId: "recruiter-inbound" }), "after Screening"],
+    ["nothing for one that was won", went("a", ["applied", "offer", "accepted"]), ""],
+    ["nor for one that is open", went("a", ["applied", "screening"]), ""],
+    ["nor where nobody knows whether its stage is an end", went("a", ["applied", "screening", "gone"]), ""],
+  ])("%s", (_, job, words) => { expect(wordsOf(job)).toBe(words); });
+  it("counts a stage that every job goes through, as the flow does", () => {
+    expect(wordsOf(went("a", ["applied", "oa", "rejected"]), goingThrough({ screening: "every" }))).toBe("after Online assessment");
+    expect(wordsOf(went("a", ["applied", "rejected"]), goingThrough({ screening: "every" }))).toBe("after applying"); // nothing tells that it got there
+  });
+  it("says nothing of a recruiter's job of which no open stage is known", () => {
+    expect(wordsOf(went("a", ["saved", "accepted", "rejected"], { channelId: "recruiter-inbound" }))).toBe("");
+  });
+  it("never says another stage than the one from which the last band of the job leads, whatever its history holds", () => {
+    const met: Record<string, number> = {}, wrong: string[] = [];
+    for (let seed = 1; seed <= 1_500; seed += 1) {
+      const { set } = pairs[seed % pairs.length], board = boardOf(set)!;
+      for (const job of roughJobs(seed, 1 + (seed % 12))) {
+        const { boxes, bands } = flowOf([job], set, "all")!, end = boxes.find(({ here }) => here > 0)!, last = boxes.find(({ id }) => id === bands.find(({ to }) => to === end.id)?.from)!;
+        const { words } = beforeEnd(job, board), isLost = end.kind === "lost" && findStatus(set, job.statusId) !== undefined;
+        const expected = !isLost || last.kind === "source" ? "" : last.kind === "added" ? "before applying" : last.kind === "applied" ? "after applying" : `after ${last.label}`;
+        if (words !== expected) wrong.push(`seed ${seed}, ${job.id}: "${words}" and not "${expected}"`);
+        const kind = isLost ? last.kind : "not lost";
+        met[kind] = (met[kind] ?? 0) + 1;
+      }
+    }
+    expect(wrong.slice(0, 5)).toEqual([]);
+    expect(Object.keys(met)).toEqual(expect.arrayContaining(["added", "applied", "stage", "not lost"]));
+    expect(met.stage).toBeGreaterThan(500);
+  });
 });
 
 describe("on both pages, whatever the histories hold", () => {

@@ -37,7 +37,7 @@ it("is the third view of the page, and stays when a job is opened and closed", a
   const link = within(region("Rejected (2 jobs)")).getByRole("link", { name: "Pinegate Data Engineer" });
   expect(link.getAttribute("href")).toBe("#/applications/Pinegate?view=flow");
   await go("#/applications/Pinegate?view=flow");
-  expect(document.querySelector("main .selected")?.textContent).toBe("Pinegate Data Engineer"); // like the row of a table that is open
+  expect(document.querySelector("main .selected")?.textContent).toBe("Pinegate Data Engineer after Screening"); // like the row of a table that is open
   await press("Close");
   expect([window.location.hash, region("Rejected (2 jobs)")]).toEqual(["#/applications?view=flow", expect.anything()]);
   expect(document.querySelector("main .selected")).toBeNull();
@@ -57,10 +57,10 @@ it("says where the jobs of a box came from and went on to", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps });
   expect(sides("Applied (4 jobs)")).toEqual(["Added 4", "Screening 2", "Waiting for a reply 1", "Rejected 1"]);
   await press("Screening (2 jobs)");
-  expect(panel("Screening (2 jobs)")).toEqual(["Tallow Data Engineer Screening", "Pinegate Data Engineer Rejected", "Applied 2", "Rejected 1", "Still here 1"]);
+  expect(panel("Screening (2 jobs)")).toEqual(["Tallow Data Engineer Screening", "Pinegate Data Engineer Rejected after Screening", "Applied 2", "Rejected 1", "Still here 1"]);
   expect([said(), screen.getByText("Screening: 2 jobs").className]).toEqual([expect.arrayContaining(["Screening: 2 jobs"]), "sr"]);
   await press("Rejected (2 jobs)");
-  expect(panel("Rejected (2 jobs)")).toEqual(["Pinegate Data Engineer", "Noru Bank Data Engineer", "Applied 1", "Screening 1"]);
+  expect(panel("Rejected (2 jobs)")).toEqual(["Pinegate Data Engineer after Screening", "Noru Bank Data Engineer after applying", "Applied 1", "Screening 1"]);
   expect(screen.queryByRole("heading", { name: "Went on to" })).toBeNull();
   await press("Added (5 jobs)");
   expect([sides("Added (5 jobs)"), screen.queryByRole("heading", { name: "Came from" })]).toEqual([["Applied 4", "Not applied yet 1"], null]);
@@ -80,7 +80,7 @@ it("has the most jobs first on both sides, those that got equally far by their c
   // The storage gives "tallow" last of all, because it begins with a small letter.
   await openAt(now, { hash: "#/applications?view=flow", apps: [went("Tidewater", way), went("tallow", way), went("Oakline", ["applied", "offer", "accepted"]), went("Quill", ["applied", "offer", "accepted"]), went("Fernway", way)] });
   await press("Offer (5 jobs)");
-  expect(panel("Offer (5 jobs)")).toEqual(["Oakline Data Engineer Accepted", "Quill Data Engineer Accepted", "Fernway Data Engineer Rejected", "tallow Data Engineer Rejected", "Tidewater Data Engineer Rejected",
+  expect(panel("Offer (5 jobs)")).toEqual(["Oakline Data Engineer Accepted", "Quill Data Engineer Accepted", "Fernway Data Engineer Rejected after Offer", "tallow Data Engineer Rejected after Offer", "Tidewater Data Engineer Rejected after Offer",
     "Interviewing 3", "Applied 2", "Rejected 3", "Accepted 2"]);
   await press("Accepted (2 jobs)");
   expect(panel("Accepted (2 jobs)")).toEqual(["Oakline Data Engineer", "Quill Data Engineer", "Offer 2"]); // all of them are at one place
@@ -283,10 +283,10 @@ it("can start with how each job started: one box for each channel, with the larg
 it("leads from Added to the box of a recruiter who wrote first, and from there to the call", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: sources });
   await press("Recruiter reached out (1 job)");
-  expect(panel("Recruiter reached out (1 job)")).toEqual(["Sable Media Data Engineer Rejected", "Added 1", "Screening 1"]);
+  expect(panel("Recruiter reached out (1 job)")).toEqual(["Sable Media Data Engineer Rejected after Screening", "Added 1", "Screening 1"]);
   expect(table()).toEqual(["Added, Recruiter reached out, 1", "Added, Applied, 5", "Added, Not applied yet, 1", "Recruiter reached out, Screening, 1", "Applied, Screening, 3", "Applied, Waiting for a reply, 2", "Screening, Rejected, 1"]);
   await press("How it started"); // where its box holds the other one too
-  expect(panel("Recruiter reached out (2 jobs)")).toEqual(["Sable Media Data Engineer Rejected", "Clover Legal Data Engineer Applied", "Screening 1", "Waiting for a reply 1"]);
+  expect(panel("Recruiter reached out (2 jobs)")).toEqual(["Sable Media Data Engineer Rejected after Screening", "Clover Legal Data Engineer Applied", "Screening 1", "Waiting for a reply 1"]);
   await press("Applied");
   expect([region("Applied (5 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Recruiter reached out has no box with this start."])]);
 });
@@ -315,7 +315,7 @@ it("has a second box for a stage that a job came to after a further one, and nam
   await press("Online assessment (3 jobs)");
   expect(sides("Online assessment (3 jobs)")).toEqual(["Applied 2", "Screening 1", "Screening after Online assessment 2", "Still here 1"]);
   await press("Screening after Online assessment (2 jobs)");
-  expect(panel("Screening after Online assessment (2 jobs)")).toEqual(["Oakline Data Engineer Screening", "Noru Bank Data Engineer Rejected", "Online assessment 2", "Rejected 1", "Still here 1"]);
+  expect(panel("Screening after Online assessment (2 jobs)")).toEqual(["Oakline Data Engineer Screening", "Noru Bank Data Engineer Rejected after Screening", "Online assessment 2", "Rejected 1", "Still here 1"]);
   expect(said()).toEqual(expect.arrayContaining(["Screening after Online assessment: 2 jobs"]));
   fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value: "US" } });
   expect([region("Applied (2 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Screening after Online assessment: no jobs here now"])]);
@@ -399,9 +399,9 @@ async function reject(): Promise<{ link: HTMLElement; stage: HTMLElement }> {
 const leave = async () => { fireEvent.keyDown(window, { key: "Escape" }); await pass(0); };
 it("keeps the row of the open job in its place when it is rejected, with its new stage beside it, and gives it the focus back", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: sixteen });
-  const before = jobs(), after = before.map((row) => row!.replace("Firm 2 Data Engineer Applied", "Firm 2 Data Engineer Rejected"));
+  const before = jobs(), after = before.map((row) => row!.replace("Firm 2 Data Engineer Applied", "Firm 2 Data Engineer Rejected after applying"));
   const { link, stage } = await reject();
-  expect([jobs(), marked()]).toEqual([after, ["Firm 2 Data Engineer Rejected"]]);
+  expect([jobs(), marked()]).toEqual([after, ["Firm 2 Data Engineer Rejected after applying"]]);
   expect(document.activeElement).toBe(stage); // nothing takes it from the open job
   await leave();
   expect([jobs(), marked(), link.isConnected]).toEqual([after, [], true]);
@@ -413,7 +413,7 @@ it("keeps the row and its focus also where the person leaves the job before its 
   const { link } = await reject(); await leave();
   expect([jobs().length, jobs()[8]]).toEqual([10, "Firm 2 Data Engineer Applied"]);
   const landing = held.release(); await pass(10); await landing; await pass(0);
-  expect([jobs().length, jobs()[8]]).toEqual([10, "Firm 2 Data Engineer Rejected"]);
+  expect([jobs().length, jobs()[8]]).toEqual([10, "Firm 2 Data Engineer Rejected after applying"]);
   expect(document.activeElement).toBe(link);
 });
 it("keeps the row that was opened last also where a job that comes in pushes it out of the first ten", async () => {
@@ -429,9 +429,9 @@ it("sorts the jobs anew with the next press, also with one on the same box, and 
   await openAt(now, { hash: "#/applications?view=flow", apps: sixteen });
   await press("Applied (16 jobs)");
   await reject(); await leave();
-  expect(jobs()[8]).toBe("Firm 2 Data Engineer Rejected");
+  expect(jobs()[8]).toBe("Firm 2 Data Engineer Rejected after applying");
   await press("Applied (16 jobs)");
-  expect([jobs().length, jobs()[0], jobs()[8], screen.getByRole("button", { name: /^Show/ }).textContent]).toEqual([10, "Firm 2 Data Engineer Rejected", "Firm 15 Data Engineer Applied", "Show 6 more"]);
+  expect([jobs().length, jobs()[0], jobs()[8], screen.getByRole("button", { name: /^Show/ }).textContent]).toEqual([10, "Firm 2 Data Engineer Rejected after applying", "Firm 15 Data Engineer Applied", "Show 6 more"]);
   await press("Show 6 more");
   expect([jobs().length, jobs().at(-1)]).toEqual([16, "Firm 9 Data Engineer Applied"]);
   // The whole list stays whole.
@@ -444,25 +444,25 @@ it("keeps the order that the press found while jobs change, go and come back, an
   const named = () => jobs().map((row) => row!.replace(" Data Engineer", ""));
   const put = (job: ReturnType<typeof app>) => act(() => db.doc(`applications/${job.id}`).set({ ...job })); // in another window
   await press("Applied (5 jobs)");
-  expect(named()).toEqual(["Clover Legal Offer", "Fernway Screening", "Oakline Screening", "Tidewater Screening", "Noru Bank Rejected"]);
+  expect(named()).toEqual(["Clover Legal Offer", "Fernway Screening", "Oakline Screening", "Tidewater Screening", "Noru Bank Rejected after applying"]);
   await put(at("Clover Legal", "withdrawn")); await put(at("Tidewater", "final", "US"));
-  const changed = ["Clover Legal Withdrawn", "Fernway Screening", "Oakline Screening", "Tidewater Final round", "Noru Bank Rejected"];
+  const changed = ["Clover Legal Withdrawn after applying", "Fernway Screening", "Oakline Screening", "Tidewater Final round", "Noru Bank Rejected after applying"];
   expect(named()).toEqual(changed);
   // Two come in. They stand where the order has them among the others as the press found those, and stay there too.
   await act(() => db.doc("companies/Sable").set({ id: "Sable", name: "Sable Media" })); await act(() => db.doc("companies/Quill").set({ id: "Quill", name: "Quill" }));
   await put({ ...at("Sable", "interviewing") }); await put({ ...at("Quill", "ghosted") });
-  const all = ["Clover Legal Withdrawn", "Sable Media Interviewing", "Fernway Screening", "Oakline Screening", "Tidewater Final round", "Noru Bank Rejected", "Quill Ghosted"];
+  const all = ["Clover Legal Withdrawn after applying", "Sable Media Interviewing", "Fernway Screening", "Oakline Screening", "Tidewater Final round", "Noru Bank Rejected after applying", "Quill Ghosted after applying"];
   expect(named()).toEqual(all);
   await put({ ...at("Sable", "rejected") });
-  expect(named()).toEqual(all.map((row) => row.replace("Sable Media Interviewing", "Sable Media Rejected")));
+  expect(named()).toEqual(all.map((row) => row.replace("Sable Media Interviewing", "Sable Media Rejected after applying")));
   // What a filter takes away comes back to its place.
   const country = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value } });
   country("US");
   expect(named()).toEqual(["Fernway Screening", "Tidewater Final round"]);
   country("");
-  expect(named()).toEqual(all.map((row) => row.replace("Sable Media Interviewing", "Sable Media Rejected")));
+  expect(named()).toEqual(all.map((row) => row.replace("Sable Media Interviewing", "Sable Media Rejected after applying")));
   // The card has the order of now, and so has the list after the next press.
-  const sorted = ["Tidewater Final round", "Fernway Screening", "Oakline Screening", "Clover Legal Withdrawn", "Noru Bank Rejected", "Quill Ghosted", "Sable Media Rejected"];
+  const sorted = ["Tidewater Final round", "Fernway Screening", "Oakline Screening", "Clover Legal Withdrawn after applying", "Noru Bank Rejected after applying", "Quill Ghosted after applying", "Sable Media Rejected after applying"];
   point("Applied (7 jobs)"); await pass(200);
   expect(card()!.slice(1).map((row) => row!.replace(" Data Engineer |", ""))).toEqual(sorted);
   await press("Applied (7 jobs)");
@@ -524,7 +524,7 @@ const card = () => {
   const el = document.querySelector(".flow-card");
   return el && Array.from(el.querySelectorAll("p, li"), (line) => (line.matches("li") ? Array.from(line.children, (part) => part.textContent).join(" | ") : line.textContent));
 };
-const [REJECTED, SCREENING] = [["Rejected 2 jobs", "Pinegate Data Engineer", "Noru Bank Data Engineer"], ["Screening 2 jobs", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected"]];
+const [REJECTED, SCREENING] = [["Rejected 2 jobs", "Pinegate Data Engineer | after Screening", "Noru Bank Data Engineer | after applying"], ["Screening 2 jobs", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected after Screening"]];
 
 it("shows the jobs of a box on which the pointer rests, with the stage of each", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps });
@@ -603,7 +603,7 @@ it("shows it for a pen, and not for a finger, the focus or a pointer that drags 
   point("Rejected (2 jobs)", { pointerType: "pen" }); await pass(200);
   expect(card()).toEqual(REJECTED);
 });
-it("has the jobs in progress first, the furthest stage on top, then the closed ones by how far they got, and those that wait at Applied below them", async () => {
+it("has the jobs in progress first, the furthest stage on top, then the closed ones by the stage before their end, and those that wait at Applied below them", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: [
     went("Tidewater", ["applied", "rejected"]), went("Clover Legal", ["applied", "interviewing", "rejected"]), went("Sable Media", ["applied", "offer", "accepted"]), app("Quill", "applied"),
     went("Oakline", ["applied", "screening"]), went("fernway", ["applied", "screening"]), went("Noru Bank", ["applied", "offer", "applied"]), went("Sample Bank", ["applied", "interviewing", "withdrawn"]),
@@ -611,11 +611,28 @@ it("has the jobs in progress first, the furthest stage on top, then the closed o
   point("Applied (8 jobs)"); await pass(200);
   expect(card()).toEqual(["Applied 8 jobs", ...[
     "fernway Data Engineer | Screening", "Oakline Data Engineer | Screening",
-    "Sable Media Data Engineer | Accepted", "Clover Legal Data Engineer | Rejected", "Sample Bank Data Engineer | Withdrawn", "Tidewater Data Engineer | Rejected",
+    "Sable Media Data Engineer | Accepted", "Clover Legal Data Engineer | Rejected after Interviewing", "Sample Bank Data Engineer | Withdrawn after Interviewing", "Tidewater Data Engineer | Rejected after applying",
     "Noru Bank Data Engineer | Applied", "Quill Data Engineer | Applied", // where a job is now, and not where it was once
   ]]);
   point("Accepted (1 job)");
   expect(card()).toEqual(["Accepted 1 job", "Sable Media Data Engineer"]);
+});
+it("says of a closed job which stage came before its end, and has them in the order of those stages", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps: [
+    went("Oakline", ["applied", "oa", "screening", "withdrawn"]), went("Tallow", ["applied", "oa", "rejected"]), went("Fernway", ["applied", "screening", "rejected"]), went("Quill", ["applied", "ghosted"]),
+    went("Noru Bank", ["saved", "withdrawn"]), went("Clover Legal", ["saved", "screening", "rejected"], { channelId: "recruiter-inbound" }), went("Sable Media", ["applied", "offer", "accepted"]), app("Tidewater"),
+  ] });
+  await press("Added (8 jobs)");
+  const named = () => jobs().map((row) => row!.replace(" Data Engineer", ""));
+  // The one that went on from the test to a call stands with the calls, where its last band begins.
+  expect(named()).toEqual(["Sable Media Accepted", "Tallow Rejected after Online assessment", "Clover Legal Rejected after Screening", "Fernway Rejected after Screening", "Oakline Withdrawn after Screening",
+    "Quill Ghosted after applying", "Noru Bank Withdrawn before applying", "Tidewater Saved"]);
+  await press("Rejected (3 jobs)");
+  expect(named()).toEqual(["Tallow after Online assessment", "Clover Legal after Screening", "Fernway after Screening"]);
+  await press("Withdrawn (2 jobs)");
+  expect(named()).toEqual(["Oakline after Screening", "Noru Bank before applying"]);
+  await press("Accepted (1 job)");
+  expect(named()).toEqual(["Sable Media"]);
 });
 it("keeps the jobs of two open stages with one rank apart", async () => {
   const twice = stages((list) => [...list, { id: "chat", label: "Coffee chat", group: "open", stageRank: 4 }]);
@@ -625,7 +642,7 @@ it("keeps the jobs of two open stages with one rank apart", async () => {
 it("has an own stage of the rank of Applied among those that wait, whatever the two are called", async () => {
   const own = stages((list) => [...list.map((s) => (s.id === "applied" ? { ...s, label: "Sent" } : s)), { id: "queue", label: "In their queue", group: "open", stageRank: 3 }]);
   await openAt(now, { hash: "#/applications?view=flow", settings: own, apps: [app("Quill", "applied"), went("Fernway", ["applied", "queue"]), went("Tidewater", ["applied", "rejected"]), went("Oakline", ["applied", "screening"])] });
-  expect(jobs()).toEqual(["Oakline Data Engineer Screening", "Tidewater Data Engineer Rejected", "Fernway Data Engineer In their queue", "Quill Data Engineer Sent"]);
+  expect(jobs()).toEqual(["Oakline Data Engineer Screening", "Tidewater Data Engineer Rejected after applying", "Fernway Data Engineer In their queue", "Quill Data Engineer Sent"]);
 });
 it("has the jobs of each box in one order in its card and in the list", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: [
@@ -640,7 +657,7 @@ it("has the jobs of each box in one order in its card and in the list", async ()
   }
   await press("Added (8 jobs)");
   expect(jobs()).toEqual(["fernway Data Engineer Screening", "Oakline Data Engineer Screening",
-    "Sable Media Data Engineer Accepted", "Clover Legal Data Engineer Rejected", "Noru Bank Data Engineer Rejected", "Tidewater Data Engineer Rejected",
+    "Sable Media Data Engineer Accepted", "Clover Legal Data Engineer Rejected after Interviewing", "Noru Bank Data Engineer Rejected after Screening", "Tidewater Data Engineer Rejected after applying",
     "Quill Data Engineer Applied", "Sample Bank Data Engineer Saved"]);
 });
 it("names eight jobs, and says how many more there are", async () => {
@@ -872,9 +889,9 @@ it("goes with its box, and does not come back with it", async () => {
 it("follows a job that changes its stage while it is open", async () => {
   const db = await openAt(now, { hash: "#/applications?view=flow", apps });
   point("Applied (4 jobs)"); await pass(200);
-  expect(card()).toEqual(["Applied 4 jobs", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected", "Noru Bank Data Engineer | Rejected", "Fernway Data Engineer | Applied"]);
+  expect(card()).toEqual(["Applied 4 jobs", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected after Screening", "Noru Bank Data Engineer | Rejected after applying", "Fernway Data Engineer | Applied"]);
   await act(() => db.doc("applications/Fernway").set({ ...went("Fernway", ["applied", "offer"]) })); // in another window
-  expect(card()).toEqual(["Applied 4 jobs", "Fernway Data Engineer | Offer", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected", "Noru Bank Data Engineer | Rejected"]);
+  expect(card()).toEqual(["Applied 4 jobs", "Fernway Data Engineer | Offer", "Tallow Data Engineer | Screening", "Pinegate Data Engineer | Rejected after Screening", "Noru Bank Data Engineer | Rejected after applying"]);
   await act(() => db.doc(SETTINGS_PATH).set({ ...settings, ...stages((list) => list.map((s) => (s.id === "offer" ? { ...s, label: "They want me" } : s))) }));
   expect(card()?.[1]).toBe("Fernway Data Engineer | They want me");
 });
