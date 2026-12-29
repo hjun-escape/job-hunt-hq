@@ -109,6 +109,13 @@ describe("the settings come in whole", () => {
     expect(real._dump()[PATH]).toEqual({ ...made, followUpCadenceDays: 9 });
   });
 
+  it.each(["Asia/Seoul", "America/Toronto", "UTC"])("and takes %s for a home that cannot be read, as the page shows it, wherever the computer stands", async (homeTz) => {
+    const { real, store, repo } = await boot({ [PATH]: odd }, undefined, { homeTz });
+    expect(store.getState().settings?.homeTz).toBe(homeTz);
+    await repo.modifySettings(() => ({ followUpCadenceDays: 9 }));
+    expect([store.getState().settings, real._dump()[PATH]].map((one) => (one as Settings).homeTz)).toEqual([homeTz, homeTz]);
+  });
+
   it("with the numbers and the ids that are missing in the storage, which the next change of something else stores", async () => {
     const texts = { ...usual, fxRates: { USD: "1.36", KRW: " 0.001 ", EUR: "1,36" }, priorityWeights: { ...usual.priorityWeights, desire: "0.8" }, followUpCadenceDays: "10", pickLists: { ...usual.pickLists, channels: ["LinkedIn", "Referral", "LinkedIn"], levels: "Trainee" } } as unknown as Body;
     const is = { ...usual, fxRates: { USD: 1.36, KRW: 0.001 }, priorityWeights: { ...usual.priorityWeights, desire: 0.8 }, followUpCadenceDays: 10,

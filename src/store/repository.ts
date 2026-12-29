@@ -363,7 +363,8 @@ export class Repository {
     this.requireDb();
     return this.ask(SETTINGS_PATH, async (asked) => {
       const current = await this.latest(SETTINGS_PATH, "settings", () => this.requireSettings(),
-        (stored) => wholeSettings(migrateSettings(stored as Settings), defaultSettings(browserTimeZone(), this.now())));
+        // A home that cannot be read is the one that the page shows, which may have been opened in another zone.
+        (stored) => wholeSettings(migrateSettings(stored as Settings), defaultSettings(this.store.getState().settings?.homeTz ?? browserTimeZone(), this.now())));
       const next = this.apply(asked, current, (held) => stripUndefined({ ...held, ...fn(held), updatedAt: this.now() }), () => this.store.setState({ settings: current }), replace);
       await this.send(SETTINGS_PATH, next, current, asked.seen);
       this.store.setState({ settings: next });
