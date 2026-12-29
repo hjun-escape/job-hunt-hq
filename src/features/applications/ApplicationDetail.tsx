@@ -4,6 +4,7 @@ import type { Tier } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
+import { DropDown } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useSaver } from "../../ui/useSaver";
 import { useDraftGuard } from "../ai/claudeDraft";
@@ -12,9 +13,9 @@ import { AnswersTab } from "./AnswersTab";
 import { InterviewsTab } from "./InterviewsTab";
 import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
-import type { AppPatch } from "./types";
+import type { PatchApp } from "./types";
 
-export type { AppPatch } from "./types";
+export type { AppPatch, PatchApp } from "./types";
 
 export type Tab = "overview" | "interviews" | "answers" | "activity" | "notes";
 const TABS: { id: Tab; label: string }[] = [
@@ -24,6 +25,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "activity", label: "Activity" },
   { id: "notes", label: "Notes" },
 ];
+
+const TIERS = (["A", "B", "C"] satisfies Tier[]).map((id) => ({ id, label: id }));
 
 export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab: Tab; onTab: (tab: Tab) => void; onClose: () => void }) {
   const { repo } = useApp();
@@ -44,10 +47,10 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
 
   // As Claude reads them in "Draft with Claude". They can come from a posting or an import.
   const [company, title] = [shown(state.companies[app.companyId]?.name) || "?", shown(app.title)];
-  const patch = (p: AppPatch) => run(() => (typeof p === "function" ? repo.modify("applications", id, p) : repo.update("applications", id, p)));
+  const patch: PatchApp = (p, options) => run(() => (typeof p === "function" ? repo.modify("applications", id, p, options) : repo.update("applications", id, p, options)));
   const score = priorityScore(app, settings.priorityWeights);
   const remove = async () => {
-    const ok = await confirm({ title: `Delete ${title} at ${company}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
+    const ok = await confirm({ title: `Delete ${title || "?"} at ${company}?`, message: "Interviews linked to it lose their link. This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("applications", id)))) onClose();
   };
 
@@ -59,15 +62,11 @@ export function ApplicationDetail({ id, tab, onTab, onClose }: { id: string; tab
       <div className="row" style={{ marginBottom: 12 }}>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Status</span>
-          <select aria-label="Application status" value={app.statusId} disabled={repo.readOnly} onChange={(e) => void run(() => repo.changeStatus(id, e.target.value))}>
-            {settings.pickLists.statuses.filter((s) => !s.archived || s.id === app.statusId).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
+          <DropDown aria-label="Application status" value={app.statusId} options={settings.pickLists.statuses} disabled={repo.readOnly} onChange={(statusId) => run(() => repo.changeStatus(id, statusId))} />
         </label>
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Tier</span>
-          <select aria-label="Application tier" value={app.tier ?? ""} disabled={repo.readOnly} onChange={(e) => void patch({ tier: (e.target.value || null) as Tier | null })}>
-            <option value="">—</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
-          </select>
+          <DropDown aria-label="Application tier" value={app.tier} options={TIERS} empty="—" disabled={repo.readOnly} onChange={(tier) => patch({ tier: (tier || null) as Tier | null })} />
         </label>
         <div className="field" style={{ marginBottom: 0 }}>
           <span className="field-label">Score</span>

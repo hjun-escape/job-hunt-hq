@@ -1,7 +1,8 @@
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
-import { formatBytes } from "../../domain/assets";
-import { formatDay } from "../../domain/dates";
+import { fileOf, formatBytes } from "../../domain/assets";
+import { formatDay, sortDate } from "../../domain/dates";
+import { nameOf, tagsOf, textOf } from "../../domain/stage";
 import type { AssetDoc } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
@@ -26,12 +27,12 @@ export function AssetsPage({ parts }: PageProps) {
   const usedBy = (id: string) => Object.values(state.applications).filter((a) => a.resumeAssetId === id || a.coverLetterAssetId === id).length;
   const countryLabel = (id: string) => settings.pickLists.countries.find((c) => c.id === id)?.label ?? id;
   const columns: Column<AssetDoc>[] = [
-    { key: "name", header: "Name", render: (a) => <strong>{a.name}</strong>, sortValue: (a) => a.name },
+    { key: "name", header: "Name", render: (a) => <strong>{nameOf(a)}</strong>, sortValue: (a) => textOf(a.name) },
     { key: "version", header: "Version", render: (a) => a.version, sortValue: (a) => a.version },
-    { key: "targets", header: "Targets", render: (a) => <span className="row">{a.targetCountryIds.map((c) => <Chip key={c}>{countryLabel(c)}</Chip>)}</span> },
-    { key: "file", header: "File", render: (a) => (a.file ? <span>{a.file.fileName} <span className="muted">({formatBytes(a.file.sizeBytes)})</span></span> : <span className="muted">no file</span>), sortValue: (a) => a.file?.fileName ?? null },
+    { key: "targets", header: "Targets", render: (a) => <span className="row">{tagsOf(a.targetCountryIds).map((c) => <Chip key={c}>{countryLabel(c)}</Chip>)}</span> },
+    { key: "file", header: "File", render: (a) => { const f = fileOf(a); return f ? <span>{f.fileName}{f.sizeBytes ? <span className="muted"> ({formatBytes(f.sizeBytes)})</span> : null}{f.assetId ? null : <> <Chip color="red">file missing</Chip></>}</span> : <span className="muted">no file</span>; }, sortValue: (a) => fileOf(a)?.fileName ?? null },
     { key: "used", header: "Used by", align: "right", render: (a) => usedBy(a.id), sortValue: (a) => usedBy(a.id) },
-    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt), sortValue: (a) => sortDate(a.updatedAt) },
   ];
   const create = () => {
     if (repo.readOnly || !newName.trim() || !newKind) return;

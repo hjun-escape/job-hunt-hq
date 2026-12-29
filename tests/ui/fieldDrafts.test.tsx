@@ -1,9 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { StrictMode, useLayoutEffect, type ComponentType, type ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateField, NumberField, TextArea, TextField } from "../../src/ui/fields";
 import { createUnsent, DraftPlace, UnsentContext } from "../../src/ui/useUnsent";
 import { ToastProvider } from "../../src/ui/Toast";
+
+afterEach(() => { vi.useRealTimers(); });
 
 interface FieldProps {
   label: string;
@@ -228,6 +230,31 @@ describe.each([["TextField", TextField], ["TextArea", TextArea]] as [string, Com
     expect(messages()).toEqual([]);
   });
 
+  it.each([["what it replaced", "old"], ["an older save of its own", "one"]])("does not take late news of %s for a change from elsewhere", async (_, late) => {
+    const f = mount(Field);
+    for (const text of ["one", "two"]) {
+      f.type(text);
+      f.blur();
+      await f.land(f.texts().length - 1, text);
+    }
+    for (const text of ["three", "four"]) {
+      f.type(text);
+      f.store(late); // while they are typing
+      f.blur();
+      await f.land(f.texts().length - 1, text);
+      f.store(late); // and when they are not
+    }
+    expect([f.texts(), messages()]).toEqual([["one", "two", "three", "four"], []]);
+    f.type("five");
+    f.store("from Claude");
+    f.blur();
+    expect([f.texts().length, messages()]).toEqual([4, [over("five")]]);
+    f.type("six");
+    f.store(late); // after a change of somebody else, somebody has put it back
+    f.blur();
+    expect([f.texts().length, messages()]).toEqual([4, [over("five"), over("six")]]);
+  });
+
   it("does not take a change from elsewhere for what its own save stored", async () => {
     const f = mount(Field);
     f.type("one");
@@ -450,11 +477,31 @@ describe("a field that leaves the screen while someone is typing in it", () => {
     expect(a).toHaveBeenCalledTimes(1);
   });
 
-  it("says so when the text is refused, since it is then nowhere to be seen", () => {
+  it("says so when an emptied box is refused", () => {
     const { rerender } = render(page("a", { a: () => false }));
     type("");
     rerender(page(null, {}));
     expect(screen.getByRole("status").textContent).toBe('What you typed in "Team" was not saved.');
+  });
+
+  it.each([["TextField", TextField], ["TextArea", TextArea]] as const)("gives the text of a %s back, to be copied for as long as they need, when it takes no change any more", async (_name, Field) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // The tracker turns read-only while they type, or after a save that has failed.
+    for (const [sent, before] of [() => {}, () => fireEvent.blur(box())].entries()) {
+      const a = vi.fn(async () => false);
+      const at = (locked: boolean | null) => <ToastProvider>{locked === null ? null : <Field label="Team" value="old" onCommit={a} disabled={locked} />}</ToastProvider>;
+      const { rerender, unmount } = render(at(false));
+      type("ten minutes of typing");
+      await act(async () => { before(); });
+      rerender(at(true));
+      fireEvent.blur(box());
+      expect([box().value, messages(), !!screen.queryByText("Not saved yet.")]).toEqual(["ten minutes of typing", [], true]);
+      rerender(at(null));
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(screen.getByRole("status").textContent).toBe('What you typed in "Team" was not saved: "ten minutes of typing".CopyDismiss');
+      expect(a).toHaveBeenCalledTimes(sent);
+      unmount();
+    }
   });
 
   it("lets go of what was typed before its record was replaced, and of nothing typed since", async () => {

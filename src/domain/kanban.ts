@@ -1,23 +1,34 @@
 import { compareDates } from "./dates";
 import { priorityScore } from "./scoring";
+import { rankReached } from "./status";
 import type { Application, Settings, StatusEntry } from "./types";
 
 export interface KanbanColumn {
   status: StatusEntry;
   apps: Application[];
+  /** Its jobs are at stages that are gone from Settings. A job can leave this column, and none can be moved to it. */
+  gone?: true;
 }
-const GROUP_ORDER = { open: 0, won: 1, lost: 2 } as const;
+/** The stage that stands for all that are gone. */
+const GONE: StatusEntry = { id: "?", label: "Unknown status", group: "open", stageRank: 0 };
+const GROUPS: string[] = ["open", "won", "lost"];
+/** The place of a stage's group. An import can leave the group out or write another one: such a stage comes last. */
+const groupOrder = ({ group }: StatusEntry): number => (GROUPS.includes(group) ? GROUPS.indexOf(group) : GROUPS.length);
+
+/** Every stage in the order of the board: the open ones by their ranks, then the won and the lost ones. Those of one rank
+ * stay as Settings lists them, and so do all lost ones, whatever ranks they kept. */
+export const boardOrder = ({ pickLists }: Pick<Settings, "pickLists">): StatusEntry[] =>
+  [...pickLists.statuses].sort((a, b) => groupOrder(a) - groupOrder(b) || rankReached(a) - rankReached(b));
 
 /** One column per status: open statuses by stage (closed groups only when asked), archived ones only while occupied;
- * cards ranked by priority score (unscored last), then most recently updated. */
+ * cards ranked by priority score (unscored last), then most recently updated. Jobs whose stage is gone share a column,
+ * the last one, so that the board leaves out none that the table shows. */
 export function kanbanColumns(apps: Application[], settings: Settings, includeClosed: boolean): KanbanColumn[] {
   const occupied = new Set(apps.map((a) => a.statusId));
-  const statuses = settings.pickLists.statuses
-    .filter((s) => (s.group === "open" || includeClosed) && (!s.archived || occupied.has(s.id)))
-    .sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || a.stageRank - b.stageRank || settings.pickLists.statuses.indexOf(a) - settings.pickLists.statuses.indexOf(b));
+  const statuses = boardOrder(settings).filter((s) => (s.group === "open" || includeClosed) && (!s.archived || occupied.has(s.id)));
   const rank = (a: Application) => priorityScore(a, settings.priorityWeights) ?? -1;
-  return statuses.map((status) => ({
-    status,
-    apps: apps.filter((a) => a.statusId === status.id).sort((x, y) => rank(y) - rank(x) || compareDates(y.updatedAt, x.updatedAt)),
-  }));
+  const ranked = (of: Application[]) => of.sort((x, y) => rank(y) - rank(x) || compareDates(y.updatedAt, x.updatedAt));
+  const columns: KanbanColumn[] = statuses.map((status) => ({ status, apps: ranked(apps.filter((a) => a.statusId === status.id)) }));
+  const known = new Set(settings.pickLists.statuses.map((s) => s.id)), others = apps.filter((a) => !known.has(a.statusId));
+  return others.length ? [...columns, { status: GONE, apps: ranked(others), gone: true }] : columns;
 }

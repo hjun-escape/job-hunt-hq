@@ -11,7 +11,12 @@ import { useConfirm } from "../../ui/Confirm";
 import { Field } from "../../ui/fields";
 import { useToast } from "../../ui/Toast";
 import { UnsentContext } from "../../ui/useUnsent";
+import { NOT_ARRIVED } from "./PickListEditor";
 
+const NOT_COMPLETE = "The tracker is not loaded yet, so a backup would not be complete.";
+/** A full restore deletes the records that the page has. One that has not come in yet, nobody would delete. */
+const SOME_STAY = "The tracker is not loaded yet, so some records would stay.";
+const RESTORING = "A restore is running, so an export would not be complete.";
 const LABELS: Record<CollectionName, string> = { applications: "Applications", companies: "Companies", contacts: "Contacts", assets: "Assets", answers: "Answers", interviews: "Interviews", prep: "Prep" };
 const ONE: Record<CollectionName, string> = { applications: "application", companies: "company", contacts: "contact", assets: "asset", answers: "answer", interviews: "interview", prep: "prep item" };
 /** What the records of a list are called when there are many: like the list, but for "prep". */
@@ -50,11 +55,18 @@ export function BackupSection() {
   const [chosenCsv, setCsvCollection] = useState<CollectionName>("applications");
   // The last record of the chosen list may go while the page is open, and the list with it.
   const csvCollection = toExport.includes(chosenCsv) ? chosenCsv : toExport[0];
+  // The store knows of a restore also after this page was left and opened again.
+  const busy = state.restoring;
+  /** What a file lacks, a restore of it with "Replace everything" deletes. So there is none before the storage itself has
+   * answered for all that this person gets, and none while a restore is on its way. */
+  const complete = state.settledOnServer.settings && state.settledOnServer.profile && toExport.every((c) => state.fromServer[c]);
+  const noBackup = busy ? RESTORING : complete ? undefined : NOT_COMPLETE;
+  const noReplacing = complete ? undefined : SOME_STAY;
+  const noCsv = busy ? RESTORING : state.fromServer[csvCollection] ? undefined : NOT_ARRIVED;
   const [pending, setPending] = useState<{ backup: Backup; fileName: string } | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [mode, setMode] = useState<RestoreMode>("merge");
   const [progress, setProgress] = useState<RestoreProgress | null>(null);
-  const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const stamp = () => nowIso().slice(0, 10);
 
@@ -67,10 +79,11 @@ export function BackupSection() {
     }
   };
   const downloadBackup = () => {
+    if (noBackup) return;
     const backup = buildBackup({ ...state, settings, profile }, nowIso());
     return download(`job-hunt-hq-${leftOutOf(backup).length ? "partial-" : ""}backup-${stamp()}.json`, JSON.stringify(backup, null, 2));
   };
-  const downloadCsv = () => download(`job-hunt-hq-${csvCollection}-${stamp()}.csv`, collectionCsv(Object.values(state[csvCollection])));
+  const downloadCsv = () => !noCsv && download(`job-hunt-hq-${csvCollection}-${stamp()}.csv`, collectionCsv(Object.values(state[csvCollection])));
 
   const onPick = async (file: File | undefined) => {
     setProblems([]);
@@ -97,7 +110,6 @@ export function BackupSection() {
     }
     const steps = planRestore(pending.backup, store.getState(), mode);
     const writes = steps.filter((s) => s.kind !== "delete").length;
-    setBusy(true);
     setProgress({ done: 0, total: steps.length });
     try {
       const restoring = runRestore(repo, steps, { onProgress: setProgress });
@@ -110,7 +122,6 @@ export function BackupSection() {
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "Restore failed.", "error");
     } finally {
-      setBusy(false);
       setProgress(null);
       if (fileInput.current) fileInput.current.value = "";
     }
@@ -122,20 +133,20 @@ export function BackupSection() {
       <h3>Export</h3>
       {downloads === undefined ? <p className="muted">Checking downloads…</p> : downloads === null ? <p className="muted">Downloads are not available in this view, so export is hidden.</p> : (
         <div className="row" style={{ alignItems: "end" }}>
-          <button type="button" className="btn primary" onClick={() => void downloadBackup()}>Download backup (JSON)</button>
+          <button type="button" className="btn primary" disabled={!!noBackup} title={noBackup} onClick={() => void downloadBackup()}>Download backup (JSON)</button>
           <Field label="Collection to export" htmlFor="csv-collection">
             <select id="csv-collection" value={csvCollection} onChange={(e) => setCsvCollection(e.target.value as CollectionName)}>
               {toExport.map((c) => <option key={c} value={c}>{LABELS[c]}</option>)}
             </select>
           </Field>
-          <button type="button" className="btn" onClick={() => void downloadCsv()}>Export CSV</button>
+          <button type="button" className="btn" disabled={!!noCsv} title={noCsv} onClick={() => void downloadCsv()}>Export CSV</button>
         </div>
       )}
       <p className="muted">{missing.length ? `An export holds the records you can see${missing.includes("profile") ? " and the settings" : ", the settings and the profile"}. ${partsAre(missing)} hidden from you.`
         : "The backup holds every record, your settings and profile. Uploaded files are not included; their ids are."}</p>
 
       <h3>Restore</h3>
-      <Field label="Restore from backup" htmlFor="restore-file" hint="A backup JSON downloaded from this app.">
+      <Field label="Restore from backup" htmlFor="restore-file" hint={busy ? "A restore is running." : "A backup JSON downloaded from this app."}>
         <input id="restore-file" ref={fileInput} type="file" accept=".json,application/json" disabled={repo.readOnly || busy} onChange={(e) => void onPick(e.target.files?.[0])} />
       </Field>
       {problems.length ? (
@@ -147,7 +158,7 @@ export function BackupSection() {
           {left.length ? <p>{leftOutSays(pending.backup)}</p> : null}
           <div className="row" role="radiogroup" aria-label="Restore mode">
             <label className="row"><input type="radio" name="restore-mode" checked={mode === "merge"} onChange={() => setMode("merge")} /> Merge into current data</label>
-            <label className="row"><input type="radio" name="restore-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> {replaceWhat(pending.backup)}</label>
+            <label className="row" title={noReplacing}><input type="radio" name="restore-mode" checked={mode === "replace"} disabled={!complete} title={noReplacing} onChange={() => { if (complete) setMode("replace"); }} /> {replaceWhat(pending.backup)}</label>
           </div>
           <p className="muted">Merge writes every record in the file over any current record with the same id. {sparesAList(pending.backup) ? `Replace also deletes current ${inWords(listsOf(pending.backup).map(manyOf))} that the file does not contain.` : "Replace also deletes current records the file does not contain."} {left.includes("profile") ? "Settings" : "Settings and profile"} come from the file; {left.length ? "" : "in merge mode, "}pick-list entries you added since the backup are kept.</p>
           <button type="button" className={mode === "replace" ? "btn danger" : "btn primary"} onClick={() => void restore()} disabled={busy || repo.readOnly}>Restore</button>

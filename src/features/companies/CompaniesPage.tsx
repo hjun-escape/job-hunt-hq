@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
-import { formatDay } from "../../domain/dates";
+import { formatDay, sortDate } from "../../domain/dates";
+import { nameOf, textOf } from "../../domain/stage";
 import type { Company } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
@@ -9,7 +10,7 @@ import { Table } from "../../ui/Table";
 import type { Column, SortDir } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
 import { isEnter, lockedBox, useUnsent } from "../../ui/useUnsent";
-import { CompanyEditor } from "./CompanyEditor";
+import { CompanyEditor, policyOf, sponsorshipNote } from "./CompanyEditor";
 
 export function CompaniesPage({ parts }: PageProps) {
   const { repo } = useApp();
@@ -26,22 +27,22 @@ export function CompaniesPage({ parts }: PageProps) {
   const rows = Object.values(state.companies).filter((c) => !needle || c.name.toLowerCase().includes(needle));
 
   const columns: Column<Company>[] = [
-    { key: "name", header: "Company", render: (c) => <strong>{c.name}</strong>, sortValue: (c) => c.name },
+    { key: "name", header: "Company", render: (c) => <strong>{nameOf(c)}</strong>, sortValue: (c) => textOf(c.name) },
     { key: "hq", header: "HQ", render: (c) => c.hq ?? <span className="muted">—</span>, sortValue: (c) => c.hq ?? null },
     { key: "industry", header: "Industry", render: (c) => c.industry ?? <span className="muted">—</span>, sortValue: (c) => c.industry ?? null },
     { key: "apps", header: "Applications", align: "right", render: (c) => appCount(c.id), sortValue: (c) => appCount(c.id) },
     {
       key: "sponsorship", header: "Sponsorship",
       render: (c) => (
-        <span className="row">
+        <span className="row" title={sponsorshipNote(c) || undefined}>
           {settings.pickLists.countries.map((co) => {
-            const p = c.sponsorship[co.id]?.policy ?? "unknown";
-            return <Chip key={co.id} color={p === "yes" ? "green" : p === "no" ? "red" : "gray"} title={c.sponsorship[co.id]?.note}>{co.id}: {p}</Chip>;
+            const { policy, note } = policyOf(c, co.id);
+            return <Chip key={co.id} color={policy === "yes" ? "green" : policy === "no" ? "red" : "gray"} title={note || undefined}>{co.id}: {policy}</Chip>;
           })}
         </span>
       ),
     },
-    { key: "updated", header: "Updated", render: (c) => formatDay(c.updatedAt), sortValue: (c) => c.updatedAt },
+    { key: "updated", header: "Updated", render: (c) => formatDay(c.updatedAt), sortValue: (c) => sortDate(c.updatedAt) },
   ];
 
   const onSort = (key: string) => {

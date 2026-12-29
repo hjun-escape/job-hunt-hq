@@ -20,6 +20,14 @@ describe("answers domain", () => {
     expect(filterAnswers(answers, { ...f, language: "ko" }).map((a) => a.id)).toEqual(["an_3"]);
     expect(filterAnswers(answers, { ...f, text: "성장" }).map((a) => a.id)).toEqual(["an_3"]);
   });
+  it("finds an answer by its tags, whatever is stored in their place", () => {
+    const odd = [undefined, null, "infra", ["infra", 5, null]].map((tags, i) => ({ ...answers[0], id: `t${i}`, tags: tags as never }));
+    expect(["infra", "5"].map((text) => filterAnswers(odd, { text, kindId: "", themeId: "", language: "" }).map((a) => a.id))).toEqual([["t2", "t3"], ["t3"]]);
+  });
+  it("finds an answer by a theme, whatever is stored in place of its themes", () => {
+    const odd = [undefined, null, "why-company", ["why-company", 5, null]].map((themeIds, i) => ({ ...answers[0], id: `t${i}`, themeIds: themeIds as never }));
+    expect(["why-company", "5", "why"].map((themeId) => filterAnswers(odd, { text: "", kindId: "", themeId, language: "" }).map((a) => a.id))).toEqual([["t2", "t3"], ["t3"], []]);
+  });
   it("reports which applications use an answer", () => {
     expect(answerUsage("an_1", apps).map((a) => a.id)).toEqual(["app_1"]);
     expect(answerUsage("an_3", apps)).toEqual([]);

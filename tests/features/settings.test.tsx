@@ -7,10 +7,19 @@ import { absentCapabilities, type Capabilities } from "../../src/capabilities/ty
 import { buildBackup } from "../../src/domain/backup";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
+import { appliedOn } from "../../src/domain/appliedOn";
+import { kanbanColumns } from "../../src/domain/kanban";
+import { referencedPickIds } from "../../src/domain/pickLists";
 import { Repository } from "../../src/store/repository";
-import type { Settings } from "../../src/domain/types";
+import type { CollectionName, PickListName, Settings } from "../../src/domain/types";
 import { deafDb } from "../store/deafDb";
 import { heldDb } from "../store/gatedDb";
+
+// As it is, and counted.
+vi.mock("../../src/domain/pickLists", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/domain/pickLists")>();
+  return { ...real, referencedPickIds: vi.fn(real.referencedPickIds) };
+});
 
 const NOW = "2026-09-11T00:00:00.000Z";
 
@@ -24,6 +33,21 @@ async function open(hash: string, seed?: (db: ReturnType<typeof createFakeDb>) =
   return db;
 }
 
+/** `db` with one list of which the browser's own copy has one record, and that the storage answers for only with `arrive`:
+ * by then, that record is gone. */
+function withLateList(db: DB, name: CollectionName) {
+  let arrive = () => {};
+  const onSnapshot = (next: (snap: QuerySnapshot) => void) => {
+    const metadata = { fromCache: true, hasPendingWrites: false };
+    const old = { id: "old_1", exists: true, data: () => ({ id: "old_1", statusId: "applied", channelId: "linkedin" }), metadata };
+    next({ docs: [old], size: 1, empty: false, docChanges: () => [], metadata });
+    arrive = () => next({ docs: [], size: 0, empty: true, docChanges: () => [], metadata: { ...metadata, fromCache: false } });
+    return () => {};
+  };
+  const late = { ...db.collection(name), onSnapshot };
+  return { db: { ...db, collection: (path: string) => (path === name ? late : db.collection(path)) } as DB, arrive: () => act(async () => arrive()) };
+}
+
 describe("SettingsPage", () => {
   it("saves a cadence change on blur", async () => {
     const db = await open("#/settings");
@@ -33,12 +57,74 @@ describe("SettingsPage", () => {
     await waitFor(async () => expect((await db.doc("settings/main").get()).data()?.followUpCadenceDays).toBe(10), { timeout: 3000 });
   });
 
+  it("takes a currency code for the display currency and says so about anything else, which would read as the usual one", async () => {
+    const db = await open("#/settings");
+    const input = screen.getByLabelText<HTMLInputElement>("Display currency"), stored = async () => (await db.doc("settings/main").get()).data()?.displayCurrency;
+    const type = (value: string) => { fireEvent.change(input, { target: { value } }); fireEvent.blur(input); };
+    type("$");
+    expect([!!screen.queryByText('"$" is not a currency code, such as CAD.'), input.value, input.closest(".field")?.querySelector(".field-note")?.textContent, await stored()]).toEqual([true, "$", "Not saved yet.", "CAD"]);
+    type("usdt");
+    await waitFor(async () => expect(await stored()).toBe("USDT"));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Exchange rates to USDT" })).toBeTruthy());
+    type(" ");
+    await waitFor(async () => expect(await stored()).toBe("CAD"));
+  });
+
   it("adds an exchange rate", async () => {
     const db = await open("#/settings");
     fireEvent.change(screen.getByLabelText("Currency code"), { target: { value: "usd" } });
     fireEvent.change(screen.getByLabelText("Rate"), { target: { value: "1.36" } });
     fireEvent.click(screen.getByRole("button", { name: "Add rate" }));
     await waitFor(async () => expect(((await db.doc("settings/main").get()).data() as unknown as Settings).fxRates.USD).toBe(1.36));
+  });
+
+  describe("a new exchange rate", () => {
+    const type = (currency: string, rate: string) => {
+      fireEvent.change(screen.getByLabelText("Currency code"), { target: { value: currency } });
+      fireEvent.change(screen.getByLabelText("Rate"), { target: { value: rate } });
+      fireEvent.click(screen.getByRole("button", { name: "Add rate" }));
+    };
+    const says = () => screen.queryByRole("alert", { name: /rate/i })?.textContent;
+    const stored = async (db: DB) => ((await db.doc("settings/main").get()).data() as unknown as Settings).fxRates;
+
+    it("is a number as the rest of the tracker reads one, for a currency code, and anything else is refused with a word", async () => {
+      const SAYS = "Enter a currency code such as USD and a rate above 0.";
+      const db = await open("#/settings"), before = await stored(db);
+      for (const rate of ["0x10", "0b11", "Infinity", "1e400", "1,36", "-1", "0", "", "high"]) {
+        type("JPY", rate);
+        expect([rate, says()]).toEqual([rate, SAYS]);
+      }
+      for (const code of ["", "ZZ", "K R W", "¥¥¥", "YEN1"]) {
+        type(code, "2");
+        expect([code, says()]).toEqual([code, SAYS]);
+      }
+      expect(await stored(db)).toEqual(before);
+    });
+
+    it.each([[" 1.5 ", 1.5], ["+2", 2], [".009", 0.009], ["9e-3", 0.009]])("reads %j as %d", async (text, rate) => {
+      const db = await open("#/settings");
+      type(" jpy ", text);
+      expect(says()).toBeUndefined();
+      await waitFor(async () => expect((await stored(db)).JPY).toBe(rate));
+    });
+
+    it("can be the one that the pay of a job asks for, also where its code is longer than three letters", async () => {
+      const go = async (hash: string) => { act(() => { window.location.hash = hash; window.dispatchEvent(new HashChangeEvent("hashchange")); }); await act(async () => {}); };
+      const db = await open("#/settings", async (db) => {
+        await db.doc("companies/co_1").set(buildCompany({ name: "Oakline" }, "co_1", NOW) as unknown as Record<string, unknown>);
+        await db.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "Baker", countryId: "CA", channelId: "linkedin", statusId: "applied", comp: { max: 1000, currency: "USDT", period: "month" } }, "app_1", NOW) as unknown as Record<string, unknown>);
+      });
+      const pay = async () => (await screen.findByText("In CAD")).parentElement?.textContent;
+      await go("#/applications/app_1");
+      const [, asked] = /^In CADSet a rate for (.+) in Settings$/.exec((await pay()) ?? "") ?? [];
+      expect(asked).toBe("USDT");
+      await go("#/settings");
+      type(asked, "1.4");
+      expect(says()).toBeUndefined();
+      await waitFor(async () => expect(await stored(db)).toMatchObject({ USDT: 1.4 }));
+      await go("#/applications/app_1");
+      expect((await pay())?.replace("CA$", "$")).toBe("In CADup to $1,400");
+    });
   });
 
   it("adds a pick-list entry with a slug id", async () => {
@@ -60,6 +146,88 @@ describe("SettingsPage", () => {
     expect(del.disabled).toBe(true);
     const free = screen.getByRole("button", { name: "Delete ghosted" }) as HTMLButtonElement;
     expect(free.disabled).toBe(false);
+  });
+
+  it("blocks deleting a status that a job only passed through", async () => {
+    const activity = [{ at: NOW, type: "status" as const, from: "saved", to: "screening" }, { at: NOW, type: "status" as const, from: "screening", to: "applied" }];
+    await open("#/settings", async (db) => {
+      await db.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "applied", activity }, "app_1", NOW) as unknown as Record<string, unknown>);
+    });
+    const del = (id: string) => screen.getByRole("button", { name: `Delete ${id}` }) as HTMLButtonElement;
+    expect(["saved", "screening", "applied", "ghosted"].map((id) => del(id).disabled)).toEqual([true, true, true, false]);
+    expect([del("screening").title, del("ghosted").title]).toEqual(["In use by existing records or their history; archive it instead", "Delete"]);
+  });
+
+  it("never deletes the stage Applied, which every job is measured by, also when no job names it, and lets it be archived", async () => {
+    const activity = [{ at: NOW, type: "status" as const, from: "saved", to: "screening" }];
+    const db = await open("#/settings", async (db) => {
+      await db.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "applied", statusId: "screening", activity }, "app_1", NOW) as unknown as Record<string, unknown>);
+      const settings = defaultSettings("America/Toronto", NOW);
+      await db.doc("settings/main").set({ ...settings, pickLists: { ...settings.pickLists, levels: [{ id: "applied", label: "Applied" }] } } as unknown as Record<string, unknown>);
+    });
+    const del = () => screen.getByRole<HTMLButtonElement>("button", { name: "Delete applied" });
+    expect([del().disabled, del().title]).toEqual([true, "Every job is measured by this stage; archive it instead"]);
+    // The write looks too. Nobody can press the button, so its handler is called here.
+    const { onClick } = Object.entries(del()).find(([name]) => name.startsWith("__reactProps"))?.[1] as { onClick(): void };
+    await act(async () => onClick());
+    expect(screen.getByText('"Applied" was not deleted: every job is measured by this stage. Archive it instead.')).toBeTruthy();
+    const stored = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists;
+    expect((await stored()).statuses.map((s) => s.id)).toContain("applied");
+    fireEvent.click(screen.getByLabelText("Archive applied"));
+    await waitFor(async () => expect((await stored()).statuses.find((s) => s.id === "applied")?.archived).toBe(true));
+    // An entry of another list can have the same id.
+    fireEvent.change(screen.getByLabelText("List"), { target: { value: "levels" } });
+    expect([del().disabled, del().title]).toEqual([false, "Delete"]);
+    fireEvent.click(del());
+    await waitFor(async () => expect((await stored()).levels).toEqual([]));
+  });
+
+  it("offers no group on the other side of lost for a stage that a job or its activity names", async () => {
+    const job = (id: string, statusId: string, activity: object[] = []) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId, activity: activity as never }, id, NOW) as unknown as Record<string, unknown>;
+    await open("#/settings", async (db) => {
+      await db.doc("applications/app_1").set(job("app_1", "applied", [{ at: NOW, type: "status", from: "saved", to: "rejected" }, { at: NOW, type: "status", from: "rejected", to: "applied" }]));
+      await db.doc("applications/app_2").set(job("app_2", "accepted"));
+    });
+    const group = (id: string) => { const box = screen.getByLabelText<HTMLSelectElement>(`Group ${id}`); return [box.value, [...box.options].map((o) => o.value), box.title]; };
+    const title = "In use by existing records or their history. Add a new stage and archive this one.";
+    // Before Applied, open is not yet applied to, and won is.
+    expect(["applied", "saved", "accepted", "rejected"].map(group)).toEqual([["open", ["open", "won"], "Every job is measured by this stage. It can always be set back to open."], ["open", ["open"], title], ["won", ["open", "won"], title], ["lost", ["lost"], title]]);
+    expect(["preparing", "ghosted"].map(group)).toEqual([["open", ["open", "won", "lost"], ""], ["lost", ["open", "won", "lost"], ""]]);
+  });
+
+  it.each<[unknown, string, boolean]>([["paused", "open", true], ["paused", "open", false], [5, "open", true], ["Won", "won", true]])("shows the group %j of a stage as %s, and stores another one that is chosen, with a job at that stage: %s", async (held, shown, inUse) => {
+    const usual = defaultSettings("America/Toronto", NOW), stage = { id: "on-hold", label: "On hold", color: "gray", stageRank: 3.5 };
+    const db = await open("#/settings", async (db) => {
+      const statuses = [...usual.pickLists.statuses, { ...stage, group: held }];
+      await db.doc("settings/main").set({ ...usual, pickLists: { ...usual.pickLists, statuses } } as unknown as Record<string, unknown>);
+      if (inUse) await db.doc("applications/app_1").set(buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "on-hold" }, "app_1", NOW) as unknown as Record<string, unknown>);
+    });
+    const box = () => screen.getByLabelText<HTMLSelectElement>("Group on-hold");
+    const group = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses.find((s) => s.id === "on-hold")?.group;
+    expect([box().value, [...box().options].map((o) => o.value)]).toEqual([shown, ["open", "won", ...(inUse ? [] : ["lost"])]]);
+    expect(await group()).toBe(held);
+    const other = shown === "open" ? "won" : "open";
+    fireEvent.change(box(), { target: { value: other } });
+    await waitFor(async () => expect([await group(), box().value]).toEqual([other, other]));
+  });
+
+  it("shows a stage without a group as the open one that every page takes it for, and stores that with the next change", async () => {
+    const usual = defaultSettings("America/Toronto", NOW), stage = { id: "on-hold", label: "On hold", color: "gray", stageRank: 3.5 }, statuses = [...usual.pickLists.statuses, stage];
+    const db = await open("#/settings", async (db) => { await db.doc("settings/main").set({ ...usual, pickLists: { ...usual.pickLists, statuses } } as unknown as Record<string, unknown>); });
+    const box = screen.getByLabelText<HTMLSelectElement>("Group on-hold"), stored = async () => ((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses;
+    expect([box.value, [...box.options].map((o) => o.value), await stored()]).toEqual(["open", ["open", "won", "lost"], statuses]);
+    fireEvent.click(screen.getByLabelText("Archive on-hold"));
+    await waitFor(async () => expect((await stored()).at(-1)).toEqual({ ...stage, group: "open", archived: true }));
+  });
+
+  it("counts Applied as in use when only the applied date of a job says that it was sent", async () => {
+    const job = (appliedAt: string) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "saved", appliedAt }, "app_1", NOW) as unknown as Record<string, unknown>;
+    const db = await open("#/settings", async (db) => { await db.doc("applications/app_1").set(job("12/20/2026")); });
+    const group = () => { const box = screen.getByLabelText<HTMLSelectElement>("Group applied"); return [[...box.options].map((o) => o.value), box.title]; };
+    // A date that nobody can read says nothing.
+    expect(group()).toEqual([["open", "won", "lost"], ""]);
+    await act(() => db.doc("applications/app_1").set(job("2026-12-20")));
+    expect(group()).toEqual([["open", "won"], "Every job is measured by this stage. It can always be set back to open."]);
   });
 
   it("shows the new list's labels after switching to a list that shares an id", async () => {
@@ -121,6 +289,15 @@ describe("SettingsPage", () => {
     }
   });
 
+  it("shows a colour that is stored and that no list has", async () => {
+    await open("#/settings", async (db) => {
+      const settings = defaultSettings("America/Toronto", NOW);
+      const statuses = settings.pickLists.statuses.map((s) => (s.id === "saved" ? { ...s, color: "pink" } : s));
+      await db.doc("settings/main").set({ ...settings, pickLists: { ...settings.pickLists, statuses } } as unknown as Record<string, unknown>);
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>("Color saved").selectedOptions[0].textContent).toBe("pink");
+  });
+
   it("downloads a backup and a CSV through the downloads capability", async () => {
     const downloads = createFakeDownloads();
     await open("#/settings", async (db) => { await db.doc("companies/co_1").set(buildCompany({ name: "Shopify" }, "co_1", NOW) as unknown as Record<string, unknown>); }, { downloads: Promise.resolve(downloads) });
@@ -165,6 +342,80 @@ describe("SettingsPage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
     await waitFor(async () => expect((await db.doc("companies/co_old").get()).exists).toBe(false));
     expect((await db.doc("companies/co_imp").get()).exists).toBe(true);
+  });
+
+  describe("while the page shows only the old copy of the browser", () => {
+    const FAIR = { id: "job-fair", label: "Job fair" }, PATH = "settings/main";
+    async function late() {
+      const db = createFakeDb(), page = deafDb(db, [PATH]), settings = defaultSettings("America/Toronto", NOW);
+      page.copy(PATH, settings);
+      await db.doc(PATH).set({ ...settings, pickLists: { ...settings.pickLists, channels: [...settings.pickLists.channels, FAIR] } } as unknown as Record<string, unknown>);
+      window.location.hash = "#/settings";
+      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(page.db) }} />);
+      await screen.findByRole("heading", { name: "Settings" });
+      return { db, page, stored: () => db._dump()[PATH] as unknown as Settings };
+    }
+
+    it("a merge can begin, and keeps an entry that another window has added", async () => {
+      const { db, stored } = await late();
+      const file = buildBackup({ settings: { ...defaultSettings("America/Toronto", NOW), followUpCadenceDays: 21 }, profile: defaultProfile(NOW), applications: {}, companies: { co_imp: buildCompany({ name: "Oakline" }, "co_imp", NOW) }, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} }, NOW);
+      fireEvent.change(screen.getByLabelText("Restore from backup"), { target: { files: [new File([JSON.stringify(file)], "good.json", { type: "application/json" })] } });
+      await screen.findByText(/good\.json/);
+      expect(screen.getByRole<HTMLInputElement>("radio", { name: "Replace everything" }).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+      expect(await screen.findByText("Restored 3 documents.")).toBeTruthy();
+      expect([stored().followUpCadenceDays, stored().pickLists.channels.at(-1), (await db.doc("companies/co_imp").get()).exists]).toEqual([21, FAIR, true]);
+    });
+
+    it("a change keeps that entry too, and says so when the settings cannot be read, with the text back in its box", async () => {
+      const { page, stored } = await late(), before = stored();
+      const box = screen.getByLabelText<HTMLInputElement>("Follow-up cadence (days)");
+      const leave = () => act(async () => { fireEvent.change(box, { target: { value: "9" } }); fireEvent.blur(box); });
+      page.fail("cache");
+      await leave();
+      expect(await screen.findByText("The settings could not be read just now, so nothing was changed. Try again.")).toBeTruthy();
+      expect([stored(), box.value]).toEqual([before, "9"]);
+      await leave();
+      await waitFor(() => expect([stored().followUpCadenceDays, stored().pickLists.channels.at(-1)]).toEqual([9, FAIR]));
+    });
+
+    it("a new or a changed label is refused when the storage holds it already, with the text back in its box", async () => {
+      const { stored } = await late(), before = stored(), told = 'An entry labelled "job FAIR" already exists in this list.';
+      const [entry, rename] = ["New entry", "Label referral"];
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+      for (const label of [entry, rename]) {
+        await act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value: " job FAIR " } }); });
+        await act(async () => { if (label === entry) fireEvent.click(screen.getByRole("button", { name: "Add" })); else fireEvent.blur(screen.getByLabelText(label)); });
+        expect([label, stored(), screen.getByLabelText<HTMLInputElement>(label).value.trim()]).toEqual([label, before, "job FAIR"]);
+      }
+      expect(screen.getAllByText(told)).toHaveLength(2);
+      expect(screen.queryByText("Saved")).toBeNull();
+      // The label an entry has already is its own, also when it is only written another way.
+      await act(async () => { fireEvent.change(screen.getByLabelText(rename), { target: { value: "REFERRAL" } }); fireEvent.blur(screen.getByLabelText(rename)); });
+      await waitFor(() => expect(stored().pickLists.channels.find(({ id }) => id === "referral")?.label).toBe("REFERRAL"));
+    });
+
+    it("a new stage is refused as well when the storage holds one of that label by now", async () => {
+      const { db, stored } = await late(), { pickLists } = stored(), statuses = [...pickLists.statuses, { id: "trial", label: "Trial day", group: "open" as const, stageRank: 3.5 }];
+      await db.doc(PATH).set({ ...stored(), pickLists: { ...pickLists, statuses } } as unknown as Record<string, unknown>);
+      fireEvent.change(screen.getByLabelText("New entry"), { target: { value: "Trial Day" } });
+      fireEvent.change(screen.getByLabelText("Where it belongs"), { target: { value: "first" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add" })); });
+      expect([stored().pickLists.statuses, screen.queryAllByText('An entry labelled "Trial Day" already exists in this list.').length, screen.getByLabelText<HTMLInputElement>("New entry").value]).toEqual([statuses, 1, "Trial Day"]);
+    });
+
+    it("a change keeps an entry that the page begins to show while they are read, and the page goes on showing it", async () => {
+      const { db, page, stored } = await late(), TRAINEE = { id: "trainee", label: "Trainee" };
+      page.meanwhile(async () => {
+        const { pickLists } = stored();
+        await db.doc(PATH).set({ ...stored(), pickLists: { ...pickLists, levels: [...pickLists.levels, TRAINEE] } } as unknown as Record<string, unknown>);
+        await page.hear(PATH);
+      });
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "levels" } });
+      const box = screen.getByLabelText("Follow-up cadence (days)");
+      await act(async () => { fireEvent.change(box, { target: { value: "9" } }); fireEvent.blur(box); });
+      await waitFor(() => expect([stored().followUpCadenceDays, stored().pickLists.channels.at(-1), stored().pickLists.levels.at(-1), screen.queryAllByDisplayValue("Trainee").length]).toEqual([9, FAIR, TRAINEE, 1]));
+    });
   });
 
   describe("for somebody who does not get everything", () => {
@@ -382,24 +633,34 @@ describe("SettingsPage", () => {
     const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
     const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
     const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
-    async function show() {
+    /** With `late`, the storage itself has not answered for that list yet. */
+    async function show(late?: CollectionName) {
       const db = createFakeDb();
       const settings = defaultSettings("America/Toronto", NOW);
       const write = (s: Settings) => db.doc("settings/main").set(s as unknown as Record<string, unknown>);
       await write(settings);
       await db.doc("profile/main").set(defaultProfile(NOW) as unknown as Record<string, unknown>);
       const slow = heldDb(db);
+      const waiting = late && withLateList(slow.db, late);
       window.location.hash = "#/settings";
-      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(slow.db) }} />);
+      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(waiting?.db ?? slow.db) }} />);
       await screen.findByRole("heading", { name: "Settings" });
+      const arrive = async () => { await waiting?.arrive(); };
       const stored = async () => (await db.doc("settings/main").get()).data() as unknown as Settings;
       const lists = async () => (await stored()).pickLists;
       const status = async (id: string) => (await lists()).statuses.find((s) => s.id === id);
-      return { db, slow, settings, write, stored, lists, status };
+      return { db, slow, settings, write, stored, lists, status, arrive };
     }
     const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
     const toasts = () => [...document.querySelectorAll(".toast")].map((t) => t.textContent);
+    /** What the page says about its saves beside the boxes: "Saved", or "Failed, retry". */
+    const indicators = () => [...document.querySelectorAll(".save-indicator")].map((s) => s.textContent).join("");
     const showing = () => screen.getByLabelText<HTMLSelectElement>("List").value;
+    const place = () => screen.queryByLabelText<HTMLSelectElement>("Where it belongs");
+    /** What stands in the row for a new entry. */
+    const adding = () => [showing(), box("New entry").value, place()?.selectedOptions[0].text];
+    const placeProblem = () => screen.queryByRole("alert", { name: "New entry place problem" })?.textContent;
+    const choose = (text: string) => type("Where it belongs", [...(place()?.options ?? [])].find((o) => o.text === text)?.value ?? "not offered");
     /** Types in a box, leaves it, and lets that save fail. */
     const failing = async (slow: Awaited<ReturnType<typeof show>>["slow"], label: string, value: string) => {
       type(label, value);
@@ -487,6 +748,78 @@ describe("SettingsPage", () => {
       expect((await stored()).followUpCadenceDays).toBe(10);
       expect(await status("applied")).toMatchObject({ label: "Applied", stageRank: 3 });
       expect(toasts()).toHaveLength(before);
+    });
+
+    describe("a reset of a tracker with stages of its own", () => {
+      const call = { id: "phone-call", label: "Phone call", group: "open" as const, stageRank: 3.5 };
+      const moves = (...ways: [string, string, string][]) => ({ activity: ways.map(([day, from, to]) => ({ at: `2026-09-${day}T15:00:00.000Z`, type: "status" as const, from, to })) });
+      const job = (id: string, statusId: string, extra: object = {}) => buildApplication({ companyId: "co_1", title: id, countryId: "CA", channelId: "linkedin", statusId, ...extra }, id, NOW);
+      const own = (settings: Settings): Settings => ({ ...settings, displayCurrency: "EUR", pickLists: { ...settings.pickLists, statuses: [...settings.pickLists.statuses, call, { ...call, id: "unused", label: "Unused" }], channels: [{ id: "fair", label: "Fair" }] } });
+      const button = () => screen.getByText<HTMLButtonElement>("Reset settings to defaults", { selector: "button" });
+
+      it("says before that what records use stays, and keeps it, with every job at its stage and its day of applying", async () => {
+        const { db, slow, settings, stored, write } = await show();
+        const jobs = [job("app_1", "phone-call", moves(["03", "saved", "applied"], ["08", "applied", "phone-call"])), job("app_2", "applied", { channelId: "fair" })];
+        for (const one of jobs) await act(() => db.doc(`applications/${one.id}`).set(one as unknown as Record<string, unknown>));
+        await act(() => write({ ...own(settings), leftByAnImport: 5 } as Settings));
+        press("Reset settings to defaults");
+        expect(screen.getByRole("alertdialog").querySelector("p")?.textContent).toBe("Pick lists, weights, rates and cadence return to defaults. Entries of your own that a record uses stay in their lists. Your records are untouched.");
+        await confirm("RESET", "Reset");
+        await act(slow.release);
+        const { updatedAt: _at, ...now } = await stored();
+        const { updatedAt: _was, ...usual } = settings;
+        const statuses = [...usual.pickLists.statuses];
+        statuses.splice(3, 0, call);
+        expect(now).toEqual({ ...usual, pickLists: { ...usual.pickLists, statuses, channels: [...usual.pickLists.channels, { id: "fair", label: "Fair" }] } });
+        expect(appliedOn(jobs[0], await stored())).toEqual({ day: "2026-09-03", about: false });
+        await go("#/applications/app_1");
+        expect(box("Application status").value).toBe("phone-call");
+      });
+
+      it("keeps a stage that another window has begun to use before the reset was written", async () => {
+        const { db, slow, settings, write, status } = await show();
+        await act(() => write(own(settings)));
+        type("Color saved", "amber"); // a save that is still on its way
+        await reset();
+        await act(() => db.doc("applications/app_1").set(job("app_1", "phone-call") as unknown as Record<string, unknown>));
+        for (let n = 0; n < 2; n++) await act(slow.release);
+        expect([await status("phone-call"), await status("unused"), (await status("saved"))?.color]).toEqual([call, undefined, "gray"]);
+      });
+
+      it("keeps a stage that another window has added and begun to use while the question was open", async () => {
+        const { db, slow, settings, write, status } = await show();
+        press("Reset settings to defaults");
+        await act(() => write(own(settings)));
+        await act(() => db.doc("applications/app_1").set(job("app_1", "phone-call") as unknown as Record<string, unknown>));
+        await confirm("RESET", "Reset");
+        await act(slow.release);
+        expect([await status("phone-call"), await status("unused")]).toEqual([call, undefined]);
+      });
+
+      it("works, and the list of countries is shown, with a company that has no sponsorship and a profile without amounts and permits", async () => {
+        const { db, slow, settings, stored, write } = await show();
+        const { sponsorship: _none, ...company } = buildCompany({ name: "Fernway" }, "co_1", NOW);
+        await act(() => db.doc("companies/co_1").set(company as unknown as Record<string, unknown>));
+        await act(() => db.doc("profile/main").set({ ...defaultProfile(NOW), salaryExpectations: null, workAuth: null } as unknown as Record<string, unknown>));
+        await act(() => write(own(settings)));
+        type("List", "countries");
+        // The profile has a row for each of them all the same: a part that is missing is as in a new tracker.
+        expect(["CA", "US", "KR"].map((id) => box(`Delete ${id}`).disabled)).toEqual([true, true, true]);
+        await reset();
+        await act(slow.release);
+        expect([toasts(), (await stored()).pickLists]).toEqual([[], settings.pickLists]);
+      });
+
+      it("waits until the storage itself has answered for every list", async () => {
+        const { slow, settings, stored, write, arrive } = await show("prep");
+        await act(() => write(own(settings)));
+        expect([button().disabled, button().title]).toEqual([true, "Not all records have arrived yet."]);
+        await arrive();
+        expect([button().disabled, button().title]).toEqual([false, ""]);
+        await reset();
+        await act(slow.release);
+        expect((await stored()).pickLists).toEqual(settings.pickLists);
+      });
     });
 
     it("does not undo a reset that is still on its way when the page is left", async () => {
@@ -593,16 +926,17 @@ describe("SettingsPage", () => {
       const { slow, lists } = await show();
       const list = (name: string) => fireEvent.change(screen.getByLabelText("List"), { target: { value: name } });
       type("New entry", "Take-home");
+      choose("After Screening");
       press("Add");
       list("countries");
       await act(() => slow.release(false));
-      expect([showing(), box("New entry").value]).toEqual(["statuses", "Take-home"]);
+      expect(adding()).toEqual(["statuses", "Take-home", "After Screening"]);
       press("Add");
       expect(showing()).toBe("statuses");
       await act(slow.release);
       const labels = async () => { const { statuses, countries } = await lists(); return [statuses, countries].map((its) => its.some((e) => e.label === "Take-home")); };
       expect(await labels()).toEqual([true, false]);
-      expect([showing(), box("New entry").value]).toEqual(["statuses", ""]);
+      expect(adding()).toEqual(["statuses", "", "Choose a place"]);
       // Someone who changes the list themselves means the entry for that one.
       type("New entry", "Japan");
       list("countries");
@@ -616,14 +950,429 @@ describe("SettingsPage", () => {
       expect(showing()).toBe("countries");
     });
 
+    it("asks where a new stage belongs before it adds one", async () => {
+      const { slow, settings, lists } = await show();
+      expect([...document.querySelectorAll(".toolbar .field-label")].map((l) => l.textContent)).toEqual(["List", "New entry", "Where it belongs"]);
+      expect(adding()).toEqual(["statuses", "", "Choose a place"]);
+      type("New entry", "Referral asked");
+      press("Add");
+      await act(slow.release);
+      expect(placeProblem()).toBe("Choose where this stage belongs.");
+      expect(adding()).toEqual(["statuses", "Referral asked", "Choose a place"]);
+      expect((await lists()).statuses).toEqual(settings.pickLists.statuses);
+      choose("After Preparing");
+      expect(placeProblem()).toBeUndefined();
+      press("Add");
+      await act(slow.release);
+      const statuses = (await lists()).statuses;
+      expect(statuses[2]).toEqual({ id: "referral-asked", label: "Referral asked", color: "gray", group: "open", stageRank: 2.5 });
+      expect(statuses.filter((s) => s.id !== "referral-asked")).toEqual(settings.pickLists.statuses);
+      expect(adding()).toEqual(["statuses", "", "Choose a place"]);
+    });
+
+    it("adds two stages after the same one before the first is saved, each with its own id and rank", async () => {
+      const { slow, settings, lists } = await show();
+      // Both labels give the same id, so the second needs the list with the first in it for that too.
+      for (const label of ["Phone call", "Phone-call"]) {
+        type("New entry", label);
+        choose("After Preparing");
+        press("Add");
+      }
+      await act(slow.release);
+      await act(slow.release);
+      const statuses = (await lists()).statuses;
+      expect(statuses.slice(1, 5).map((s) => [s.id, s.label, s.stageRank])).toEqual([
+        ["preparing", "Preparing", 2], ["phone-call-2", "Phone-call", 2.25], ["phone-call", "Phone call", 2.5], ["applied", "Applied", 3],
+      ]);
+      expect(statuses.filter((s) => !s.id.startsWith("phone-call"))).toEqual(settings.pickLists.statuses);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("asks for a place, and explains the rank, only in the list of stages", async () => {
+      const { slow, lists } = await show();
+      const hint = "Rank puts the open and the won stages in order. Lost ones stand as this list has them. A job at Applied or a later stage counts as applied to.";
+      expect(screen.getByText(hint)).toBeTruthy();
+      type("New entry", "Job fair");
+      press("Add");
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+      expect([place(), screen.queryByText(hint), screen.queryByRole("alert")]).toEqual([null, null, null]);
+      press("Add");
+      await act(slow.release);
+      expect((await lists()).channels.at(-1)).toEqual({ id: "job-fair", label: "Job fair", color: "gray" });
+    });
+
+    it("adds no stage after one that was deleted meanwhile", async () => {
+      const { slow, lists } = await show();
+      type("New entry", "Referral asked");
+      choose("After Preparing");
+      fireEvent.click(screen.getByLabelText("Delete preparing"));
+      press("Add");
+      await act(slow.release);
+      await act(slow.release);
+      expect(toasts()).toEqual(['"Referral asked" was not saved: the stage it was to follow is gone or no longer open. Choose another place.']);
+      expect(indicators()).toBe("");
+      expect(adding()).toEqual(["statuses", "Referral asked", "Choose a place"]);
+      expect((await lists()).statuses.map((s) => s.id).slice(0, 3)).toEqual(["saved", "applied", "screening"]);
+      press("Add");
+      expect([placeProblem(), toasts().length]).toEqual(["Choose where this stage belongs.", 1]);
+      choose("After Saved");
+      press("Add");
+      await act(slow.release);
+      expect((await lists()).statuses.slice(0, 3).map((s) => [s.id, s.stageRank])).toEqual([["saved", 1], ["referral-asked", 2], ["applied", 3]]);
+    });
+
+    it("keeps a place that was chosen before the label, but not unseen behind another list", async () => {
+      const { slow } = await show();
+      choose("Before Saved");
+      type("New entry", "Found");
+      type("New entry", "");
+      expect(adding()).toEqual(["statuses", "", "Before Saved"]);
+      type("New entry", "Found");
+      press("Add");
+      choose("After Offer");
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "countries" } });
+      await act(() => slow.release(false));
+      expect(adding()).toEqual(["statuses", "Found", "Before Saved"]);
+    });
+
+    it("brings a label that could not be saved back with its own place, also when the place for the next stage was chosen meanwhile", async () => {
+      const { slow, status } = await show();
+      type("New entry", "Coffee chat");
+      choose("After Applied");
+      press("Add");
+      expect(adding()).toEqual(["statuses", "", "Choose a place"]);
+      choose("After Offer");
+      expect(adding()).toEqual(["statuses", "", "After Offer"]);
+      await act(() => slow.release(false));
+      expect(adding()).toEqual(["statuses", "Coffee chat", "After Applied"]);
+      type("New entry", "Coffee");
+      type("New entry", "Coffee chat");
+      press("Add");
+      // The place for the next one was not lost.
+      expect(adding()).toEqual(["statuses", "", "After Offer"]);
+      await act(slow.release);
+      type("New entry", "Second call");
+      press("Add");
+      expect(adding()).toEqual(["statuses", "", "Choose a place"]);
+      await act(slow.release);
+      expect([(await status("coffee-chat"))?.stageRank, (await status("second-call"))?.stageRank]).toEqual([3.5, 8.5]);
+    });
+
+    it("keeps the place of a label that came back while the label is typed anew", async () => {
+      const { slow } = await show();
+      type("New entry", "Coffee chat");
+      choose("After Applied");
+      press("Add");
+      choose("After Offer");
+      await act(() => slow.release(false));
+      type("New entry", "");
+      expect(adding()).toEqual(["statuses", "", "After Applied"]);
+      type("New entry", "Coffee");
+      expect(adding()).toEqual(["statuses", "Coffee", "After Applied"]);
+    });
+
+    it("adds a stage after one whose label is missing or a number", async () => {
+      const { slow, settings, write, status } = await show();
+      const odd = [{ id: "phoned", group: "open", stageRank: 3.5 }, { id: "five", label: 5, group: "open", stageRank: 3.6 }] as never[];
+      await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses: [...settings.pickLists.statuses, ...odd] } }));
+      expect([box("Label phoned").value, box("Label five").value]).toEqual(["phoned", "5"]);
+      expect([...(place()?.options ?? [])].map((o) => o.text).slice(4, 7)).toEqual(["After Applied", "After phoned", "After 5"]);
+      type("New entry", "Coffee chat");
+      choose("After 5");
+      press("Add");
+      await act(slow.release);
+      expect((await status("coffee-chat"))?.stageRank).toBe(3.8);
+      type("New entry", "5");
+      press("Add");
+      expect(screen.getByRole("alert", { name: "New entry label problem" }).textContent).toBe('An entry labelled "5" already exists in this list.');
+    });
+
+    it("lets a stage keep its rank in another group, and gives a lost one its first, from the list as it stands when it is saved", async () => {
+      const { slow, status } = await show();
+      const put = (id: string, group: string) => type(`Group ${id}`, group);
+      put("ghosted", "open");
+      put("withdrawn", "open");
+      put("rejected", "won");
+      put("preparing", "lost");
+      for (let n = 0; n < 4; n++) await act(slow.release);
+      const now = await Promise.all(["ghosted", "withdrawn", "rejected", "preparing"].map(status));
+      expect(now.map((s) => [s?.group, s?.stageRank])).toEqual([["open", 9.5], ["open", 9.75], ["won", 10], ["lost", 2]]);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("changes no day of applying when the group of a stage in use is set to won by mistake and back", async () => {
+      const { db, slow, settings, write, stored, lists } = await show();
+      // As the published version adds a stage: the last in the list, with the next rank.
+      const statuses = [...settings.pickLists.statuses, { id: "panel", label: "Panel interview", color: "gray" as const, group: "open" as const, stageRank: 10 }];
+      await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+      const activity = [["saved", "applied", "03"], ["applied", "screening", "08"], ["screening", "panel", "09"]].map(([from, to, day]) => ({ at: `2026-09-${day}T15:00:00.000Z`, type: "status" as const, from, to }));
+      const job = buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "panel", activity }, "app_1", NOW);
+      await act(() => db.doc("applications/app_1").set(job as unknown as Record<string, unknown>));
+      const put = async (id: string, group: string) => { type(`Group ${id}`, group); await act(slow.release); return [box(`Group ${id}`).value, appliedOn(job, await stored())]; };
+      const exact = { day: "2026-09-03", about: false };
+      for (const id of ["applied", "screening", "panel"]) expect([id, await put(id, "won"), await put(id, "open")]).toEqual([id, ["won", exact], ["open", exact]]);
+      expect((await lists()).statuses).toEqual(statuses);
+    });
+
+    it("puts a stage that was set to lost or won by mistake back where it stood, so that no job there counts as applied to", async () => {
+      const { slow, settings, stored, lists } = await show();
+      const put = async (id: string, group: string) => { type(`Group ${id}`, group); await act(slow.release); };
+      const saved = buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "saved" }, "app_1", NOW);
+      for (const way of [["lost", "open"], ["lost", "won", "open"]]) {
+        for (const group of way) await put("saved", group);
+        expect([box("Group saved").value, box("Rank saved").value]).toEqual(["open", "1"]);
+        expect(kanbanColumns([saved], await stored(), false)[0]).toMatchObject({ status: { id: "saved" }, apps: [{ id: "app_1" }] });
+        expect([appliedOn(saved, await stored()), (await lists()).statuses]).toEqual([null, settings.pickLists.statuses]);
+      }
+      expect(toasts()).toEqual([]);
+    });
+
+    it("counts no job at a stage that was lost while another one was added in its place", async () => {
+      const { db, slow, lists } = await show();
+      const put = async (group: string) => { type("Group screening", group); await act(slow.release); };
+      await put("lost");
+      type("New entry", "Phone call");
+      choose("After Applied");
+      press("Add");
+      await act(slow.release);
+      await put("open");
+      expect((await lists()).statuses.slice(2, 5).map((s) => [s.id, s.group, s.stageRank])).toEqual([["applied", "open", 3], ["phone-call", "open", 3.5], ["screening", "open", 4]]);
+      for (const id of ["app_1", "app_2", "app_3"]) {
+        const job = buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "phone-call" }, id, NOW);
+        await act(() => db.doc(`applications/${id}`).set(job as unknown as Record<string, unknown>));
+      }
+      await go("#/");
+      const counts = [...screen.getByRole("region", { name: "Funnel" }).querySelectorAll(".funnel-count")].map((count) => count.textContent?.split(" ·")[0]);
+      expect(counts.slice(2, 5)).toEqual(["Applied: 3 reached", "Phone call: 3 reached", "Screening: 0 reached"]);
+    });
+
+    it("offers a stage no way back to open once a job is at it as a won one, where that job would no longer count as applied to", async () => {
+      const { db, slow, status } = await show();
+      const options = (id: string) => [...screen.getByLabelText<HTMLSelectElement>(`Group ${id}`).options].map((o) => o.value);
+      for (const id of ["preparing", "screening"]) for (const group of ["lost", "won"]) { type(`Group ${id}`, group); await act(slow.release); }
+      expect(["preparing", "screening"].map(options)).toEqual(Array(2).fill(["open", "won", "lost"]));
+      const job = (id: string, statusId: string) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId }, id, NOW) as unknown as Record<string, unknown>;
+      type("Color saved", "amber"); // a save that is still on its way
+      type("Group preparing", "open");
+      await act(() => db.doc("applications/app_1").set(job("app_1", "preparing")));
+      await act(() => db.doc("applications/app_2").set(job("app_2", "screening")));
+      for (let n = 0; n < 2; n++) await act(slow.release);
+      expect(toasts()).toEqual(['"Preparing" was not changed: a job is or was at this stage.']);
+      expect(["preparing", "screening"].map(options)).toEqual([["won"], ["open", "won"]]);
+      expect([(await status("preparing"))?.group, (await status("screening"))?.group]).toEqual(["won", "won"]);
+    });
+
+    it("brings Applied back from lost with its own rank in a tracker without jobs", async () => {
+      const { slow, settings, lists } = await show();
+      type("Group applied", "lost");
+      await act(slow.release);
+      expect([box("Group applied").value, box("Rank applied").value]).toEqual(["lost", "3"]);
+      type("Group applied", "open");
+      await act(slow.release);
+      expect((await lists()).statuses).toEqual(settings.pickLists.statuses);
+    });
+
+    describe("a lost Applied", () => {
+      const moves = [["saved", "applied", "03"], ["applied", "screening", "08"]].map(([from, to, day]) => ({ at: `2026-09-${day}T15:00:00.000Z`, type: "status" as const, from, to }));
+      const jobs: [string, object, object][] = [
+        ["at Saved with an applied date", { statusId: "saved", appliedAt: "2026-12-20" }, { day: "2026-12-20", about: false }],
+        ["at Applied", { statusId: "applied" }, { day: "2026-09-10", about: true }],
+        ["at Screening whose activity names Applied", { statusId: "screening", activity: moves }, { day: "2026-09-03", about: false }],
+      ];
+      const options = (id: string) => [...screen.getByLabelText<HTMLSelectElement>(`Group ${id}`).options].map((o) => o.value);
+      /** With that job, and another one at a second lost stage. */
+      async function lost(extra: object) {
+        const page = await show();
+        const job = (id: string, its: object) => buildApplication({ companyId: "co_1", title: id, countryId: "CA", channelId: "linkedin", statusId: "saved", ...its }, id, NOW);
+        const one = job("app_1", extra);
+        for (const each of [one, job("app_2", { statusId: "preparing" })]) await act(() => page.db.doc(`applications/${each.id}`).set(each as unknown as Record<string, unknown>));
+        const statuses = page.settings.pickLists.statuses.map((s) => (["applied", "preparing"].includes(s.id) ? { ...s, group: "lost" as const } : s));
+        await act(() => page.write({ ...page.settings, pickLists: { ...page.settings.pickLists, statuses } }));
+        const after = async () => {
+          const groups = await Promise.all(["applied", "preparing"].map(page.status));
+          await go("#/");
+          const counts = [...screen.getByRole("region", { name: "Funnel" }).querySelectorAll(".funnel-count")].map((count) => count.textContent?.split(" ·")[0]);
+          return [groups.map((s) => [s?.group, s?.stageRank]), appliedOn(one, await page.stored()), counts.filter((count) => /^(Applied|Preparing)/.test(count ?? "")), toasts()];
+        };
+        return { ...page, after };
+      }
+      const back = (day: object) => [[["open", 3], ["lost", 2]], day, ["Applied: 1 reached"], []];
+
+      it.each(jobs)("can be set back to open with a job %s, which then counts as applied to", async (_, extra, day) => {
+        const { slow, after } = await lost(extra);
+        expect(["applied", "preparing"].map(options)).toEqual([["open", "lost"], ["lost"]]);
+        type("Group applied", "open");
+        await act(slow.release);
+        expect(["applied", "preparing"].map(options)).toEqual([["open", "won"], ["lost"]]);
+        expect(await after()).toEqual(back(day));
+      });
+
+      it.each(jobs)("is opened by a reset with a job %s, and no other lost stage in use is", async (_, extra, day) => {
+        const { slow, after } = await lost(extra);
+        await reset();
+        await act(slow.release);
+        expect(await after()).toEqual(back(day));
+      });
+
+      it("can be set back to open before all records have arrived", async () => {
+        const { slow, settings, write, status } = await show("prep");
+        const statuses = settings.pickLists.statuses.map((s) => (["applied", "preparing"].includes(s.id) ? { ...s, group: "lost" as const } : s));
+        await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+        expect(["applied", "preparing"].map(options)).toEqual([["open", "lost"], ["lost"]]);
+        type("Group applied", "open");
+        await act(slow.release);
+        expect([toasts(), (await status("applied"))?.group]).toEqual([[], "open"]);
+      });
+    });
+
+    it.each<[string, () => void, more?: string]>([
+      ["Color ghosted", () => type("Color ghosted", "blue")],
+      ["Group ghosted", () => type("Group ghosted", "open")],
+      // Its box has gone with the entry, so the message has the number too.
+      ["Rank ghosted", () => { type("Rank ghosted", "5"); fireEvent.blur(box("Rank ghosted")); }, ' What you typed in "Rank ghosted": "5".CopyDismiss'],
+      ["Archive ghosted", () => fireEvent.click(box("Archive ghosted"))],
+    ])("says which field was not saved when its entry has been removed meanwhile: %s", async (name, change, more = "") => {
+      const { slow, status } = await show();
+      fireEvent.click(screen.getByLabelText("Delete ghosted"));
+      change();
+      await act(slow.release);
+      await act(slow.release);
+      expect(toasts()).toEqual([`${name} was not saved: its entry has been removed from the list.${more}`]);
+      expect(await status("ghosted")).toBeUndefined();
+    });
+
+    describe("whether an entry is in use", () => {
+      const job = (extra: object = {}) => buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId: "applied", ...extra }, "app_1", NOW) as unknown as Record<string, unknown>;
+      const deleting = () => screen.getAllByText<HTMLButtonElement>("Delete", { selector: "button" });
+      const group = (id: string) => { const its = screen.getByLabelText<HTMLSelectElement>(`Group ${id}`); return [[...its.options].map((o) => o.value), its.title]; };
+      const NOT_YET = "Not all records have arrived yet.";
+
+      it.each<CollectionName>(["applications", "prep"])("is not known before the storage itself has answered for every list, here %s", async (late) => {
+        const { db, arrive } = await show(late);
+        await act(() => db.doc("interviews/iv_1").set({ id: "iv_1", roundTypeId: "final" }));
+        const lists = ["channels", "roundTypes", "statuses"];
+        const look = (list: string) => { type("List", list); return deleting().map((b) => [b.disabled, b.title]); };
+        for (const list of lists) expect(new Set(look(list).map(String))).toEqual(new Set([`true,${NOT_YET}`]));
+        expect(["preparing", "accepted", "ghosted"].map(group)).toEqual([[["open"], NOT_YET], [["open", "won"], NOT_YET], [["lost"], NOT_YET]]);
+        await arrive();
+        expect(lists.map((list) => look(list).filter(([off]) => off).length)).toEqual([0, 1, 1]); // Applied stays off
+        expect(["preparing", "ghosted"].map(group)).toEqual([[["open", "won", "lost"], ""], [["open", "won", "lost"], ""]]);
+      });
+
+      it("holds back nothing else before the records have arrived", async () => {
+        const { slow, status } = await show("applications");
+        type("Label ghosted", "Never answered");
+        fireEvent.blur(box("Label ghosted"));
+        type("Color ghosted", "amber");
+        fireEvent.click(box("Archive ghosted"));
+        type("Group screening", "won");
+        type("New entry", "Coffee chat");
+        choose("After Applied");
+        press("Add");
+        for (let n = 0; n < 5; n++) await act(slow.release);
+        expect(await status("ghosted")).toMatchObject({ label: "Never answered", color: "amber", archived: true, group: "lost" });
+        expect([(await status("screening"))?.group, (await status("coffee-chat"))?.stageRank]).toEqual(["won", 3.5]);
+        expect(toasts()).toEqual([]);
+      });
+
+      it.each<[string, PickListName, string, () => void, object, string]>([
+        ["deletes no stage", "statuses", "ghosted", () => fireEvent.click(box("Delete ghosted")), { statusId: "ghosted" }, '"Ghosted" was not deleted: a job is or was at this stage. Archive it instead.'],
+        ["takes no stage out of the lost ones", "statuses", "ghosted", () => type("Group ghosted", "open"), { statusId: "ghosted" }, '"Ghosted" was not changed: a job is or was at this stage.'],
+        ["sets no stage before Applied to won", "statuses", "preparing", () => type("Group preparing", "won"), { statusId: "preparing" }, '"Preparing" was not changed: a job is or was at this stage.'],
+        ["sets no stage to lost", "statuses", "preparing", () => type("Group preparing", "lost"), { statusId: "preparing" }, '"Preparing" was not changed: a job is or was at this stage.'],
+        ["does not set Applied to lost", "statuses", "applied", () => type("Group applied", "lost"), { statusId: "saved", appliedAt: "2026-12-20" }, '"Applied" was not changed: a job is or was at this stage, or has an applied date.'],
+        ["deletes no stage that the activity names", "statuses", "preparing", () => fireEvent.click(box("Delete preparing")), { activity: [{ at: NOW, type: "status", from: "preparing", to: "applied" }] }, '"Preparing" was not deleted: a job is or was at this stage. Archive it instead.'],
+        ["deletes no entry of another list", "channels", "referral", () => fireEvent.click(box("Delete referral")), { channelId: "referral" }, '"Referral" was not deleted: a record uses it now.'],
+      ])("is looked at again as the change is written, and %s that another window has begun to use", async (_, name, id, ask, use, says) => {
+        const { db, slow, settings, lists } = await show();
+        type("List", name);
+        type(name === "channels" ? "Color linkedin" : "Color saved", "amber"); // a save that is still on its way
+        ask();
+        await act(() => db.doc("applications/app_1").set(job(use)));
+        expect(toasts()).toEqual([]);
+        await act(slow.release);
+        await act(slow.release);
+        expect(toasts()).toEqual([says]);
+        expect(indicators()).toBe("");
+        const entry = (all: Settings["pickLists"]) => all[name].find((e) => e.id === id);
+        expect(entry(await lists())).toEqual(entry(settings.pickLists));
+        expect(box(`Delete ${id}`).disabled).toBe(true);
+      });
+
+      it("says nothing when an entry is deleted that another window has deleted already", async () => {
+        const { slow, settings, write, status } = await show();
+        type("Color saved", "amber"); // a save that is still on its way
+        fireEvent.click(box("Delete ghosted"));
+        const statuses = settings.pickLists.statuses.filter((s) => s.id !== "ghosted");
+        await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+        for (let n = 0; n < 2; n++) await act(slow.release);
+        expect([toasts(), await status("ghosted")]).toEqual([[], undefined]);
+      });
+
+      it.each([undefined, "", "  "])("names an entry by its id when its label is %j", async (label) => {
+        const { db, slow, settings, write, status } = await show();
+        const statuses = settings.pickLists.statuses.map(({ label: was, ...s }) => ({ ...s, ...(s.id !== "ghosted" ? { label: was } : label === undefined ? {} : { label }) }));
+        await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses: statuses as Settings["pickLists"]["statuses"] } }));
+        type("Color saved", "amber"); // a save that is still on its way
+        fireEvent.click(box("Delete ghosted"));
+        await act(() => db.doc("applications/app_1").set(job({ statusId: "ghosted" })));
+        for (let n = 0; n < 2; n++) await act(slow.release);
+        expect([toasts(), (await status("ghosted"))?.id]).toEqual([['"ghosted" was not deleted: a job is or was at this stage. Archive it instead.'], "ghosted"]);
+      });
+
+      it("lets a stage after Applied that another window has begun to use go from open to won", async () => {
+        const { db, slow, status } = await show();
+        type("Color saved", "amber");
+        type("Group screening", "won");
+        await act(() => db.doc("applications/app_1").set(job({ statusId: "screening" })));
+        await act(slow.release);
+        await act(slow.release);
+        expect([toasts(), (await status("screening"))?.group]).toEqual([[], "won"]);
+      });
+
+      it.each<[string, CollectionName | undefined, object[], string]>([
+        ["a job is at it", undefined, [job({ statusId: "screening" })], '"Screening" was not changed: a job is or was at this stage.'],
+        ["not all records have arrived", "prep", [], '"Screening" was not changed: not all records have arrived yet.'],
+      ])("goes by the group a stage has as the change is written, where another window has set it to lost and %s", async (_, late, jobs, says) => {
+        const { db, slow, settings, write, status } = await show(late);
+        type("Color saved", "amber"); // a save that is still on its way, and fails
+        type("Group screening", "won");
+        for (const one of jobs) await act(() => db.doc("applications/app_1").set(one as Record<string, unknown>));
+        const statuses = settings.pickLists.statuses.map((s) => (s.id === "screening" ? { ...s, group: "lost" as const } : s));
+        await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
+        await act(() => slow.release(false));
+        await act(slow.release);
+        expect([toasts().slice(1), (await status("screening"))?.group]).toEqual([[says], "lost"]);
+      });
+    });
+
+    it("looks for the entries in use once for what is stored, and not with each key", async () => {
+      const { db } = await show();
+      const job = (id: string, statusId: string) => act(() => db.doc(`applications/${id}`).set(buildApplication({ companyId: "co_1", title: "x", countryId: "CA", channelId: "linkedin", statusId }, id, NOW) as unknown as Record<string, unknown>));
+      const canDelete = (id: string) => !(screen.getByLabelText(`Delete ${id}`) as HTMLButtonElement).disabled;
+      await job("app_1", "saved");
+      expect([canDelete("saved"), canDelete("ghosted")]).toEqual([false, true]);
+      const looked = vi.mocked(referencedPickIds);
+      looked.mockClear();
+      for (const text of ["C", "Co", "Cof", "Coffee chat"]) type("New entry", text);
+      choose("After Applied");
+      type("Label saved", "Found");
+      expect(looked).not.toHaveBeenCalled();
+      await job("app_2", "ghosted");
+      expect([looked.mock.calls.length, canDelete("ghosted")]).toEqual([1, false]);
+      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
+      expect([looked.mock.calls.length, canDelete("linkedin"), canDelete("referral")]).toEqual([2, false, true]);
+    });
+
     it("says that a label was not saved when its entry has been removed elsewhere", async () => {
       const { slow, settings, write, status } = await show();
       type("Label ghosted", "Never answered");
       const statuses = settings.pickLists.statuses.filter((s) => s.id !== "ghosted");
       await act(() => write({ ...settings, pickLists: { ...settings.pickLists, statuses } }));
       await act(slow.release);
-      expect(toasts()).toEqual(['"Never answered" was not saved: its entry has been removed from the list.']);
-      expect(document.body.textContent).not.toContain("Saved");
+      // The box has gone with its entry, so the text is in the message, with Copy.
+      expect(toasts()).toEqual(['"Never answered" was not saved: its entry has been removed from the list.CopyDismiss']);
+      expect(indicators()).toBe("");
       expect(await status("ghosted")).toBeUndefined();
     });
 
@@ -654,54 +1403,5 @@ describe("SettingsPage", () => {
     expect(rename.value).toBe("Applied");
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
     expect(((await db.doc("settings/main").get()).data() as unknown as Settings).pickLists.statuses.find((x) => x.id === "saved")?.label).toBe("Saved");
-  });
-
-  describe("while the page shows only the old copy of the browser", () => {
-    const FAIR = { id: "job-fair", label: "Job fair" }, PATH = "settings/main";
-    async function late() {
-      const db = createFakeDb(), page = deafDb(db, [PATH]), settings = defaultSettings("America/Toronto", NOW);
-      page.copy(PATH, settings);
-      await db.doc(PATH).set({ ...settings, pickLists: { ...settings.pickLists, channels: [...settings.pickLists.channels, FAIR] } } as unknown as Record<string, unknown>);
-      window.location.hash = "#/settings";
-      render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(page.db) }} />);
-      await screen.findByRole("heading", { name: "Settings" });
-      return { page, stored: () => db._dump()[PATH] as unknown as Settings };
-    }
-
-    it("a change keeps an entry that another window has added, and says so when the settings cannot be read, with the text back in its box", async () => {
-      const { page, stored } = await late(), before = stored();
-      const box = screen.getByLabelText<HTMLInputElement>("Follow-up cadence (days)");
-      const leave = () => act(async () => { fireEvent.change(box, { target: { value: "9" } }); fireEvent.blur(box); });
-      page.fail("cache");
-      await leave();
-      expect(await screen.findByText("The settings could not be read just now, so nothing was changed. Try again.")).toBeTruthy();
-      expect([stored(), box.value]).toEqual([before, "9"]);
-      await leave();
-      await waitFor(() => expect([stored().followUpCadenceDays, stored().pickLists.channels.at(-1)]).toEqual([9, FAIR]));
-    });
-
-    it("so does a change of a list", async () => {
-      const { stored } = await late();
-      const box = screen.getByLabelText<HTMLInputElement>("Label saved");
-      await act(async () => { fireEvent.change(box, { target: { value: "Interested" } }); fireEvent.blur(box); });
-      await waitFor(() => expect([stored().pickLists.statuses.find(({ id }) => id === "saved")?.label, stored().pickLists.channels.at(-1)]).toEqual(["Interested", FAIR]));
-      expect(box.value).toBe("Interested");
-    });
-
-    it("a new or a changed label is refused when the storage holds it already, with the text back in its box", async () => {
-      const { stored } = await late(), before = stored(), told = 'An entry labelled "job FAIR" already exists in this list.';
-      const [entry, rename] = ["New entry", "Label referral"];
-      fireEvent.change(screen.getByLabelText("List"), { target: { value: "channels" } });
-      for (const label of [entry, rename]) {
-        await act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value: " job FAIR " } }); });
-        await act(async () => { if (label === entry) fireEvent.click(screen.getByRole("button", { name: "Add" })); else fireEvent.blur(screen.getByLabelText(label)); });
-        expect([label, stored(), screen.getByLabelText<HTMLInputElement>(label).value.trim()]).toEqual([label, before, "job FAIR"]);
-      }
-      expect(screen.getAllByText(told)).toHaveLength(2);
-      expect(screen.queryByText("Saved")).toBeNull();
-      // The label an entry has already is its own, also when it is only written another way.
-      await act(async () => { fireEvent.change(screen.getByLabelText(rename), { target: { value: "REFERRAL" } }); fireEvent.blur(screen.getByLabelText(rename)); });
-      await waitFor(() => expect(stored().pickLists.channels.find(({ id }) => id === "referral")?.label).toBe("REFERRAL"));
-    });
   });
 });

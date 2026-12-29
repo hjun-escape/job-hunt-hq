@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { funnel, funnelBy, openStages, type FunnelGrouping, type FunnelStage } from "../../domain/funnel";
 import { HIDDEN } from "../../domain/hidden";
+import { nameOf } from "../../domain/stage";
 import type { Application, AssetDoc, Settings } from "../../domain/types";
 
 type Grouping = "all" | FunnelGrouping;
@@ -30,7 +31,7 @@ export function FunnelChart({ apps, settings, assets, canEdit }: { apps: Applica
   const stages = openStages(settings);
   const groupLabel = (key: string) => grouping === "channel"
     ? (settings.pickLists.channels.find((c) => c.id === key)?.label ?? key)
-    : (key ? (assets[key]?.name ?? (canEdit ? "Deleted resume" : HIDDEN)) : "No resume linked");
+    : (key ? (assets[key] ? nameOf(assets[key]) : canEdit ? "Deleted resume" : HIDDEN) : "No resume linked");
   return (
     <section className="section" aria-labelledby="funnel-title">
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -43,8 +44,8 @@ export function FunnelChart({ apps, settings, assets, canEdit }: { apps: Applica
       </div>
       <p className="muted">How many applications reached each stage (lost ones still count for the stages they reached) and the conversion from the previous stage.</p>
       {apps.length === 0 ? <p className="muted">No applications yet.</p>
-        : grouping === "all" ? <Bars stages={funnel(apps, stages)} />
-        : [...funnelBy(apps, stages, grouping)].sort((a, b) => groupLabel(a[0]).localeCompare(groupLabel(b[0]))).map(([key, rows]) => (
+        : grouping === "all" ? <Bars stages={funnel(apps, stages, settings)} />
+        : [...funnelBy(apps, stages, grouping, settings)].sort((a, b) => groupLabel(a[0]).localeCompare(groupLabel(b[0]))).map(([key, rows]) => (
           <div key={key || "none"} className="funnel-group">
             <h3>{groupLabel(key)}</h3>
             <Bars stages={rows} />

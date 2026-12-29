@@ -2,8 +2,11 @@ import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
 import { allTags, emptyFilter, filterApplications, type AppFilter, type SponsorshipFilter } from "../../domain/applicationFilters";
-import { daysUntil, formatDay, formatForHome, isPastDate, rawAt, rawDate, urgency, type Urgency } from "../../domain/dates";
+import { dayOf, daysToDeadline, formatDay, formatForHome, isPastDate, rawAt, rawDate, sortDate, urgency, type Urgency } from "../../domain/dates";
+import { slotOf } from "../../domain/interviews";
+import { boardOrder } from "../../domain/kanban";
 import { priorityScore } from "../../domain/scoring";
+import { companyName, textOf, titleOf } from "../../domain/stage";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
@@ -41,11 +44,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     () => filterApplications(Object.values(state.applications), filter, { companies: state.companies, settings }),
     [state.applications, state.companies, settings, filter],
   );
+  const stageOrder = useMemo(() => new Map(boardOrder(settings).map((s, place) => [s.id, place])), [settings]);
   const tags = useMemo(() => allTags(Object.values(state.applications)), [state.applications]);
 
   const columns: Column<Application>[] = [
-    { key: "company", header: "Company", render: (a) => <strong>{state.companies[a.companyId]?.name ?? "?"}</strong>, sortValue: (a) => state.companies[a.companyId]?.name ?? null },
-    { key: "title", header: "Role", render: (a) => <>{a.title}{a.reqId ? <span className="muted"> · {a.reqId}</span> : null}</>, sortValue: (a) => a.title },
+    { key: "company", header: "Company", render: (a) => <strong>{companyName(state.companies, a.companyId)}</strong>, sortValue: (a) => textOf(state.companies[a.companyId]?.name) },
+    { key: "title", header: "Role", render: (a) => <>{titleOf(a)}{a.reqId ? <span className="muted"> · {a.reqId}</span> : null}</>, sortValue: (a) => textOf(a.title) },
     {
       key: "where", header: "Where",
       render: (a) => (
@@ -57,7 +61,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
       ),
       sortValue: (a) => `${a.countryId} ${a.city ?? ""}`,
     },
-    { key: "status", header: "Status", render: (a) => <PickChip list={pl.statuses} id={a.statusId} />, sortValue: (a) => pl.statuses.find((s) => s.id === a.statusId)?.stageRank ?? null },
+    { key: "status", header: "Status", render: (a) => <PickChip list={pl.statuses} id={a.statusId} />, sortValue: (a) => stageOrder.get(a.statusId) },
     {
       key: "score", header: "Tier / score",
       render: (a) => <>{a.tier ?? <span className="muted">—</span>} <span className="muted">{priorityScore(a, settings.priorityWeights) ?? ""}</span></>,
@@ -68,20 +72,21 @@ export function ApplicationsPage({ parts, query }: PageProps) {
       render: (a) => {
         const f = a.deadline ? formatForHome(a.deadline, tz) : null;
         if (!a.deadline || !f?.home) return <span className="muted">—</span>;
-        const u = urgency(daysUntil(a.deadline.at, tz));
+        const u = urgency(daysToDeadline(a.deadline, tz));
         return <Chip color={URGENCY_COLOR[u]} title={f.source ?? undefined}>{f.home}</Chip>;
       },
-      sortValue: (a) => rawAt(a.deadline),
+      // `slotOf` reads a deadline as it does a round. What is stored as bare text has none, and sorts by that text, as it shows it.
+      sortValue: (a) => sortDate(slotOf(a.deadline, tz).at) || rawAt(a.deadline),
     },
     {
       key: "next", header: "Next action",
       render: (a) => a.nextAction ? (
         <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {rawDate(a.nextActionDue)}</span> : null}</>
       ) : <span className="muted">—</span>,
-      sortValue: (a) => a.nextActionDue ?? null,
+      sortValue: (a) => sortDate(a.nextActionDue),
     },
     { key: "channel", header: "Channel", render: (a) => <PickChip list={pl.channels} id={a.channelId} />, sortValue: (a) => a.channelId },
-    { key: "updated", header: "Updated", render: (a) => formatDay(a.updatedAt, tz), sortValue: (a) => a.updatedAt },
+    { key: "updated", header: "Updated", render: (a) => dayOf(a.updatedAt, tz) ?? formatDay(a.updatedAt), sortValue: (a) => sortDate(a.updatedAt) },
   ];
   const shownColumns = columns.filter((c) => visible.includes(c.key));
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { rawDate, todayIso } from "../../domain/dates";
-import { allPatterns, logAttempt } from "../../domain/prep";
+import { allPatterns, attemptsOf, logAttempt } from "../../domain/prep";
+import { tagsOf } from "../../domain/stage";
 import type { PrepItem, Rating } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
@@ -25,6 +26,8 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   type PrepPatch = Partial<PrepItem> | ((current: PrepItem) => Partial<PrepItem>);
   const patch = (p: PrepPatch) => run(() => (typeof p === "function" ? repo.modify("prep", id, p) : repo.update("prep", id, p)));
+  // One more than what is stored by then, whatever the page still shows.
+  const attempt = () => run(() => repo.modify("prep", id, (cur) => logAttempt(cur, todayIso(settings.homeTz)), { replace: ["attempts", "lastAttemptedAt"] }));
   const remove = async () => {
     const ok = await confirm({ title: `Delete "${item.title}"?`, message: "Its notes are removed. This cannot be undone.", confirmLabel: "Delete" });
     if (ok && (await erase(() => repo.remove("prep", id)))) onClose();
@@ -33,20 +36,20 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
     <Drawer open title={item.title} onClose={onClose}
       footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" onClick={() => void remove()} disabled={ro}>Delete prep item</button></>}>
       <div className="grid-2">
-        <SelectField label="Kind" value={item.kindId} options={settings.pickLists.prepKinds} onChange={(v) => { if (v) void patch({ kindId: v }); }} allowEmpty={false} disabled={ro} />
+        <SelectField label="Kind" value={item.kindId} options={settings.pickLists.prepKinds} onChange={(v) => (v ? patch({ kindId: v }) : false)} allowEmpty={false} disabled={ro} />
         <TextField label="Title" value={item.title} onCommit={(v) => (v.trim() ? patch({ title: v.trim() }) : false)} disabled={ro} />
         <UrlField label="Source URL" value={item.sourceUrl ?? ""} onCommit={(v) => patch({ sourceUrl: opt(v) })} placeholder="https://leetcode.com/problems/…" disabled={ro} />
-        <SelectField label="Difficulty" value={item.difficulty ?? ""} options={DIFFICULTIES} onChange={(v) => void patch({ difficulty: (v || null) as PrepItem["difficulty"] })} disabled={ro} />
+        <SelectField label="Difficulty" value={item.difficulty ?? ""} options={DIFFICULTIES} onChange={(v) => patch({ difficulty: (v || null) as PrepItem["difficulty"] })} disabled={ro} />
       </div>
-      <TagInput label="Patterns" value={item.patterns} onChange={(fn) => patch((cur) => ({ patterns: fn(cur.patterns) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
-      <TagInput label="Company tags" value={item.companyTags} onChange={(fn) => patch((cur) => ({ companyTags: fn(cur.companyTags) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
+      <TagInput label="Patterns" value={tagsOf(item.patterns)} onChange={(fn) => patch((cur) => ({ patterns: fn(tagsOf(cur.patterns)) }))} suggestions={allPatterns(Object.values(state.prep))} placeholder="two pointers, BFS, consistent hashing…" disabled={ro} />
+      <TagInput label="Company tags" value={tagsOf(item.companyTags)} onChange={(fn) => patch((cur) => ({ companyTags: fn(tagsOf(cur.companyTags)) }))} suggestions={Object.values(state.companies).map((c) => c.name)} disabled={ro} />
       <div className="row" style={{ alignItems: "end" }}>
-        <RatingField label="Confidence" value={item.confidence} onChange={(v) => void patch({ confidence: v as Rating | null })} disabled={ro} />
+        <RatingField label="Confidence" value={item.confidence} onChange={(v) => patch({ confidence: v as Rating | null })} disabled={ro} />
         <div className="field">
           <span className="field-label">Attempts</span>
-          <span>{item.attempts}{item.lastAttemptedAt ? <span className="muted"> · last {rawDate(item.lastAttemptedAt)}</span> : null}</span>
+          <span>{attemptsOf(item)}{item.lastAttemptedAt ? <span className="muted"> · last {rawDate(item.lastAttemptedAt)}</span> : null}</span>
         </div>
-        <button type="button" className="btn" disabled={ro} onClick={() => void patch(logAttempt(item, todayIso(settings.homeTz)))}>Log attempt</button>
+        <button type="button" className="btn" disabled={ro} onClick={() => void attempt()}>Log attempt</button>
       </div>
       <div className="row">
         <button type="button" className={preview ? "btn" : "btn primary"} aria-pressed={!preview} onClick={() => setPreview(false)}>Edit</button>

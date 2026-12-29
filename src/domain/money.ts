@@ -1,10 +1,28 @@
+import { numberIn } from "./status";
 import type { Comp, Settings } from "./types";
 
+/** Whether this names a currency: a code such as CAD, or a longer one such as USDT, which has rates too. */
+export const isCurrency = (code: unknown): code is string => typeof code === "string" && /^[A-Za-z]{3,}$/.test(code);
+
+const codeOf = (currency: unknown): string => (typeof currency === "string" ? currency.trim().toUpperCase() : "");
+
+/** What one of this currency is in the display currency: 1 for that one itself, else the rate from Settings. Nothing where there
+ * is none above 0. An import writes a currency in small letters or with blanks around it too. */
+export function rateOf(currency: unknown, { displayCurrency, fxRates }: Pick<Settings, "displayCurrency" | "fxRates">): number | undefined {
+  const code = codeOf(currency);
+  if (!code) return undefined;
+  if (code === codeOf(displayCurrency)) return 1;
+  // Of two that differ only in that, the one that is written just so comes first.
+  return Object.entries(fxRates).filter(([name]) => codeOf(name) === code)
+    .sort(([a], [b]) => Number(b === currency) - Number(a === currency))
+    .map(([, rate]) => numberIn(rate)).find((rate) => rate !== undefined && rate > 0);
+}
+
+/** An amount in the display currency. An import can have stored it as a text, which then counts as the number that its box shows. */
 export function normalizeAmount(amount: number, currency: string, settings: Pick<Settings, "displayCurrency" | "fxRates">): number | null {
-  if (currency === settings.displayCurrency) return amount;
-  const rate = settings.fxRates[currency];
-  if (!rate || rate <= 0) return null;
-  return Math.round(amount * rate);
+  const rate = rateOf(currency, settings), number = numberIn(amount);
+  if (number === undefined || rate === undefined) return null;
+  return rate === 1 ? number : Math.round(number * rate);
 }
 
 export function formatMoney(amount: number, currency: string): string {

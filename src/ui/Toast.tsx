@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "./copyText";
 
 export type ToastKind = "info" | "success" | "error";
@@ -16,21 +16,30 @@ export const ToastContext = createContext<ToastApi | null>(null);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const dismiss = (id: number) => setItems((list) => list.filter((t) => t.id !== id));
+  /** What takes the messages away again. There is nothing to take away, and no list, once the page has gone. */
+  const timers = useRef<ReturnType<typeof setTimeout>[] | null>([]);
+  useEffect(() => {
+    timers.current ??= [];
+    return () => { timers.current?.forEach(clearTimeout); timers.current = null; };
+  }, []);
   const api = useMemo<ToastApi>(() => ({
     show(message, kind = "info", text) {
       const id = Date.now() + Math.random();
       setItems((list) => [...list, { id, message, kind, text }]);
-      if (!text) setTimeout(() => dismiss(id), kind === "error" ? 8000 : 4000);
+      if (!text) timers.current?.push(setTimeout(() => dismiss(id), kind === "error" ? 8000 : 4000));
     },
     async copy(text) {
       if (await copyText(text)) api.show("Copied.", "success");
       else api.show("Could not copy.", "error");
     },
   }), []);
+  // In a narrow window they scroll. A new one comes in below the others, and has to be seen.
+  const list = useRef<HTMLDivElement>(null), newest = items.at(-1)?.id;
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [newest]);
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
+      <div ref={list} className="toasts" role="status" aria-live="polite">
         {items.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`}>
             <p>{t.message}</p>

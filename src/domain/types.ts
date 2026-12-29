@@ -100,6 +100,8 @@ export interface Application extends BaseDoc {
   sourceNote?: string;
   deadline?: Deadline;
   appliedAt?: ISODate;
+  /** Applied, but nobody knows when. Whoever writes an applied date clears it. */
+  appliedDayUnknown?: true;
   statusId: string;
   closedReasonId?: string;
   closedAt?: ISODateTime;
@@ -117,6 +119,8 @@ export interface Application extends BaseDoc {
   answerIds: string[];
   nextAction?: string;
   nextActionDue?: ISODate;
+  /** The next action is to wait for the employer. Missing means no. */
+  nextActionWaiting?: boolean;
   jobDescription?: string;
   tags: string[];
   notes: string;
@@ -141,7 +145,8 @@ export interface Company extends BaseDoc {
   hq?: string;
   cities: string[];
   techStack: string[];
-  sponsorship: Record<string, SponsorshipPolicy>;
+  /** By country. The note beside them is what an import wrote in place of all of them. The page offers none of its own. */
+  sponsorship: Record<string, SponsorshipPolicy> & { note?: string };
   interviewProcess: string;
   sources: LabeledLink[];
   notes: string;
@@ -158,8 +163,9 @@ export interface Contact extends BaseDoc {
   linkedin?: string;
   lastContactedAt?: ISODate;
   followUpEveryDays?: number;
-  referral?: { status: ReferralStatus; askedAt?: ISODate; submittedAt?: ISODate };
-  reference?: { consentAt?: ISODate; usedInApplicationIds: string[]; lastNotifiedAt?: ISODate };
+  /** The notes of these two are what an import wrote in their place. The page offers none of its own. */
+  referral?: { status: ReferralStatus; askedAt?: ISODate; submittedAt?: ISODate; note?: string };
+  reference?: { consentAt?: ISODate; usedInApplicationIds: string[]; lastNotifiedAt?: ISODate; note?: string };
   notes: string;
 }
 
@@ -243,6 +249,15 @@ export interface SelfId {
   ethnicity?: string;
   veteran?: string;
   disability?: string;
+  /** What an import wrote in place of the answers. */
+  note?: string;
+}
+/** The amounts are absent where nobody has said them. A currency that is "" is the usual one of the country. */
+export interface SalaryExpectation {
+  min?: number;
+  max?: number;
+  currency: string;
+  note?: string;
 }
 export interface Profile {
   name: string;
@@ -252,7 +267,9 @@ export interface Profile {
   links: LabeledLink[];
   education: { school: string; degree: string; field: string; start: string; end: string; gpa?: string; notes?: string }[];
   employment: { company: string; title: string; start: string; end?: string; location?: string; summary: string }[];
-  salaryExpectations: Record<string, { min?: number; max?: number; currency: string }>;
+  /** By country, like `workAuth`. In both, a text can stand under "note" beside the rows, see `noteBeside`: whoever goes through the
+   * countries leaves out what is no row. */
+  salaryExpectations: Record<string, SalaryExpectation>;
   noticePeriod?: string;
   earliestStart?: string;
   workAuth: Record<string, WorkAuth>;

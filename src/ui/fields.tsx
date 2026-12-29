@@ -1,7 +1,10 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { rawDate } from "../domain/dates";
+import { numberIn } from "../domain/status";
 import type { PickEntry, Rating } from "../domain/types";
-import { HALF_TYPED, lookAgain, readBox } from "./halfTyped";
+import { yesOrNo } from "../domain/whole";
+import { boxText, HALF_TYPED, lookAgain, readBox } from "./halfTyped";
+import { namingChoice, useChosen, useDropDown } from "./useChosen";
 import { boxDate, useDateDraft } from "./useDateDraft";
 import { NOT_SAVED, useDraft, type CommitOutcome } from "./useDraft";
 import { isEnter, lockedBox, useUnsentHere } from "./useUnsent";
@@ -21,11 +24,20 @@ export function Field({ label, children, hint, note, htmlFor, inTable }: { label
   );
 }
 
-/** Says what is stored when the box shows something else, which is then nothing. */
-const storedAs = (stored: string, shown: string) => (stored === shown ? undefined : `Stored as "${stored}", which this box cannot show.`);
+/** Whether a box shows nothing of what is stored, because it cannot. */
+const isUnshown = (stored: string, shown: string) => shown === "" && stored !== "";
+/** Says what is stored then. */
+const storedAs = (stored: string, shown: string) => (isUnshown(stored, shown) ? `Stored as "${stored}", which this box cannot show.` : undefined);
 
 /** What an empty box says about what to type. One that takes no change says nothing: it would look like its text. */
 const hintFor = (placeholder: string | undefined, disabled: boolean | undefined) => (disabled ? undefined : placeholder);
+
+/** What a box of one line shows of a text: a blank for each line break. A browser drops those, so the words would be joined,
+ * and also cuts the blanks around an address. */
+const oneLine = (text: string, type: string): string => {
+  const line = rawDate(text).replace(/\r\n?|\n/g, " ");
+  return type === "text" ? line : line.trim();
+};
 
 interface TextProps {
   label: string;
@@ -40,10 +52,14 @@ interface TextProps {
   /** See `Field`. */
   inTable?: boolean;
 }
-export function TextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled, inTable }: TextProps) {
+export const TextField = (props: TextProps) => useTextField(props)[1];
+
+/** What the box shows by now, and the field itself. */
+function useTextField({ label, draftName, value, onCommit, placeholder, type = "text", disabled, inTable }: TextProps): [shown: string, field: ReactNode] {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => (disabled ? false : onCommit(text)) });
-  return (
+  // The draft begins as what the box shows, so that nobody has changed it by leaving the box.
+  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: oneLine(value, type), save: (text) => (disabled ? false : onCommit(text)) });
+  return [draft, (
     <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined} inTable={inTable}>
       <input
         id={id}
@@ -59,24 +75,25 @@ export function TextField({ label, draftName, value, onCommit, placeholder, type
         }}
       />
     </Field>
-  );
+  )];
 }
 
 const SAFE_URL = /^https?:\/\//i;
-/** A url TextField plus an "Open <label>" link, shown only for http(s) values. */
+/** A url TextField plus an "Open <label>" link to the address in the box, shown only for an http(s) one. */
 export function UrlField(props: Omit<TextProps, "type">) {
-  const { label, value } = props;
-  const safe = SAFE_URL.test(value.trim());
+  const [shown, field] = useTextField({ ...props, type: "url" }), { label } = props;
   return (
     <div className="url-field">
-      <TextField {...props} type="url" />
-      {safe ? <a className="btn ghost url-open" href={value.trim()} target="_blank" rel="noreferrer" aria-label={`Open ${label}`}>Open</a> : null}
+      {field}
+      {SAFE_URL.test(shown) ? <a className="btn ghost url-open" href={shown} target="_blank" rel="noreferrer" aria-label={`Open ${label}`}>Open</a> : null}
     </div>
   );
 }
 
 interface TextAreaProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: string;
   onCommit: (value: string) => CommitOutcome;
   rows?: number;
@@ -84,9 +101,9 @@ interface TextAreaProps {
   /** As for `TextField`. */
   disabled?: boolean;
 }
-export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
+export function TextArea({ label, draftName, value, onCommit, rows = 4, placeholder, disabled }: TextAreaProps) {
   const id = useId();
-  const { draft, unsaved, edit, finish } = useDraft({ label, stored: value, save: (text) => (disabled ? false : onCommit(text)) });
+  const { draft, unsaved, edit, finish } = useDraft({ label, draftName, stored: value, save: (text) => (disabled ? false : onCommit(text)) });
   return (
     <Field label={label} htmlFor={id} note={unsaved ? NOT_SAVED : undefined}>
       <textarea
@@ -104,6 +121,8 @@ export function TextArea({ label, value, onCommit, rows = 4, placeholder, disabl
 
 interface NumberProps {
   label: string;
+  /** See `useDraft`. */
+  draftName?: string;
   value: number | null;
   onCommit: (value: number | null) => CommitOutcome;
   min?: number;
@@ -115,21 +134,24 @@ interface NumberProps {
 }
 /** NaN for a half-typed number. */
 const toNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
-/** `text` if a number box can show it, else "". An import can have stored "30 days" there. As for a date, the
- * field then takes "" for stored, so that an empty box is no change and only a new number is one. */
-const boxNumber = (text: string): string => (/^-?(\d+|\d*\.\d+)(e[-+]?\d+)?$/i.test(text) && Number.isFinite(Number(text)) ? text : "");
-export function NumberField({ label, value, onCommit, min, max, step, disabled, inTable }: NumberProps) {
+/** The number in `text` as a number box can show it: without blanks, a plus before it or a point at its end. "" for a text that is
+ * no number: an import can have stored "30 days" there. As for a date, the field then takes "" for stored, so that an empty box is
+ * no change and only a new number is one. */
+const boxNumber = (text: string): string => (numberIn(text) === undefined ? "" : text.trim().replace(/^\+/, "").replace(/\.(?=e|$)/i, ""));
+export function NumberField({ label, draftName, value, onCommit, min, max, step, disabled, inTable }: NumberProps) {
   const id = useId();
   const box = useRef<HTMLInputElement>(null);
   const stored = rawDate(value);
   const shown = boxNumber(stored);
   const { draft, unsaved, edit, finish } = useDraft({
     label,
+    draftName,
     stored: shown,
     onScreen: (last) => lookAgain(box.current, last),
+    asText: boxText,
     same: (a, b) => Object.is(toNumber(a), toNumber(b)),
     // An empty box is no reason to remove what it cannot show, also when that was stored only just now.
-    isUnfinished: (text) => Number.isNaN(toNumber(text)) || (text === "" && stored !== shown),
+    isUnfinished: (text) => Number.isNaN(toNumber(text)) || (text === "" && isUnshown(stored, shown)),
     save: (text) => onCommit(toNumber(text)),
   });
   return (
@@ -141,26 +163,54 @@ export function NumberField({ label, value, onCommit, min, max, step, disabled, 
   );
 }
 
+/** What a select offers: the entries that are not archived, and always the stored one. An id that no list has stands there
+ * as itself, and where nothing is stored there is an empty entry: a browser would show the first of the list for either.
+ * `empty` is the name of the entry for none, where none can be chosen. `chosen`: what is chosen and not saved yet. The stored one
+ * stands there until then, so that somebody can go back to it. */
+export function offered<T extends { id: string; label: string; archived?: boolean }>(options: T[], stored: unknown, empty?: string, chosen: unknown = stored): (T | { id: string; label: string })[] {
+  const ids = [...new Set([rawDate(stored), rawDate(chosen)])];
+  return [
+    ...(empty !== undefined || ids.includes("") ? [{ id: "", label: empty ?? "—" }] : []),
+    ...ids.filter((id) => id && !options.some((o) => o.id === id)).map((id) => ({ id, label: id })),
+    ...options.filter((o) => !o.archived || ids.includes(o.id)),
+  ];
+}
+/** The same as the entries of a select, whose value is then `rawDate` of what is stored. */
+export const offeredOptions = (...of: Parameters<typeof offered>) => offered(...of).map((o) => <option key={o.id} value={o.id}>{o.label}</option>);
+
+interface DropDownProps extends Omit<ComponentProps<"select">, "children" | keyof ReturnType<typeof useDropDown>> {
+  /** What is stored, whatever that is. */
+  value: unknown;
+  options: { id: string; label: string; archived?: boolean }[];
+  /** See `offered`. */
+  empty?: string;
+  /** What the message about a choice that was not saved calls it. Needed only where there is no `aria-label`. */
+  called?: string;
+  /** As for `SelectField`. */
+  onChange: (id: string) => CommitOutcome;
+}
+/** The drop-down of a field that is stored, see `useDropDown`. */
+export function DropDown({ value, options, empty, called, onChange, ...rest }: DropDownProps) {
+  const name = called ?? rest["aria-label"];
+  const box = useDropDown(rawDate(value), (id) => (name ? namingChoice(name, () => onChange(id)) : onChange(id)));
+  return <select {...rest} {...box}>{offeredOptions(options, value, empty, box.value)}</select>;
+}
+
 interface SelectProps {
   label: string;
   value: string;
   options: PickEntry[];
-  onChange: (value: string) => void;
+  /** Return the save's promise, so that the choice shows at once and not only when it is stored. */
+  onChange: (value: string) => CommitOutcome;
   allowEmpty?: boolean;
   emptyLabel?: string;
   disabled?: boolean;
 }
 export function SelectField({ label, value, options, onChange, allowEmpty = true, emptyLabel = "—", disabled }: SelectProps) {
   const id = useId();
-  const visible = options.filter((o) => !o.archived || o.id === value);
   return (
     <Field label={label} htmlFor={id}>
-      <select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        {allowEmpty ? <option value="">{emptyLabel}</option> : null}
-        {visible.map((o) => (
-          <option key={o.id} value={o.id}>{o.label}</option>
-        ))}
-      </select>
+      <DropDown id={id} called={label} value={value} options={options} empty={allowEmpty ? emptyLabel : undefined} disabled={disabled} onChange={onChange} />
     </Field>
   );
 }
@@ -171,14 +221,16 @@ interface DateProps {
   draftName?: string;
   value: string;
   onCommit: (value: string) => CommitOutcome;
+  /** Said under the box, unless there is something to say about what is typed or stored in it. */
+  note?: string;
   disabled?: boolean;
 }
-export function DateField({ label, draftName, value, onCommit, disabled }: DateProps) {
+export function DateField({ label, draftName, value, onCommit, note, disabled }: DateProps) {
   const id = useId();
   const [stored, shown] = [rawDate(value), boxDate(rawDate(value), false)];
   const { dateBox, hint } = useDateDraft({ label, draftName, stored: { date: shown }, save: ({ date }) => onCommit(date) });
   return (
-    <Field label={label} htmlFor={id} note={hint ?? storedAs(stored, shown)}>
+    <Field label={label} htmlFor={id} note={hint ?? storedAs(stored, shown) ?? note}>
       <input id={id} disabled={disabled} {...dateBox(false)} />
     </Field>
   );
@@ -187,10 +239,13 @@ export function DateField({ label, draftName, value, onCommit, disabled }: DateP
 interface RatingProps {
   label: string;
   value: Rating | null;
-  onChange: (value: Rating | null) => void;
+  /** Return the save's promise, so that a message about a rating that was not saved can name it. */
+  onChange: (value: Rating | null) => CommitOutcome;
   disabled?: boolean;
 }
 export function RatingField({ label, value, onChange, disabled }: RatingProps) {
+  // It shows what is stored, and a press only once that is saved. Of several quick ones, the last has the name in its message.
+  const { choose } = useChosen(value);
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -199,7 +254,7 @@ export function RatingField({ label, value, onChange, disabled }: RatingProps) {
           <button key={n} type="button" aria-label={`${label} ${n}`} aria-pressed={value === n}
             className={value != null && n <= value ? "rating-dot on" : "rating-dot"}
             disabled={disabled}
-            onClick={() => onChange(value === n ? null : n)}>
+            onClick={() => { const next = value === n ? null : n; choose(next, namingChoice(label, () => onChange(next))); }}>
             {n}
           </button>
         ))}
@@ -264,21 +319,21 @@ export function TagInput({ label, value, onChange, placeholder = "Add and press 
 interface TriProps {
   label: string;
   value: boolean | null;
-  onChange: (value: boolean | null) => void;
+  /** As for `SelectField`. */
+  onChange: (value: boolean | null) => CommitOutcome;
   yesLabel?: string;
   noLabel?: string;
   disabled?: boolean;
 }
 export function TriStateField({ label, value, onChange, yesLabel = "Yes", noLabel = "No", disabled }: TriProps) {
   const id = useId();
-  const current = value === null ? "unknown" : value ? "yes" : "no";
+  // A word that is neither a yes nor a no stays in a whole record, so one can stand there.
+  const answer = yesOrNo(value) as TriProps["value"];
+  const current = answer == null ? "unknown" : answer === true ? "yes" : answer === false ? "no" : answer;
+  const answers = [{ id: "unknown", label: "Unknown" }, { id: "yes", label: yesLabel }, { id: "no", label: noLabel }];
   return (
     <Field label={label} htmlFor={id}>
-      <select id={id} value={current} disabled={disabled} onChange={(e) => onChange(e.target.value === "unknown" ? null : e.target.value === "yes")}>
-        <option value="unknown">Unknown</option>
-        <option value="yes">{yesLabel}</option>
-        <option value="no">{noLabel}</option>
-      </select>
+      <DropDown id={id} called={label} value={current} options={answers} disabled={disabled} onChange={(chosen) => onChange(chosen === "unknown" ? null : chosen === "yes")} />
     </Field>
   );
 }

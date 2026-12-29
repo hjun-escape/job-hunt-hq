@@ -1,24 +1,30 @@
 import { useState } from "react";
-import { usableZone } from "../../domain/dates";
 import { defaultSettings } from "../../domain/defaults";
 import { nowIso } from "../../domain/ids";
+import { isCurrency } from "../../domain/money";
+import { resetPickLists } from "../../domain/pickLists";
+import { numberIn } from "../../domain/status";
 import type { Settings } from "../../domain/types";
-import { useApp, useSettings } from "../../store/context";
+import { useApp, useAppState, useSettings } from "../../store/context";
 import { useConfirm } from "../../ui/Confirm";
 import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
+import { useToast } from "../../ui/Toast";
+import { namingChoice, useDropDown } from "../../ui/useChosen";
 import { useSaver } from "../../ui/useSaver";
 import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
 import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
-import { PickListEditor } from "./PickListEditor";
+import { allArrived, NOT_ARRIVED, PickListEditor } from "./PickListEditor";
 import { StorageMeter } from "./StorageMeter";
 
 export function SettingsPage() {
-  const { repo } = useApp();
+  const { repo, store } = useApp();
   const settings = useSettings();
+  const known = allArrived(useAppState());
   const { status, run, erase } = useSaver();
   const confirm = useConfirm();
+  const toast = useToast();
   const [fx, setFx, sendFx] = useUnsentHere("new exchange rate", { currency: "", rate: "" });
   const [fxError, setFxError] = useState<string | null>(null);
   const w = settings.priorityWeights;
@@ -26,12 +32,19 @@ export function SettingsPage() {
 
   type SettingsPatch = Partial<Settings> | ((current: Settings) => Partial<Settings>);
   const save = (p: SettingsPatch) => run(() => repo.modifySettings((cur) => (typeof p === "function" ? p(cur) : p)));
+  const homeTz = useDropDown(settings.homeTz, (chosen) => namingChoice("Home timezone", () => save({ homeTz: chosen })));
   const setWeight = (key: keyof Settings["priorityWeights"], v: number | null) => save((cur) => ({ priorityWeights: { ...cur.priorityWeights, [key]: v ?? 0 } }));
+  const setCurrency = (text: string) => {
+    const code = text.trim().toUpperCase() || "CAD";
+    if (isCurrency(code)) return save({ displayCurrency: code });
+    toast.show(`"${code}" is not a currency code, such as CAD.`, "error");
+    return false;
+  };
   const addFx = () => {
     const code = fx.currency.trim().toUpperCase();
-    const rate = Number(fx.rate);
-    if (!code || !(rate > 0)) {
-      setFxError("Enter a 3-letter currency code and a rate above 0.");
+    const rate = numberIn(fx.rate);
+    if (!isCurrency(code) || rate === undefined || rate <= 0) {
+      setFxError("Enter a currency code such as USD and a rate above 0.");
       return;
     }
     setFxError(null);
@@ -44,8 +57,12 @@ export function SettingsPage() {
       return { fxRates: next };
     });
   const reset = async () => {
-    const ok = await confirm({ title: "Reset settings?", message: "Pick lists, weights, rates and cadence return to defaults. Your records are untouched.", confirmLabel: "Reset", typed: "RESET" });
-    if (ok) void erase(() => repo.saveSettings(defaultSettings(settings.homeTz, nowIso())));
+    const ok = await confirm({ title: "Reset settings?", message: "Pick lists, weights, rates and cadence return to defaults. Entries of your own that a record uses stay in their lists. Your records are untouched.", confirmLabel: "Reset", typed: "RESET" });
+    if (ok) void erase(() => repo.modifySettings((cur) => {
+      // What an import left beside the settings goes too. Which entries are in use is looked at now, as it is written.
+      const nothing = Object.fromEntries(Object.keys(cur).map((name) => [name, undefined]));
+      return { ...nothing, ...defaultSettings(cur.homeTz, nowIso()), pickLists: resetPickLists(cur.pickLists, store.getState()) };
+    }, { replace: true }));
   };
 
   return (
@@ -59,9 +76,9 @@ export function SettingsPage() {
         <h2>General</h2>
         <div className="grid-2">
           <Field label="Home timezone" htmlFor="home-tz">
-            <ZoneSelect id="home-tz" value={usableZone(settings.homeTz)} disabled={ro} onChange={(e) => void save({ homeTz: e.target.value })} />
+            <ZoneSelect id="home-tz" stored={settings.homeTz} disabled={ro} {...homeTz} />
           </Field>
-          <TextField label="Display currency" value={settings.displayCurrency} onCommit={(v) => save({ displayCurrency: v.trim().toUpperCase() || "CAD" })} disabled={ro} />
+          <TextField label="Display currency" value={settings.displayCurrency} onCommit={setCurrency} disabled={ro} />
           <NumberField label="Follow-up cadence (days)" value={settings.followUpCadenceDays} min={1} onCommit={(v) => save({ followUpCadenceDays: v ?? 7 })} disabled={ro} />
         </div>
         <h3>Priority weights</h3>
@@ -113,7 +130,7 @@ export function SettingsPage() {
 
       <div className="section">
         <h2>Reset</h2>
-        <button type="button" className="btn danger" onClick={() => void reset()} disabled={ro}>Reset settings to defaults</button>
+        <button type="button" className="btn danger" onClick={() => void reset()} disabled={!known || ro} title={ro || known ? undefined : NOT_ARRIVED}>Reset settings to defaults</button>
       </div>
     </section>
   );

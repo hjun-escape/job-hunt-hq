@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { navigate } from "../../app/router";
-import { formatSlot, roundsFor } from "../../domain/interviews";
+import { formatSlot, prepDone, roundsFor } from "../../domain/interviews";
 import type { Application, ColorToken, Interview } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
@@ -17,7 +17,7 @@ export function InterviewsTab({ app }: { app: Application }) {
   const pl = settings.pickLists;
   const openTypes = pl.roundTypes.filter((r) => !r.archived);
   const [type, setType] = useState(openTypes[0]?.id ?? "");
-  const rounds = roundsFor(app.id, Object.values(state.interviews));
+  const rounds = roundsFor(app.id, Object.values(state.interviews), settings.homeTz);
   const add = () => {
     if (!type) return;
     void run(async () => {
@@ -43,7 +43,7 @@ export function InterviewsTab({ app }: { app: Application }) {
                 <span className="row"><PickChip list={pl.roundTypes} id={iv.roundTypeId} /><span>{formatSlot(iv.scheduledAt, settings.homeTz)}</span></span>
                 <span className="row"><Chip color={OUTCOME_COLOR[iv.outcome]}>{iv.outcome}</Chip><a href={`#/interviews/${iv.id}`}>Open round</a></span>
               </div>
-              {iv.prepChecklist.length ? <p className="muted" style={{ margin: "4px 0 0" }}>Prep {iv.prepChecklist.filter((c) => c.done).length}/{iv.prepChecklist.length}</p> : null}
+              {prepDone(iv) ? <p className="muted" style={{ margin: "4px 0 0" }}>Prep {prepDone(iv)}</p> : null}
             </li>
           ))}
         </ul>

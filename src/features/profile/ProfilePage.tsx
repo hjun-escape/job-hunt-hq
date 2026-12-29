@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { COUNTRY_CURRENCY, profileSectionText, SELF_ID_FIELDS, type ProfileSection } from "../../domain/profile";
-import type { Profile } from "../../domain/types";
+import { noteBeside } from "../../domain/stage";
+import type { Profile, SalaryExpectation } from "../../domain/types";
 import { useApp, useProfile, useSettings } from "../../store/context";
 import { copyText } from "../../ui/copyText";
 import { DateField, NumberField, TextArea, TextField } from "../../ui/fields";
@@ -12,6 +13,13 @@ import { WorkAuthSection } from "./WorkAuthSection";
 
 type Education = Profile["education"][number];
 type Employment = Profile["employment"][number];
+
+/** The box of a note that an import wrote in place of a part. It is there once there is a note, and stays when that is emptied. */
+function NoteBox(props: ComponentProps<typeof TextArea>) {
+  const [noted, setNoted] = useState(false);
+  if (props.value && !noted) setNoted(true);
+  return noted ? <TextArea rows={2} {...props} /> : null;
+}
 
 export function ProfilePage() {
   const { repo } = useApp();
@@ -33,12 +41,16 @@ export function ProfilePage() {
     <span className="row"><button type="button" className="btn" onClick={() => void copySection(section)}>{label}</button>{copied === section ? <span className="muted">Copied</span> : null}</span>
   );
   const countries = settings.pickLists.countries;
-  const salary = (countryId: string) => profile.salaryExpectations[countryId] ?? { currency: COUNTRY_CURRENCY[countryId] ?? settings.displayCurrency };
-  const setSalary = (countryId: string, p: Partial<{ min?: number; max?: number; currency: string }>) =>
-    save((cur) => {
-      const existing = cur.salaryExpectations[countryId] ?? { currency: COUNTRY_CURRENCY[countryId] ?? settings.displayCurrency };
-      return { salaryExpectations: { ...cur.salaryExpectations, [countryId]: { ...existing, ...p } } };
-    });
+  /** Without a currency of its own, a country has its usual one, which is stored with the next change. */
+  const salaryIn = ({ salaryExpectations }: Profile, countryId: string): SalaryExpectation => {
+    const held = salaryExpectations[countryId];
+    return { ...held, currency: held?.currency || (COUNTRY_CURRENCY[countryId] ?? settings.displayCurrency) };
+  };
+  const salary = (countryId: string) => salaryIn(profile, countryId);
+  const setSalary = (countryId: string, p: Partial<SalaryExpectation>) =>
+    save((cur) => ({ salaryExpectations: { ...cur.salaryExpectations, [countryId]: { ...salaryIn(cur, countryId), ...p } } }));
+  /** The note beside the countries, where an import wrote a text in place of all of them. */
+  const setNoteBeside = (part: "salaryExpectations" | "workAuth", v: string) => save((cur) => ({ [part]: { ...cur[part], note: opt(v) } }));
 
   return (
     <section>
@@ -76,11 +88,13 @@ export function ProfilePage() {
 
       <div className="section">
         <h2>Salary expectations</h2>
+        <NoteBox label="Salary expectations note" value={noteBeside(profile.salaryExpectations)} onCommit={(v) => setNoteBeside("salaryExpectations", v)} disabled={ro} />
         {countries.map((c) => (
           <div key={c.id} className="grid-3">
-            <NumberField label={`${c.label} salary min`} value={salary(c.id).min ?? null} onCommit={(v) => setSalary(c.id, { min: v ?? undefined })} disabled={ro} />
-            <NumberField label={`${c.label} salary max`} value={salary(c.id).max ?? null} onCommit={(v) => setSalary(c.id, { max: v ?? undefined })} disabled={ro} />
-            <TextField label={`${c.label} salary currency`} value={salary(c.id).currency} onCommit={(v) => setSalary(c.id, { currency: v.trim().toUpperCase() || salary(c.id).currency })} disabled={ro} />
+            <NumberField label={`${c.label} salary min`} draftName={`${c.id} salary min`} value={salary(c.id).min ?? null} onCommit={(v) => setSalary(c.id, { min: v ?? undefined })} disabled={ro} />
+            <NumberField label={`${c.label} salary max`} draftName={`${c.id} salary max`} value={salary(c.id).max ?? null} onCommit={(v) => setSalary(c.id, { max: v ?? undefined })} disabled={ro} />
+            <TextField label={`${c.label} salary currency`} draftName={`${c.id} salary currency`} value={salary(c.id).currency} onCommit={(v) => setSalary(c.id, { currency: v.trim().toUpperCase() || salary(c.id).currency })} disabled={ro} />
+            <NoteBox label={`${c.label} salary note`} draftName={`${c.id} salary note`} value={salary(c.id).note ?? ""} onCommit={(v) => setSalary(c.id, { note: opt(v) })} disabled={ro} />
           </div>
         ))}
       </div>
@@ -94,11 +108,13 @@ export function ProfilePage() {
       </div>
 
       <h2>Work authorization</h2>
+      <NoteBox label="Work authorization note" value={noteBeside(profile.workAuth)} onCommit={(v) => setNoteBeside("workAuth", v)} disabled={ro} />
       {countries.map((c) => <WorkAuthSection key={c.id} countryId={c.id} countryLabel={c.label} save={save} />)}
 
       <div className="section">
         <div className="row" style={{ justifyContent: "space-between" }}><h2>Voluntary self-identification</h2><CopyButton section="selfId" label="Copy self-identification" /></div>
         <p className="muted">Your answers to the voluntary questions on application forms, worded the way you would pick them. Leave a field blank to answer it yourself each time.</p>
+        <NoteBox label="Self-identification note" value={profile.selfId?.note ?? ""} onCommit={(v) => save((cur) => ({ selfId: { ...cur.selfId, note: opt(v) } }))} disabled={ro} />
         <div className="grid-2">
           {SELF_ID_FIELDS.map((f) => (
             <TextField key={f.key} label={f.label} value={profile.selfId?.[f.key] ?? ""} onCommit={(v) => save((cur) => ({ selfId: { ...cur.selfId, [f.key]: opt(v) } }))} disabled={ro} />

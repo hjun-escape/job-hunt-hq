@@ -1,9 +1,9 @@
-import { formatForHome, makeDeadline, toLocalInputValue, usableZone } from "../../domain/dates";
+import { completeDeadline, formatForHome, makeDeadline, toLocalInputValue, usableZone } from "../../domain/dates";
 import type { Deadline } from "../../domain/types";
 import { Note } from "../../ui/fields";
 import { useDateDraft } from "../../ui/useDateDraft";
 import type { CommitOutcome } from "../../ui/useDraft";
-import { ZoneSelect } from "../../ui/ZoneSelect";
+import { inUsedZone, otherZone, zoneOf, ZoneSelect } from "../../ui/ZoneSelect";
 
 interface Props {
   value: Deadline | undefined;
@@ -13,14 +13,21 @@ interface Props {
 }
 
 /** Date or date-time input plus a source timezone; stores UTC with the zone (spec §4 Timezones). */
-export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
-  const zone = value ? usableZone(value.tz, homeTz) : "";
-  const storedDateOnly = value?.dateOnly ?? true;
-  const { draft, current, change, finish, clear, dateBox, hint } = useDateDraft({
+export function DeadlineField({ value: asStored, homeTz, onCommit, disabled }: Props) {
+  // An import can leave out the time. To the draft, that is the deadline which the tracker writes for that day.
+  const value = asStored && completeDeadline(asStored, homeTz);
+  const storedIn = (dateOnly: boolean) => (value ? toLocalInputValue(value.at, usableZone(value.tz, homeTz), dateOnly) : "");
+  // It can also leave out whether it is a day alone. A time in it then counts, as it does in the lists.
+  const storedDateOnly = value?.dateOnly ?? !storedIn(false);
+  const storedDate = storedIn(storedDateOnly);
+  /** No zone until there is a date or the person picks one: the field then follows the home zone. */
+  const storedTz = asStored ? zoneOf(asStored.tz, homeTz) : "";
+  const { draft, current, change, finish, clear, dateBox, dropDown, hint } = useDateDraft({
     label: "Deadline",
-    // No zone until there is a date or the person picks one: the field then follows the home zone.
-    stored: { date: value ? toLocalInputValue(value.at, zone, storedDateOnly) : "", tz: zone, dateOnly: storedDateOnly },
+    stored: { date: storedDate, tz: storedTz, dateOnly: storedDateOnly },
     sameRest: (a, b) => a.tz === b.tz && a.dateOnly === b.dateOnly,
+    otherZone: ({ tz }) => otherZone(tz, storedTz, homeTz),
+    tidy: (draft) => inUsedZone(draft, storedDate, homeTz),
     save: ({ date, tz, dateOnly }) => onCommit(date ? makeDeadline(date, usableZone(tz, homeTz), dateOnly) : undefined),
   });
   const setDateOnly = (dateOnly: boolean) => {
@@ -37,7 +44,7 @@ export function DeadlineField({ value, homeTz, onCommit, disabled }: Props) {
       <span className="field-label">Deadline</span>
       <div className="row zoned-row">
         <input aria-label={draft.dateOnly ? "Deadline date" : "Deadline date and time"} disabled={disabled} {...dateBox(!draft.dateOnly)} />
-        <ZoneSelect aria-label="Deadline timezone" value={usableZone(draft.tz, homeTz)} disabled={disabled} onChange={(e) => change({ tz: e.target.value })} />
+        <ZoneSelect aria-label="Deadline timezone" value={draft.tz} stored={storedTz} homeTz={homeTz} disabled={disabled} {...dropDown((tz) => ({ tz }))} />
         <label className="row">
           <input type="checkbox" checked={draft.dateOnly} disabled={disabled} onChange={(e) => setDateOnly(e.target.checked)} />
           Date only

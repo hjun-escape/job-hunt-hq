@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
-import { formatDay, rawDate } from "../../domain/dates";
-import { allPatterns, filterPrep, type PrepFilter } from "../../domain/prep";
+import { formatDay, rawDate, sortDate } from "../../domain/dates";
+import { allPatterns, attemptsOf, filterPrep, type PrepFilter } from "../../domain/prep";
+import { tagsOf } from "../../domain/stage";
 import type { PrepItem } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip, PickChip } from "../../ui/Chip";
@@ -30,12 +31,12 @@ export function PrepPage({ parts }: PageProps) {
   const columns: Column<PrepItem>[] = [
     { key: "title", header: "Title", render: (p) => <strong>{p.title}</strong>, sortValue: (p) => p.title },
     { key: "kind", header: "Kind", render: (p) => <PickChip list={pl.prepKinds} id={p.kindId} />, sortValue: (p) => p.kindId },
-    { key: "patterns", header: "Patterns", render: (p) => <span className="row">{p.patterns.map((x) => <Chip key={x}>{x}</Chip>)}</span> },
+    { key: "patterns", header: "Patterns", render: (p) => <span className="row">{tagsOf(p.patterns).map((x) => <Chip key={x}>{x}</Chip>)}</span> },
     { key: "difficulty", header: "Difficulty", render: (p) => p.difficulty ?? <span className="muted">—</span>, sortValue: (p) => p.difficulty ? { easy: 1, medium: 2, hard: 3 }[p.difficulty] : null },
     { key: "confidence", header: "Confidence", align: "right", render: (p) => (p.confidence == null ? <span className="muted">—</span> : `${p.confidence}/5`), sortValue: (p) => p.confidence },
-    { key: "attempts", header: "Attempts", align: "right", render: (p) => p.attempts, sortValue: (p) => p.attempts },
-    { key: "last", header: "Last attempted", render: (p) => rawDate(p.lastAttemptedAt) || <span className="muted">never</span>, sortValue: (p) => p.lastAttemptedAt ?? null },
-    { key: "updated", header: "Updated", render: (p) => formatDay(p.updatedAt), sortValue: (p) => p.updatedAt },
+    { key: "attempts", header: "Attempts", align: "right", render: attemptsOf, sortValue: attemptsOf },
+    { key: "last", header: "Last attempted", render: (p) => rawDate(p.lastAttemptedAt) || <span className="muted">never</span>, sortValue: (p) => sortDate(p.lastAttemptedAt) },
+    { key: "updated", header: "Updated", render: (p) => formatDay(p.updatedAt), sortValue: (p) => sortDate(p.updatedAt) },
   ];
   const create = () => {
     if (repo.readOnly || !newTitle.trim()) return;

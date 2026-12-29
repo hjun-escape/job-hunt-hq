@@ -45,8 +45,20 @@ function listOf(doc: object | null, name: string): unknown[] {
 }
 
 /** The documents this page sent to storage, each with the one it was to replace, newest first: the last one,
- * and those that a slow storage has not shown yet. */
+ * and those that the news of a slow storage has not shown yet. */
 let sent: object[] = [];
+
+/** The rows that are being removed here, and those that are missing by this page's own doing: it has removed them, or it has
+ * added them and that has not landed. News can show such a row for a moment still, also after its page was left and opened again. */
+export const removing = new Set<number>();
+export const ownGone = new Set<number>();
+
+/** The page goes away, and with it all that was on its way. */
+export function forgetRows(): void {
+  sent = [];
+  removing.clear();
+  ownGone.clear();
+}
 
 /** Says that `copy`, which goes to storage in place of `stored`, has the rows of `made`. */
 export function sendRows(stored: object | null, made: object, copy: object): void {
@@ -55,15 +67,17 @@ export function sendRows(stored: object | null, made: object, copy: object): voi
 }
 
 /** `adoptRows` for every list of a document that came from storage. Storage shows this page's own save
- * before it has landed, and takes it back when it fails. The rows of those lists are known. */
-export function adoptDocument(before: object | null, now: object): void {
+ * before it has landed, and takes it back when it fails. The rows of those lists are known. `from`: whether the document is news
+ * of the subscription, or the answer to a read before a change. */
+export function adoptDocument(before: object | null, now: object, from: "news" | "read" = "news"): void {
   for (const name of Object.keys(now)) {
     const rows = listOf(now, name);
     const known = [before, ...sent].map((doc) => listOf(doc, name));
     adoptRows(known.find((list) => contents(list) === contents(rows)) ?? known[0], rows);
   }
-  // Storage shows the saves in their order, so the ones before this one are done with. The answer to a read can be ahead of
-  // that order. A row shown later in an older save then gets a new key until the newest one shows.
+  // News shows the saves in their order, so the ones before this one are done with. The answer to a read is ahead of the news:
+  // it can hold the newest save while the news of the older ones is still to come.
+  if (from === "read") return;
   const at = sent.findIndex((doc) => Object.keys(now).every((name) => contents(listOf(doc, name)) === contents(listOf(now, name))));
   if (at >= 0) sent = sent.slice(0, at + 2);
 }

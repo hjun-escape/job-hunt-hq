@@ -13,6 +13,7 @@ import type { Application } from "../../src/domain/types";
 import { RequirementsPanel } from "../../src/features/ai/RequirementsPanel";
 import { resetSamplePolicy } from "../../src/features/ai/useSample";
 import { ToastProvider } from "../../src/ui/Toast";
+import { go } from "./go";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const put = (db: ReturnType<typeof createFakeDb>, path: string, doc: object) => db.doc(path).set(doc as unknown as Record<string, unknown>);
@@ -332,6 +333,87 @@ describe("AI draft assist", () => {
     expect(notes.split("## Requirements")).toHaveLength(2);
   });
 
+  it.each<[string, string, string, string]>([
+    ["alone", "", "", "\n"], ["at the end of the notes", "Warm.", "Warm.\n\n", "\n"], ["at the end, with more empty lines behind it", "Warm.\n\n## Requirements\n- [ ] Rust\n\n\n", "Warm.\n\n", "\n\n\n"], ["at the end, with none", "Warm.\n\n## Requirements\n- [ ] Rust", "Warm.\n\n", ""],
+    ["before something else", "Warm.\n\n## Requirements\n- [ ] Rust\n\n## People\nNoor Haddad\n", "Warm.\n\n", "\n\n## People\nNoor Haddad\n"], ["close before something else", "## Requirements\n- [ ] Rust\n## People\nNoor Haddad", "", "\n## People\nNoor Haddad"],
+    ["above their own words", "Warm.\n\n## Requirements\n- [ ] Rust\n- [x] (nice) Kafka\n\nAsk Noor about the team.", "Warm.\n\n", "\n\nAsk Noor about the team."],
+    ["close above their own words, and something else", "## Requirements\n- [ ] Rust\nAsk Noor about the team.\n\n## People\nNoor Haddad\n", "", "\nAsk Noor about the team.\n\n## People\nNoor Haddad\n"],
+    ["above a list of their own", "## Requirements\n- [X] Rust\n\n- [ ] Ask Noor about the team.\n", "", "\n\n- [ ] Ask Noor about the team.\n"],
+    ["close above a link", "## Requirements\n- [ ] Rust\n- [The team](https://tidewater.example/team)", "", "\n- [The team](https://tidewater.example/team)"],
+    ["with their own words between its lines", "## Requirements\n- [ ] Rust\nI know this one well.\n- [ ] Kafka", "", "\nI know this one well.\n- [ ] Kafka"],
+    ["where only their own words are under the heading", "## Requirements\nRemote, or I stay.", "", "\nRemote, or I stay."],
+    ["with other line ends", "Warm.\r\n\r\n## Requirements\r\n- [ ] Rust\r\n- [x] (nice) Kafka\r\n\r\nAsk Noor.\r\n", "Warm.\r\n\r\n", "\r\n\r\nAsk Noor.\r\n"], ["with other line ends at the very end", "Warm.\r\n## Requirements\r\n- [ ] Rust", "Warm.\r\n", ""],
+    ["with other line ends below empty lines", "\r\n\r\n## Requirements\r\n- [ ] Rust\r\n", "\r\n\r\n", "\r\n"], ["with other line ends behind a longer heading", "## Requirements of the visit\r\nBring a card.\r\n## Requirements\r\n- [ ] Rust\r\n", "## Requirements of the visit\r\nBring a card.\r\n", "\r\n"],
+    ["behind a heading that begins in the same way", "## Requirements of the visit\nBring a card.", "## Requirements of the visit\nBring a card.\n\n", "\n"],
+    ["behind a smaller heading of that name", "### Requirements\n- [ ] Rust", "### Requirements\n- [ ] Rust\n\n", "\n"],
+    ["behind a list that begins in the same way", "Warm.\n\n## Requirements\n- [ ] Rust\n- [ ] Kafka\n\n## Requirements\n- [ ] Rust", "Warm.\n\n## Requirements\n- [ ] Rust\n- [ ] Kafka\n\n", ""],
+  ])("changes nothing but its list, however often it replaces it: %s", async (_, before, first, last) => {
+    const db = await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample({ json: () => ({ must: ["Go"], nice: ["SQL"] }) })) });
+    const notes = async () => (await db.doc("applications/app_1").get()).data()?.notes;
+    await act(async () => { await db.doc("applications/app_1").set({ ...(await db.doc("applications/app_1").get()).data(), notes: before }); });
+    fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+    const go = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Go" });
+    for (const mark of ["x", " ", "x", " "]) {
+      fireEvent.click(go);
+      fireEvent.click(screen.getByRole("button", { name: "Append to notes" }));
+      const right = `${first}## Requirements\n- [${mark}] Go\n- [ ] (nice) SQL${last}`;
+      await waitFor(async () => expect(await notes()).toContain(`- [${mark}] Go`));
+      expect(await notes()).toBe(right);
+    }
+  });
+
+  it("keeps the words below the list also at a second press before the page shows the first", async () => {
+    const db = await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample({ json: () => ({ must: ["Go"], nice: [] }) })) });
+    await act(async () => { await db.doc("applications/app_1").set({ ...(await db.doc("applications/app_1").get()).data(), notes: "## Requirements\n- [ ] Rust\n\nAsk Noor about the team." }); });
+    fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+    const go = await screen.findByRole("checkbox", { name: "Go" });
+    fireEvent.click(screen.getByRole("button", { name: "Append to notes" }));
+    fireEvent.click(go);
+    fireEvent.click(screen.getByRole("button", { name: "Append to notes" }));
+    await waitFor(async () => expect((await db.doc("applications/app_1").get()).data()?.notes).toBe("## Requirements\n- [x] Go\n\nAsk Noor about the team."));
+  });
+
+  it("finds its whole list again where a requirement has a line break in it", async () => {
+    const db = await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample({ json: () => ({ must: ["Go\nand  gRPC"], nice: ["SQL,\r\n## or so"] }) })) });
+    const notes = async () => (await db.doc("applications/app_1").get()).data()?.notes;
+    await act(async () => { await db.doc("applications/app_1").set({ ...(await db.doc("applications/app_1").get()).data(), notes: "Warm." }); });
+    fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+    await screen.findByRole("heading", { name: "Must have" });
+    for (let press = 1; press <= 3; press++) {
+      fireEvent.click(screen.getByRole("button", { name: "Append to notes" }));
+      await act(async () => {});
+      await waitFor(async () => expect(await notes()).toBe("Warm.\n\n## Requirements\n- [ ] Go and gRPC\n- [ ] (nice) SQL, ## or so\n"));
+    }
+  });
+
+  it.each<[string, string[], string[], boolean]>([["none at all", [], [], false], ["only one that is a must", ["Go"], [], true], ["only one that is nice to have", [], ["SQL"], true]])("offers to append only what Claude has found: %s", async (_, must, nice, isOffered) => {
+    await open("#/applications/app_1", { sample: Promise.resolve(createFakeSample({ json: () => ({ must, nice }) })) });
+    fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+    await screen.findByRole("heading", { name: "Must have" });
+    expect(!!screen.queryByRole("button", { name: "Append to notes" })).toBe(isOffered);
+  });
+
+  it("replaces its own block also when the panel has left the page in between", async () => {
+    const sample = createFakeSample({ json: () => ({ must: ["Go", "Costs $& and $1 $` $' $$"], nice: [] }) });
+    const db = await open("#/applications/app_1", { sample: Promise.resolve(sample) });
+    const notes = async () => String((await db.doc("applications/app_1").get()).data()?.notes ?? "").trim();
+    const append = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Extract requirements" }));
+      fireEvent.click(await screen.findByRole("checkbox", { name: "Go" }));
+      fireEvent.click(screen.getByRole("button", { name: "Append to notes" }));
+      await act(async () => {});
+    };
+    const LIST = "## Requirements\n- [x] Go\n- [ ] Costs $& and $1 $` $' $$";
+    await append();
+    await waitFor(async () => expect(await notes()).toBe(LIST));
+    await openTab("Notes");
+    expect(screen.queryByRole("button", { name: "Extract requirements" })).toBeNull();
+    await openTab("Overview");
+    await append();
+    await waitFor(() => expect(sample.calls).toHaveLength(2));
+    expect(await notes()).toBe(LIST);
+  });
+
   it("leaves an extracted checklist to be copied once nothing can be stored any more", async () => {
     const sample = createFakeSample({ json: () => ({ must: ["Go"], nice: [] }) });
     const app = buildApplication({ companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied", jobDescription: "We need Go." }, "app_1", NOW);
@@ -372,7 +454,6 @@ describe("AI draft assist", () => {
     const draftBox = () => document.querySelector<HTMLTextAreaElement>("#ai-draft");
     const tab = (name: string) => fireEvent.click(screen.getByText(name, { selector: "[role=tab]" }));
     const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
-    const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
     const closed = () => waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
     async function edited(extra: Partial<Capabilities> = {}) {
       const sample = createFakeSample({ reply: () => "First draft." });
@@ -964,7 +1045,6 @@ describe("the text that the person and Claude both read", () => {
   it("is the question of an application that the drawer goes back to without the box ever being left", async () => {
     const db = await open("#/applications/app_1", { sample: Promise.resolve(claude()) });
     await act(() => put(db, "applications/app_2", buildApplication({ companyId: "co_1", title: "Data Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied" }, "app_2", NOW)));
-    const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((r) => setTimeout(r, 0)); });
     await openTab("Answers");
     await openPanel();
     fireEvent.change(question(), { target: { value: TURNED } });

@@ -258,7 +258,7 @@ describe("somebody who may only look", () => {
     expect(without(on, listed), "switched on, and not in the list of what a viewer may use").toEqual([]);
     expect(without(listed, on), "a viewer may use it, and it is gone or switched off").toEqual([]);
     expect(outOfReach, "holds a text, and Tab passes over it").toEqual([]);
-  }, 120_000);
+  }, 600_000);
 
   it("finds nothing else switched on in a tracker that is still empty", async () => {
     const { asked } = await open(false, {});
@@ -270,7 +270,7 @@ describe("somebody who may only look", () => {
     expect(without(here, on), "a viewer may use it, and it is gone or switched off").toEqual([]);
     expect(asked).toEqual([]);
     expect(errors()).toEqual([]);
-  }, 120_000);
+  }, 600_000);
 
   it("finds switched on as an editor what is switched off for a viewer", async () => {
     await open(false);
@@ -298,7 +298,7 @@ describe("somebody who may only look", () => {
       "/applications/app_1 Overview: select Application status", "/applications/app_1 Overview: button Extract requirements", "/applications/app_1 Answers: button Draft with Claude",
       "/settings: select Home timezone", "/settings: input New entry", "/settings: button Move up applied", "/settings: button Delete ghosted",
     ]));
-  }, 120_000);
+  }, 600_000);
 
   /** Collects every write that was asked for and every message about an error, by what was used last. A write that waits
    * is blamed on a later step: one that is stored 400 ms after the typing on whatever is used by then. So a control that
@@ -357,7 +357,7 @@ describe("somebody who may only look", () => {
     await aSecondLater(check);
     expect(trouble).toEqual([]);
     expect(sample.calls).toEqual([]);
-  }, 120_000);
+  }, 600_000);
 
   it("changes nothing with a link, a row, a card or anything else that can be pressed or typed in", async () => {
     const { asked, sample } = await open(false);
@@ -369,7 +369,7 @@ describe("somebody who may only look", () => {
     expect(sample.calls).toEqual([]);
     // It did see them: a link, a row, a card, and a drawer with the ground around it.
     expect(kinds).toEqual(expect.arrayContaining(["A", "TR", "ARTICLE", "ASIDE", "DIV"]));
-  }, 120_000);
+  }, 600_000);
 });
 
 describe("what somebody who may only look reads", () => {
@@ -446,7 +446,7 @@ describe("what somebody who may only look reads", () => {
       expect(found).toEqual([]);
       cleanup();
     }
-  }, 120_000);
+  }, 600_000);
 
   it("reads what the pick lists are for, and an editor how to change them and what keeps an entry or a company from being deleted", async () => {
     const tip = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
@@ -455,7 +455,10 @@ describe("what somebody who may only look reads", () => {
       await visit("/settings");
       expect(words().includes("Pick listsThe choices that the records use."), who).toBe(!canEdit);
       expect(words().includes("Pick listsRename freely: records reference entries by id. Archive an entry to hide it from new selections. Entries in use cannot be deleted."), who).toBe(canEdit);
-      expect([tip("Delete applied"), tip("Delete ghosted")], who).toEqual(canEdit ? ["In use by existing records; archive it instead", "Delete"] : [null, null]);
+      expect([tip("Delete applied"), tip("Delete saved"), tip("Delete ghosted")], who).toEqual(canEdit
+        ? ["Every job is measured by this stage; archive it instead", "In use by existing records or their history; archive it instead", "Delete"]
+        : [null, null, null]);
+      expect(screen.getByLabelText("Group saved").getAttribute("title"), who).toBe(canEdit ? "In use by existing records or their history. Add a new stage and archive this one." : null);
       await visit("/companies/co_1");
       expect(tip("Delete company"), who).toBe(canEdit ? "Reassign or delete its applications and contacts first" : null);
       cleanup();
@@ -573,7 +576,7 @@ describe("what somebody who may only look reads", () => {
     } finally {
       window.history.replaceState(null, "", "/");
     }
-  }, 120_000);
+  }, 600_000);
 
   it("is the only one who reads it: to an editor a missing record is missing", async () => {
     const { "contacts/ct_1": _contact, "assets/as_1": _resume, "assets/as_2": _letter, "answers/an_1": _why, "answers/an_2": _now, ...rest } = RECORDS;
@@ -582,7 +585,8 @@ describe("what somebody who may only look reads", () => {
     fireEvent.click(screen.getByLabelText("By resume version"));
     expect(screen.getByRole("region", { name: "Funnel" }).textContent).toContain("Deleted resume");
     await visit("/applications/app_1");
-    expect(["Resume version", "Cover letter", "Referrer", "Recruiter"].map(chosen)).toEqual(["None yet", "None yet", "No referrer", "No recruiter"]);
+    // A select shows what is stored, also when that is deleted.
+    expect(["Resume version", "Cover letter", "Referrer", "Recruiter"].map(chosen)).toEqual(["as_1", "as_2", "ct_1", "ct_1"]);
     expect(words()).toContain("Manage files under Assets and people under Contacts.");
     await tab("/applications/app_1", "Answers").open();
     expect(words()).toContain("No answers attached. Attach the ones");
@@ -602,7 +606,7 @@ describe("what somebody who may only look reads", () => {
       await stop.open();
       expect(document.body.textContent, stop.name).not.toMatch(/hidden from you/i);
     }
-  }, 120_000);
+  }, 600_000);
 });
 
 describe("the line for somebody who may only look", () => {

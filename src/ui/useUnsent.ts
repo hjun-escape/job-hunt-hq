@@ -1,4 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useReducer, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { errorCode } from "../capabilities/errors";
+import { handOver } from "./typedText";
 import type { CommitOutcome } from "./useDraft";
 
 interface Box {
@@ -20,6 +22,8 @@ export const DraftPlace = createContext<string | null>(null);
  * a place, the text they had typed there before is forgotten. */
 export function createUnsent() {
   const boxes = new Map<string, Box>();
+  /** How many boxes of each name are on the screen: for a moment, or in strict mode, there can be two. */
+  const onScreen = new Map<string, number>();
   const listeners = new Set<() => void>();
   const tell = () => listeners.forEach((l) => l());
   /** Every delete, reset and full restore, oldest first. `done` is there for as long as it is on its way. */
@@ -30,6 +34,10 @@ export function createUnsent() {
     return !!erasure && !erasure.done;
   };
   return {
+    /** What the person knows of each field that has saved something, see useDraft. One that comes back on screen goes on from it. */
+    known: new Map<string, object>(),
+    /** How many choices of drop-downs are being saved in each place, see `useDropDown`. */
+    choosing: new Map<string, number>(),
     now: () => erasures.length,
     /** Call it when the person has confirmed. `work` gives how many of `places`, from the first, are done. */
     erase(places: string[], work: Promise<number>): void {
@@ -57,6 +65,13 @@ export function createUnsent() {
       else boxes.delete(name);
       tell();
     },
+    /** A box of this name is on the screen, until what this gives back is called. */
+    arrive(name: string) {
+      const count = (by: number) => { onScreen.set(name, (onScreen.get(name) ?? 0) + by); };
+      count(1);
+      return () => count(-1);
+    },
+    isOnScreen: (name: string): boolean => !!onScreen.get(name),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -69,19 +84,23 @@ export const UnsentContext = createContext(createUnsent());
 
 type Next<T> = T | ((now: T) => T);
 
+/** What was filled in, as one text. */
+const textOf = (value: unknown): string => (typeof value === "string" ? value : Object.values(value ?? {}).filter((part) => typeof part === "string" && part !== "").join(" "));
+
 /** Like `useState`, for what a person fills in to add something: a note, a tag, a new contact. It is there
  * again when the box comes back, until it is `blank` or saved. `name` tells the box from all others; with
  * `null` it is remembered only for as long as it is on screen.
  *
  * `send` empties the box at once, so that the next thing can be typed and a second Enter finds nothing to
  * add. What could not be saved comes back, but not into the middle of newer typing: it waits until the box
- * is empty. */
+ * is empty. When the box has left the screen, or is about to because the record it was for is gone, the message holds the text. */
 export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (next: Next<T>) => void, send: (save: (value: T) => CommitOutcome) => void] {
   const shared = useContext(UnsentContext);
   const [own] = useState(createUnsent);
   const store = name === null ? own : shared;
   const key = name ?? "";
   const box = useSyncExternalStore(store.subscribe, () => store.read(key));
+  useLayoutEffect(() => store.arrive(key), [store, key]);
   // React listens to the store only some moments after the box is on screen. Typing in between must show too.
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const valueOf = (b: Box | undefined): T => (b ? (b.value as T) : blank);
@@ -101,7 +120,8 @@ export function useUnsent<T>(name: string | null, blank: T): [value: T, set: (ne
     if (!typed || store.waits(key, typed.at, () => send(save))) return;
     const sent = valueOf(typed);
     set(blank);
-    void (async () => (await save(sent)) !== false)().catch(() => false).then((saved) => {
+    const giveBack = (why: unknown) => (errorCode(why) === "not_found" || !store.isOnScreen(key) ? { text: textOf(sent) } : undefined);
+    void (async () => (await handOver({ giveBack }, () => save(sent))) !== false)().catch(() => false).then((saved) => {
       if (saved) return;
       const now = store.read(key);
       store.write(key, now ? { ...now, waiting: [...now.waiting, sent] } : { ...typed, waiting: [] });

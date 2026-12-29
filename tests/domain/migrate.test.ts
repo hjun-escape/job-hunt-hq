@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { defaultSettings, SCHEMA_VERSION } from "../../src/domain/defaults";
 import { migrateSettings, type Migration } from "../../src/domain/migrate";
+import type { Settings } from "../../src/domain/types";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 
@@ -26,6 +27,15 @@ describe("migrateSettings", () => {
     const s = { ...defaultSettings("UTC", NOW), schemaVersion: 2 };
     const migrations: Migration[] = [{ to: 2, apply: () => { throw new Error("must not run"); } }];
     expect(migrateSettings(s, migrations, 2).schemaVersion).toBe(2);
+  });
+  it.each<[unknown, number[]]>([
+    [undefined, [1, 2, 3]], [null, [1, 2, 3]], ["", [1, 2, 3]], ["first", [1, 2, 3]], [{}, [1, 2, 3]], [[2], [1, 2, 3]], [true, [1, 2, 3]], ["1", [2, 3]], [" 2 ", [3]], ["3", []], ["4", []], [4, []],
+  ])("runs on settings whose version is %j those to %j: the ones that say none count as the oldest", (schemaVersion, runs) => {
+    const s = { ...defaultSettings("UTC", NOW), schemaVersion } as Settings, ran: number[] = [];
+    const out = migrateSettings(s, [1, 2, 3].map((to) => ({ to, apply: (x) => { ran.push(to); return x; } })), 3);
+    expect(ran).toEqual(runs);
+    if (runs.length) expect(out).toEqual({ ...s, schemaVersion: 3 });
+    else expect(out).toBe(s);
   });
   it("SCHEMA_VERSION is 1 for this plan", () => {
     expect(SCHEMA_VERSION).toBe(1);

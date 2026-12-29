@@ -1,11 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { buildBackup, leftOutOf, leftOutSays, missingIn, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../src/domain/backup";
+import { buildBackup, leftOutOf, leftOutSays, missingIn, planRestore, unionPickLists, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../src/domain/backup";
 import { SCHEMA_VERSION, defaultPickLists, defaultProfile, defaultSettings } from "../../src/domain/defaults";
-import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact } from "../../src/domain/factories";
+import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep } from "../../src/domain/factories";
 import type { Application, PickLists, Profile, RecordSets, Settings } from "../../src/domain/types";
+import { wholeProfile, wholeSettings } from "../../src/domain/whole";
 
 const NOW = "2026-09-14T00:00:00.000Z";
 const empty = (): RecordSets => ({ applications: {}, companies: {}, contacts: {}, assets: {}, answers: {}, interviews: {}, prep: {} });
+/** The settings that a restore of these steps leaves behind where `stored` are in the storage: a step that says so is joined with
+ * their lists as it is written. */
+const settingsAfter = ([step]: RestoreStep[], stored: Settings): Settings => {
+  if (step.kind !== "settings") throw new Error("expected a settings step first");
+  return step.join ? { ...step.settings, pickLists: unionPickLists(step.settings.pickLists, stored.pickLists) } : step.settings;
+};
 const state = () => ({
   settings: defaultSettings("America/Toronto", NOW), profile: defaultProfile(NOW),
   ...empty(),
@@ -29,20 +36,88 @@ describe("backup", () => {
     expect(v.ok).toBe(true);
   });
 
-  it("rejects a newer schema, malformed collections, and unknown pick-list ids with readable problems", () => {
+  it.each(["", " "])("takes its own file back where the stored home time zone is %j", (homeTz) => {
+    const now = { ...state(), settings: wholeSettings({ ...state().settings, homeTz }, defaultSettings("Asia/Seoul", NOW)) };
+    const file = validateBackup(JSON.parse(JSON.stringify(buildBackup(now, NOW))));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    expect(file.backup.settings.homeTz).toBe("Asia/Seoul");
+  });
+
+  it("takes its own file back where the stored profile has no amounts and a text in place of its permits, and restores one that has texts in place of its rows", () => {
+    const stored = wholeProfile({ ...defaultProfile(NOW), name: "Noor Haddad", salaryExpectations: null, workAuth: "Citizen" }, defaultProfile(NOW));
+    const file = validateBackup(JSON.parse(JSON.stringify(buildBackup({ ...state(), profile: stored }, NOW))));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    const odd = { ...file.backup, profile: { ...file.backup.profile, email: null, workAuth: { CA: "Citizen" } } as unknown as Profile };
+    const profiles = [file.backup, odd].map((backup) => planRestore(backup, state(), "merge", { now: NOW }).find((step) => step.kind === "profile"));
+    expect(profiles).toEqual([stored, wholeProfile(odd.profile, defaultProfile(NOW))].map((profile) => ({ kind: "profile", profile })));
+    expect(profiles[1]?.kind === "profile" && [profiles[1].profile.email, profiles[1].profile.workAuth]).toEqual(["", { CA: { status: "", needsSponsorship: null, formSentence: "", notes: "Citizen" } }]);
+  });
+
+  it("rejects a newer schema and malformed collections with readable problems", () => {
     const b = buildBackup(state(), NOW) as unknown as Record<string, unknown>;
-    const bad = { ...b, schemaVersion: SCHEMA_VERSION + 1, contacts: "nope", applications: [{ ...(b.applications as object[])[0], statusId: "ghost-status" }, { title: "no id" }] };
+    const bad = { ...b, schemaVersion: SCHEMA_VERSION + 1, contacts: "nope", applications: [(b.applications as object[])[0], { title: "no id" }] };
     const v = validateBackup(bad);
     expect(v.ok).toBe(false);
     if (v.ok) return;
     expect(v.problems).toEqual(expect.arrayContaining([
       expect.stringMatching(/schemaVersion 2 is newer/),
       expect.stringMatching(/contacts must be an array/),
-      expect.stringMatching(/applications\[0\].*statusId "ghost-status"/),
       expect.stringMatching(/applications\[1\].*id/),
     ]));
     expect(validateBackup("not an object")).toMatchObject({ ok: false });
     expect(validateBackup({ ...b, app: "other" })).toMatchObject({ ok: false, problems: [expect.stringMatching(/job-hunt-hq/)] });
+  });
+
+  it.each(["merge", "replace"] as const)("takes its own file back, %s, where records name entries that are gone from the lists", (mode) => {
+    const now = state(), gone = "trial-day";
+    const records = {
+      ...now,
+      applications: { app_1: { ...now.applications.app_1, statusId: gone, channelId: gone, countryId: gone } },
+      contacts: { ct_1: buildContact({ name: "Noor Haddad", relationshipId: gone }, "ct_1", NOW) },
+      assets: { as_1: buildAsset({ kindId: gone, name: "Resume" }, "as_1", NOW) },
+      answers: { an_1: buildAnswer({ kindId: gone, title: "Why us" }, "an_1", NOW) },
+      interviews: { iv_1: buildInterview({ applicationId: "app_1", roundTypeId: gone }, "iv_1", NOW) },
+      prep: { pr_1: buildPrep({ kindId: gone, title: "Two loaves" }, "pr_1", NOW) },
+    };
+    const file = validateBackup(JSON.parse(JSON.stringify(buildBackup(records, NOW))));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    const { settings, profile: _profile, ...lists } = records;
+    const steps = planRestore(file.backup, records, mode), written: Record<string, Record<string, unknown>> = empty() as never;
+    for (const step of steps) if (step.kind === "write") written[step.collection][step.doc.id] = step.doc;
+    expect(written).toEqual(lists);
+    expect(steps[0]).toMatchObject({ kind: "settings", settings: { pickLists: settings.pickLists } });
+  });
+
+  it.each<[string, (usual: PickLists["statuses"]) => unknown]>([
+    ["one is only a name", (usual) => [...usual, "Paused"]], ["a name stands in place of the list", () => "Applied"], ["another name stands in place of the list", () => "Paused"], ["one row stands in place of the list", () => ({ id: "paused", label: "Paused", group: "Lost" })], ["all are only names", () => ["Saved", "Applied", "Trial day", "Rejected"]],
+    ["one has a label and no group", (usual) => [{ label: "Paused" }, ...usual]], ["one has a label, a group and no rank", (usual) => [...usual, { label: "Paused", group: "open" }]],
+    ["one has an id and no group", (usual) => [...usual, { id: "paused", label: "Paused" }]], ["one has an id, a group and no rank", (usual) => [...usual, { id: "paused", label: "Paused", group: "open" }]],
+    ["one has words in place of its group and its rank", (usual) => [...usual, { id: "paused", label: "Paused", group: "paused", stageRank: "3rd" }]], ["all have a rank written as text", (usual) => usual.map((s) => ({ ...s, stageRank: String(s.stageRank) }))],
+  ])("takes its own file back where of the stages in its settings %s", (_, statuses) => {
+    const now = state(), usual = now.settings;
+    const settings = wholeSettings({ ...usual, pickLists: { ...usual.pickLists, statuses: statuses(usual.pickLists.statuses) as never } }, usual);
+    const file = validateBackup(JSON.parse(JSON.stringify(buildBackup({ ...now, settings }, NOW))));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    const [step] = planRestore(file.backup, now, "replace");
+    expect(step).toMatchObject({ kind: "settings", settings: { pickLists: settings.pickLists } });
+  });
+
+  it("reads the stages of any other file by the same rules as those of the storage, in both ways to restore it", () => {
+    const b = buildBackup(state(), NOW), { pickLists } = b.settings, usual = pickLists.statuses;
+    const odd = [
+      { id: "s1", label: "S1" }, { id: "s2", label: "S2", group: "open" }, { id: "s3", label: "S3", stageRank: 6.5 }, { id: "s4", label: "S4", group: " ", stageRank: "7.5" }, { id: "s5", label: "S5", group: "Lost", stageRank: null },
+      { id: "s6", label: "S6", group: "paused", stageRank: "3rd" }, { id: "s7", label: "S7", group: "won", stageRank: " 12 " }, { id: "ghosted-2", label: "Ghosted", group: 5, stageRank: {} },
+    ];
+    const file = validateBackup(JSON.parse(JSON.stringify({ ...b, settings: { ...b.settings, pickLists: { ...pickLists, statuses: [...usual, ...odd] } } })));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    for (const mode of ["merge", "replace"] as const) {
+      const [step] = planRestore(file.backup, state(), mode);
+      if (step.kind !== "settings") throw new Error("The settings come first.");
+      expect(step.settings.pickLists.statuses.slice(usual.length).map(({ id, group, stageRank }) => [id, group, stageRank])).toEqual([
+        ["s1", "open", 9.5], ["s2", "open", 9.75], ["s3", "open", 6.5], ["s4", "open", 7.5], ["s5", "lost", 0], ["s6", "open", 3.5], ["s7", "won", 12], ["ghosted-2", "lost", 0],
+      ]);
+      expect({ ...step.settings, pickLists: { ...step.settings.pickLists, statuses: usual } }).toEqual({ ...b.settings, updatedAt: expect.any(String) });
+    }
   });
 
   it("plans a merge as settings, profile, then upserts in dependency order", () => {
@@ -79,13 +154,23 @@ describe("backup", () => {
       },
     };
     const current = { ...empty(), settings: currentSettings, profile: defaultProfile(NOW) };
-    const steps = planRestore(b, current, "merge");
-    const settingsStep = steps[0];
-    if (settingsStep.kind !== "settings") throw new Error("expected a settings step first");
-    const ids = settingsStep.settings.pickLists.statuses.map((s) => s.id);
+    const after = settingsAfter(planRestore(b, current, "merge"), currentSettings);
+    const ids = after.pickLists.statuses.map((s) => s.id);
     expect(ids).toContain("phone-screen");
     expect(ids).toEqual(expect.arrayContaining(b.settings.pickLists.statuses.map((s) => s.id)));
-    expect(settingsStep.settings.followUpCadenceDays).toBe(b.settings.followUpCadenceDays);
+    expect(after.followUpCadenceDays).toBe(b.settings.followUpCadenceDays);
+  });
+
+  it.each<[string, RestoreMode, string[] | undefined, boolean]>([
+    ["a merge", "merge", undefined, true], ["a merge of a file that leaves something out", "merge", ["profile"], true],
+    ["a file that leaves something out, in a replace", "replace", ["answers"], true], ["a file with everything, in a replace", "replace", undefined, false],
+    ["a file that leaves out nothing it knows of, in a replace", "replace", ["letters"], false],
+  ])("says of %s whether its lists are to be joined, and holds only those of the file, since the storage can hold others by then", (_, mode, leftOut, join) => {
+    const here = defaultSettings("Asia/Seoul", NOW), b = { ...buildBackup(state(), NOW), leftOut };
+    here.pickLists.channels.push({ id: "job-fair", label: "Job fair" });
+    for (const settings of [here, null, undefined]) {
+      expect(planRestore(b, { ...empty(), settings }, mode, { now: NOW })[0]).toEqual({ kind: "settings", settings: b.settings, join });
+    }
   });
 
   it("replace does not union", () => {
@@ -104,7 +189,7 @@ describe("backup", () => {
     expect(settingsStep.settings.pickLists.statuses.map((s) => s.id)).not.toContain("phone-screen");
   });
 
-  it("rejects settings.pickLists missing every list, a status without group/stageRank, and an empty profile", () => {
+  it("rejects settings.pickLists missing every list, a stage without an id or a label, and an empty profile", () => {
     const b = buildBackup(state(), NOW) as unknown as Record<string, unknown>;
 
     const missingLists = validateBackup({ ...b, settings: { pickLists: {} } });
@@ -114,13 +199,9 @@ describe("backup", () => {
       expect(missingLists.problems).toEqual(expect.arrayContaining([`settings.pickLists.${name} is missing or not a list.`]));
     }
 
-    const badStatus = validateBackup({
-      ...b,
-      settings: { ...(b.settings as Record<string, unknown>), pickLists: { ...defaultPickLists(), statuses: [{ id: "s1", label: "S1" }] } },
-    });
-    expect(badStatus.ok).toBe(false);
-    if (badStatus.ok) return;
-    expect(badStatus.problems).toEqual(expect.arrayContaining([expect.stringMatching(/statuses\[0\] needs group and stageRank/)]));
+    for (const entry of [{ id: "s1", group: "open", stageRank: 3 }, { label: "S1", group: "open", stageRank: 3 }, "S1", null]) {
+      expect(validateBackup({ ...b, settings: { ...(b.settings as Settings), pickLists: { ...defaultPickLists(), statuses: [entry] } } })).toEqual({ ok: false, problems: ["settings.pickLists.statuses[0] needs id and label."] });
+    }
 
     const emptyProfile = validateBackup({ ...b, profile: {} });
     expect(emptyProfile.ok).toBe(false);
@@ -216,6 +297,15 @@ describe("backup", () => {
     if (v.ok) return;
     expect(v.problems).toContain("settings.fxRates is missing or has the wrong type.");
   });
+
+  it.each(["merge", "replace"] as const)("keeps the mark for an unknown day of applying and the waiting mark, %s", (mode) => {
+    const now = state();
+    const applications = { app_1: { ...now.applications.app_1, nextAction: "Wait for a reply", nextActionWaiting: true, appliedDayUnknown: true as const } };
+    const file = validateBackup(JSON.parse(JSON.stringify(buildBackup({ ...now, applications }, NOW))));
+    if (!file.ok) throw new Error(file.problems.join(" "));
+    const write = planRestore(file.backup, now, mode).find((s) => s.kind === "write" && s.collection === "applications");
+    expect(write).toMatchObject({ doc: { id: "app_1", nextActionWaiting: true, appliedDayUnknown: true } });
+  });
 });
 
 describe("the backup of somebody who does not get everything", () => {
@@ -239,10 +329,6 @@ describe("the backup of somebody who does not get everything", () => {
   });
   const nameOf = (s: RestoreStep) => (s.kind === "delete" ? `delete ${s.collection}/${s.id}` : s.kind === "write" ? `write ${s.collection}/${s.doc.id}` : s.kind);
   const plan = (backup: Backup, mode: RestoreMode) => planRestore(backup, owner(), mode, { now: NOW }).map(nameOf);
-  const settingsOf = (steps: RestoreStep[]) => {
-    if (steps[0].kind !== "settings") throw new Error("expected a settings step first");
-    return steps[0].settings;
-  };
 
   it("says what is not in it, and is the same in all else", () => {
     const { leftOut, ...rest } = byViewer();
@@ -328,20 +414,20 @@ describe("the backup of somebody who does not get everything", () => {
     here.assets.as_1.kindId = "case-study";
     here.answers.an_1.kindId = "pitch";
     here.profile.addresses = [{ countryId: "NL", lines: "Utrecht" }];
-    const settingsAfter = (backup: Backup, mode: RestoreMode) => settingsOf(planRestore(backup, here, mode, { now: NOW }));
+    const restored = (backup: Backup, mode: RestoreMode) => settingsAfter(planRestore(backup, here, mode, { now: NOW }), here.settings);
     const ids = (settings: Settings, name: keyof PickLists) => settings.pickLists[name].map((e) => e.id);
 
     const partial = buildBackup({ ...file, canEdit: false }, NOW);
-    const after = settingsAfter(partial, "replace");
+    const after = restored(partial, "replace");
     expect(ids(after, "contactRelationships")).toContain("mentor");
     expect(ids(after, "assetKinds")).toContain("case-study");
     expect(ids(after, "answerKinds")).toContain("pitch");
     expect(ids(after, "countries")).toContain("NL");
     expect(ids(after, "channels")).toContain("newsletter");
     const whole = buildBackup(file, NOW);
-    for (const part of PARTS) expect(settingsAfter({ ...whole, leftOut: [part] }, "replace"), part).toEqual(settingsAfter(whole, "merge"));
+    for (const part of PARTS) expect(restored({ ...whole, leftOut: [part] }, "replace"), part).toEqual(restored(whole, "merge"));
     // A file that leaves nothing out brings its own lists, as before.
-    expect(settingsAfter(whole, "replace").pickLists).toEqual(file.settings.pickLists);
+    expect(restored(whole, "replace").pickLists).toEqual(file.settings.pickLists);
   });
 
   it("brings the label and the order of its own entries in a replace, as in a merge", () => {
@@ -351,7 +437,7 @@ describe("the backup of somebody who does not get everything", () => {
     here.settings.pickLists.channels = [{ id: "linkedin", label: "LinkedIn" }, { id: "fair", label: "Job fair" }, { id: "newsletter", label: "Weekly letter" }];
     for (const leftOut of [[...PARTS], ...PARTS.map((part) => [part])]) {
       for (const mode of MODES) {
-        const after = settingsOf(planRestore({ ...buildBackup(file, NOW), leftOut }, here, mode, { now: NOW }));
+        const after = settingsAfter(planRestore({ ...buildBackup(file, NOW), leftOut }, here, mode, { now: NOW }), here.settings);
         expect(after.pickLists.channels, `${leftOut} ${mode}`).toEqual([{ id: "newsletter", label: "Newsletter" }, { id: "linkedin", label: "LinkedIn jobs" }, { id: "fair", label: "Job fair" }]);
       }
     }

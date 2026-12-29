@@ -63,6 +63,18 @@ describe("Assets", () => {
     await waitFor(async () => expect((await assets.list()).usage.files).toBe(0));
   });
 
+  it("shows a file of which an import wrote only the name, and takes it away without asking the storage", async () => {
+    const { db, assets } = await open("#/assets/as_1", async (d) => {
+      await put(d, "assets/as_1", { ...buildAsset({ kindId: "resume", name: "R" }, "as_1", NOW), file: "Loaf.pdf" as never });
+    });
+    const asked = vi.spyOn(assets, "delete");
+    expect(within(await screen.findByRole("dialog")).getByText("Loaf.pdf")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove file" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(async () => expect((await db.doc("assets/as_1").get()).data()).not.toHaveProperty("file"));
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("rejects a Word file with a message and never uploads it", async () => {
     const { assets } = await open("#/assets/as_1", async (d) => {
       await put(d, "assets/as_1", buildAsset({ kindId: "resume", name: "R" }, "as_1", NOW));
@@ -150,6 +162,63 @@ describe("Assets", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+
+  /** An import knows a file by its name only: nothing of it is in the storage. */
+  describe("with a file that is only a name", () => {
+    const FULL = { assetId: "e".repeat(32), fileName: "Apple tart.pdf", sizeBytes: 2048, contentType: "application/pdf", uploadedAt: NOW };
+    const asset = (id: string, name: string, file: unknown) => ({ ...buildAsset({ kindId: "resume", name }, id, NOW), ...(file === undefined ? {} : { file }) });
+    const cells = (n: number) => [...document.querySelectorAll(`tbody tr td:nth-child(${n})`)].map((cell) => cell.textContent);
+    async function drawer(file: unknown) {
+      const assets = createFakeAssets(), downloads = createFakeDownloads(), removed = vi.spyOn(assets, "delete");
+      const { db } = await open("#/assets/as_1", (d) => put(d, "assets/as_1", asset("as_1", "Baker resume", file)), "Assets", undefined, assets, downloads);
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByRole("button", { name: "Remove file" });
+      return { dialog, removed, stored: async () => (await db.doc("assets/as_1").get()).data() };
+    }
+
+    it("names it in the list, says that the file is missing, and sorts by that name", async () => {
+      await open("#/assets", async (db) => {
+        await put(db, "assets/as_1", asset("as_1", "First", "Cake.pdf"));
+        await put(db, "assets/as_2", asset("as_2", "Second", undefined));
+        await put(db, "assets/as_3", asset("as_3", "Third", { fileName: "Bread.pdf", sizeBytes: 1024 }));
+        await put(db, "assets/as_4", asset("as_4", "Fourth", FULL));
+      });
+      const header = screen.getByRole("columnheader", { name: /File/ });
+      const press = () => fireEvent.click(header.querySelector("button") ?? header);
+      press();
+      const [apple, bread, cake] = ["Apple tart.pdf (2 KB)", "Bread.pdf (1 KB) file missing", "Cake.pdf file missing"];
+      expect([cells(1), cells(4)]).toEqual([["Fourth", "Third", "First", "Second"], [apple, bread, cake, "no file"]]);
+      press();
+      expect([cells(1), cells(4)]).toEqual([["First", "Third", "Fourth", "Second"], [cake, bread, apple, "no file"]]);
+    });
+
+    it.each([["a text", "Cake.pdf"], ["a file without an id", { fileName: "Cake.pdf" }]])("says in the drawer that it is missing, offers no download, and deletes the record alone, for %s", async (_, file) => {
+      const { dialog, removed, stored } = await drawer(file);
+      expect(dialog.getByText("file missing").parentElement?.textContent).toBe("Cake.pdf file missingRemove file");
+      expect(dialog.queryByRole("button", { name: "Download file" })).toBeNull();
+      fireEvent.click(await usable(() => dialog.getByRole("button", { name: "Delete asset" })));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Delete Baker resume?This cannot be undone.");
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await waitFor(async () => expect(await stored()).toBeUndefined());
+      expect(removed).not.toHaveBeenCalled();
+    });
+
+    it("removes the name alone, and says so before", async () => {
+      const { dialog, removed, stored } = await drawer("Cake.pdf");
+      fireEvent.click(dialog.getByRole("button", { name: "Remove file" }));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Remove this file?Only its name is stored here, Cake.pdf. The asset record stays.");
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      await waitFor(async () => expect((await stored())?.file).toBeUndefined());
+      expect([await dialog.findByLabelText("Upload file"), removed.mock.calls]).toEqual([expect.anything(), []]);
+    });
+
+    it("says of a file that is in the storage that it goes too", async () => {
+      const { dialog } = await drawer(FULL);
+      expect([dialog.queryByText("file missing"), !!dialog.getByRole("button", { name: "Download file" })]).toEqual([null, true]);
+      fireEvent.click(await usable(() => dialog.getByRole("button", { name: "Delete asset" })));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Its file is deleted from storage too. This cannot be undone.");
+    });
   });
 
   it("deletes the record before the stored file", async () => {

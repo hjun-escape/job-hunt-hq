@@ -19,7 +19,8 @@ async function open(hash: string) {
   const workAuth = { CA: { status: "PGWP", needsSponsorship: null, formSentence: "", expiresAt: "12/20/2026" } };
   await put("profile/main", { ...defaultProfile(NOW), earliestStart: 20261220, workAuth });
   await put("companies/co_1", buildCompany({ name: "Acme" }, "co_1", NOW));
-  const application = { companyId: "co_1", countryId: "CA", channelId: "linkedin", statusId: "applied" };
+  // Not applied to yet: only then is a passed deadline listed at all.
+  const application = { companyId: "co_1", countryId: "CA", channelId: "linkedin", statusId: "saved" };
   await put("applications/good", buildApplication({ ...application, title: "Good role", nextAction: "Call back", nextActionDue: "2020-01-02", recruiterContactId: "good" }, "good", NOW));
   await put("contacts/good", buildContact({ name: "Good contact", relationshipId: "recruiter", lastContactedAt: "2020-01-02" }, "good", NOW));
   await put("interviews/good", buildInterview({ applicationId: "good", roundTypeId: "coding", scheduledAt: { at: FUTURE, tz: TZ } }, "good", NOW));
