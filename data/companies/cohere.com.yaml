@@ -14,9 +14,9 @@ basics:
     value: Enterprise AI (foundation models and AI products for businesses)
     kind: official
     sources:
-      - url: https://cohere.com/about
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+      - url: https://cohere.com/about#:~:text=Where%20enterprise%20AI%20meets,Our%20Mission
+        seen: "2026-12-28"
+    checked: "2026-12-28"
   hq:
     value: Toronto, Ontario and San Francisco, California
     kind: reported
@@ -35,9 +35,9 @@ mission:
       기업이 더 많이 혁신하고 더 생산적으로 일하도록 도와 그 이익이 널리 돌아가게 하겠다는 것이다.
   kind: official
   sources:
-    - url: https://cohere.com/about
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+    - url: https://cohere.com/about#:~:text=Our%20Mission,Our%20story
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 values:
   value:
     names:
@@ -46,47 +46,46 @@ values:
       - Autonomy
     summary:
       en: >-
-        Under the line "Do whatever it takes to scale intelligence and serve humanity", Cohere names three
-        values: moving fast on mutual trust, inclusive teams that welcome different views, and the flexibility
-        and ownership each person needs to do well.
+        Cohere names three values: moving fast on mutual trust, inclusive teams that welcome different views,
+        and the flexibility and ownership each person needs to do well.
       ko: >-
-        "Do whatever it takes to scale intelligence and serve humanity"라는 문장 아래 세 가지 가치를 둔다.
-        서로 믿고 빠르게 나아가는 추진력, 다양한 관점을 반기는 포용, 각자가 일을 주도할 수 있는 유연함과
-        책임감이다.
+        Cohere는 세 가지 가치를 둔다. 서로 믿고 빠르게 나아가는 추진력, 다양한 관점을 반기는 포용, 각자가
+        일을 주도할 수 있는 유연함과 책임감이다.
   kind: official
   sources:
-    - url: https://cohere.com/careers
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+    - url: https://cohere.com/careers#:~:text=What%20brings%20us%20together,Our%20benefits
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 applicationRules:
   - value:
       en: >-
-        Cohere warns of hiring scams. Its real openings are listed only on its careers site and LinkedIn, and
-        real messages come from @cohere.com or @cw.cohere addresses. A request to pay, or to buy a service
-        such as CV writing, does not come from Cohere.
+        Cohere warns of hiring scams. Its recruiters write only from @cohere.com addresses and never ask for
+        money, fees, gift cards or bank details. If a message looks wrong, leave its links alone and check
+        the open roles on Cohere's careers page.
       ko: >-
-        Cohere는 채용 사기를 주의하라고 안내한다. 실제 공고는 Cohere 채용 사이트와 LinkedIn에만 있고, 실제
-        연락은 @cohere.com 또는 @cw.cohere 주소에서 온다. 돈을 내라거나 이력서 대필 같은 서비스를 사라는
-        요구는 Cohere가 보낸 것이 아니다.
+        Cohere는 채용 사기를 주의하라고 안내한다. Cohere 리크루터는 @cohere.com 주소로만 연락하며 돈, 수수료,
+        기프트 카드, 은행 정보를 요구하지 않는다. 수상한 메시지를 받으면 링크를 열지 말고 Cohere 채용
+        페이지에서 열린 공고를 확인하면 된다.
     kind: official
     sources:
-      - url: https://cohere.com/careers
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+      - url: https://cohere.com/careers#:~:text=Your%20safety%20matters%20to%20us,From%20the%20frontier
+        seen: "2026-12-28"
+    checked: "2026-12-28"
 hiringProcess:
   value:
     en: >-
-      Every process opens with an application review and a recruiter chat. A take-home task and a talk
-      with the hiring manager may come next, before a final round with a few teammates. Video interviews are
-      offered, and Cohere tries to fit your schedule.
+      Usually an application review, a 30-minute recruiter call and a hiring manager chat, then for some
+      roles a technical screen, case study or take-home, and a final round with future teammates and other
+      teams. Interviews are by video, and Cohere tries to fit your schedule.
     ko: >-
-      모든 절차는 서류 검토와 리크루터 대화로 시작한다. 이어서 과제와 채용 매니저 면담이 있을 수 있고,
-      마지막으로 팀원 몇 명과 최종 면접을 본다. 화상 면접이 가능하며, Cohere는 되도록 지원자 일정에 맞춘다.
+      보통 서류 검토, 30분 리크루터 통화, 채용 매니저 면담을 거친다. 일부 직무는 이어서 기술 스크리닝, 케이스
+      스터디, 과제 중 하나를 본다. 마지막으로 함께 일할 팀원, 다른 부서 사람들과 최종 면접을 본다. 면접은
+      화상이며, Cohere는 되도록 지원자 일정에 맞춘다.
   kind: official
   sources:
-    - url: https://cohere.com/careers
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+    - url: https://cohere.com/careers#:~:text=What%20should%20I%20expect%20from,Your%20safety%20matters%20to%20us
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 links:
   - label: Cohere Careers
     url: https://cohere.com/careers

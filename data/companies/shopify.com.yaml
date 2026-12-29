@@ -39,11 +39,11 @@ mission:
       world needs more of them, which its products set out to make possible.
   kind: official
   sources:
-    - url: https://www.shopify.com/careers
-      seen: "2026-11-18"
-    - url: https://www.shopify.com/careers/candidate-guide/are-you-ready
-      seen: "2026-11-18"
-  checked: "2026-11-18"
+    - url: https://www.shopify.com/careers#:~:text=We%20make%20commerce%20better%20for%20everyone&text=The%20world%20needs%20more%20entrepreneurs,greatest%20mission%20out%20there
+      seen: "2026-12-28"
+    - url: https://www.shopify.com/careers/candidate-guide#:~:text=Before%20you%20move%20to%20the%20next%20stage,Why%20it%20might%20be%20hard
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 values:
   value:
     names:
@@ -59,9 +59,9 @@ values:
         culture has entrepreneurs, and lasting, well-made products beat throwaway ones.
   kind: official
   sources:
-    - url: https://www.shopify.com/careers/candidate-guide/world-view
-      seen: "2026-11-18"
-  checked: "2026-11-18"
+    - url: https://www.shopify.com/careers/candidate-guide#:~:text=Here%20are%20some%20of%20the%20principles,On%20leadership
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 applicationRules:
   - value:
       en: >-
@@ -70,22 +70,22 @@ applicationRules:
         suit you.
     kind: official
     sources:
-      - url: https://www.shopify.com/careers/candidate-guide/are-you-ready
-        seen: "2026-11-18"
-      - url: https://www.shopify.com/careers/candidate-guide/ai-usage
-        seen: "2026-11-18"
-    checked: "2026-11-18"
+      - url: https://www.shopify.com/careers/candidate-guide#:~:text=Before%20you%20move%20to%20the%20next%20stage,Why%20it%20might%20be%20hard
+        seen: "2026-12-28"
+      - url: https://www.shopify.com/careers/candidate-guide#:~:text=In%20this%20guide,Learning%20on%20the%20Shop%20floor
+        seen: "2026-12-28"
+    checked: "2026-12-28"
   - value:
       en: >-
         Besides the usual application, Shopify offers an alternative route for builders: skip the resume and
         show what you have made instead.
     kind: official
     sources:
-      - url: https://www.shopify.com/careers
-        seen: "2026-11-18"
-      - url: https://www.shopify.com/careers/extraordinary
-        seen: "2026-11-18"
-    checked: "2026-11-18"
+      - url: https://www.shopify.com/careers#:~:text=Extraordinary%20technical%20work%20speaks%20for%20itself,Take%20the%20%2Falt%20path
+        seen: "2026-12-28"
+      - url: https://www.shopify.com/careers/extraordinary#:~:text=Screw%20the%20resume,Share%20a%20link%20to%20prove%20it
+        seen: "2026-12-28"
+    checked: "2026-12-28"
 hiringProcess:
   value:
     en: >-
@@ -95,15 +95,15 @@ hiringProcess:
   kind: official
   sources:
     - url: https://shopify.engineering/nail-your-technical-shopify-interview
-      seen: "2026-11-18"
-    - url: https://www.shopify.com/careers/candidate-guide/are-you-ready
-      seen: "2026-11-18"
-  checked: "2026-11-18"
+      seen: "2026-12-28"
+    - url: https://www.shopify.com/careers/candidate-guide#:~:text=Before%20you%20move%20to%20the%20next%20stage,Why%20it%20might%20be%20hard
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 links:
   - label: Shopify Careers
     url: https://www.shopify.com/careers
   - label: Shopify candidate guide
-    url: https://www.shopify.com/careers/candidate-guide/are-you-ready
+    url: https://www.shopify.com/careers/candidate-guide
   - label: Shopify Engineering, technical interview guide (2022)
     url: https://shopify.engineering/nail-your-technical-shopify-interview
   - label: Shopify reviews on Glassdoor

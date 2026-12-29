@@ -28,9 +28,9 @@ basics:
     value: San Francisco, California
     kind: official
     sources:
-      - url: https://www.databricks.com/company/about-us
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+      - url: https://www.databricks.com/company/about-us#:~:text=Headquartered%20in%20San%20Francisco
+        seen: "2026-12-28"
+    checked: "2026-12-28"
 mission:
   value:
     en: >-
@@ -41,9 +41,9 @@ mission:
       문제에 도전할 수 있게 하겠다고 밝힌다.
   kind: official
   sources:
-    - url: https://www.databricks.com/company/about-us
-      seen: "2026-11-15"
-  checked: "2026-11-15"
+    - url: https://www.databricks.com/company/about-us#:~:text=Databricks%20is%20on%20a%20mission,toughest%20problems
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 values:
   value:
     names:

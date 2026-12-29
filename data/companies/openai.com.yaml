@@ -40,9 +40,9 @@ mission:
       경우에도 미션을 이룬 것으로 보겠다고 한다.
   kind: official
   sources:
-    - url: https://openai.com/about/
-      seen: "2026-11-18"
-  checked: "2026-11-18"
+    - url: https://openai.com/about/#:~:text=Our%20vision%20for%20the%20future%20of%20AGI,Values%3A
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 values:
   value:
     names:
@@ -61,9 +61,9 @@ values:
         강한 집중이라는 네 가지 운영 원칙이 더해진다.
   kind: official
   sources:
-    - url: https://openai.com/careers/
-      seen: "2026-11-18"
-  checked: "2026-11-18"
+    - url: https://openai.com/about/#:~:text=Values%3A%20These%20values%20define,Careers%20at%20OpenAI
+      seen: "2026-12-28"
+  checked: "2026-12-28"
 applicationRules:
   - value:
       en: >-
