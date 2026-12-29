@@ -30,9 +30,11 @@ basics:
     value: South San Francisco, California, with a second HQ in Dublin, Ireland
     kind: official
     sources:
-      - url: https://stripe.com/careers/search
-        seen: "2026-11-15"
-    checked: "2026-11-15"
+      - url: https://stripe.com/careers/search#:~:text=South%20San%20Francisco%20HQ
+        seen: "2026-12-28"
+      - url: https://stripe.com/newsroom/information#:~:text=Stripe%20has%20dual%20headquarters%20in%20San%20Francisco%20and%20Dublin
+        seen: "2026-12-28"
+    checked: "2026-12-28"
 mission:
   value:
     en: >-
