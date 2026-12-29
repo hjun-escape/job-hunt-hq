@@ -1,10 +1,47 @@
 # Job Hunt HQ
 
-A job-search tracker for running many applications across several countries at once. It runs as a private claude.ai Artifact: one page with its own database and file store, and Claude drafting built in.
+Keep every job application on one private page that tells you what to do today. A second part, which you can use on its own, answers which employers in the US and Canada have sponsored foreign workers.
 
-The defaults cover Canada, the United States and Korea, including Korean hiring tracks (공채, 수시), aptitude tests and local job boards, and every company carries a sponsorship policy per country. Every pick list is editable in Settings.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img src="docs/images/dashboard-light.png" alt="The dashboard: two tasks for today, three late steps, and interviews of the next seven days, in your own time and, where it differs, in the local time of the interview." width="1280">
+</picture>
 
-Built with Claude Code, test-first: about 390 tests, a written spec and four implementation plans (see [How it was built](#how-it-was-built)).
+*Example data: the companies are real, but the jobs, people and dates are made up.*
+
+- **Know what to do today.** The dashboard shows deadlines, late steps, people to contact and interviews, and one click marks a step done.
+- **Never mix up an interview time.** You see your own time and theirs, and a warning when two interviews are at the same time.
+- **Apply in several countries at once.** It starts with Canada, the United States and Korea, including Korean hiring tracks (공채, 수시). You can change the countries, stages, job boards and other lists in Settings, and note for each company and country whether it sponsors visas.
+- **Write with Claude.** It drafts answers from the ones you saved, your job history and the job description, and only when you click.
+- **Keep it to yourself.** The tracker is an artifact: a web page that Claude hosts in your account. It is private until you share it.
+
+It is free and open source.
+
+## Get your own tracker
+
+You need [Claude Code](https://code.claude.com/docs) with a paid Claude plan ([Pro, Max, Ultra, Team or Enterprise](https://code.claude.com/docs/en/artifacts)), and [Git](https://git-scm.com) and [Node](https://nodejs.org) on your computer. We test with Node 24.
+
+1. Open Claude Code in a folder of your choice and paste this:
+
+   ```text
+   Clone https://github.com/hjun-escape/job-hunt-hq and run npm install and npm run build in it.
+   Then publish dist/index.html as a new artifact, with dist/app.js and dist/app.css
+   as app.js and app.css, and the capabilities in capabilities.json.
+   ```
+
+2. Open the link that Claude gives you. The page is empty and private to you.
+3. Press **Add job**. Your home timezone comes from your browser, and you can change it under **Settings**.
+
+**Want to look first?** Paste this instead:
+
+```text
+Clone https://github.com/hjun-escape/job-hunt-hq, run npm install and npm run dev in it,
+and tell me when I can open http://localhost:5173/dev.html.
+```
+
+That copy is only for trying things out. It starts empty, your records stay in that browser, files you upload are gone when you reload, and the Claude buttons give a sample text. Ask Claude to stop it before you build the real one.
+
+**Want to give a friend a tracker?** Send them this page, not the link to your own: whoever you share your tracker with sees your applications.
 
 ## Use it from Claude Code
 
@@ -31,9 +68,18 @@ It covers the United States and Canada only, and it is not legal advice.
 
 ## Features
 
+This is what the tracker has, page by page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img src="docs/images/board-light.png" alt="The board view of the applications: a column for each stage, here from Saved to Online assessment, with a card for each job." width="1280">
+</picture>
+
+*Example data again.*
+
 - **Dashboard:** what to do today, what is late and what is next, with one click to mark a job applied, a step done or a person contacted, and Undo; the next interviews, in your own time zone and in the interview's; what is easy to forget; and how far applications get, overall or by channel or resume version.
-- **Applications:** a table with a column chooser and filters for country, status, tier, channel, sponsorship and tag, or a board view you can drag cards on (or move with the "Move to" select); an "Add job" button on every page; detail tabs including Claude drafting and requirement extraction.
-- **Companies:** a company directory with a per-country sponsorship policy matrix and linked applications.
+- **Applications:** a table with a column chooser and filters for country, status, tier (A, B or C), channel (where you found the job), sponsorship and tag, or a board view you can drag cards on (or move with the "Move to" select); an "Add job" button on every page; a page for each job, where Claude can draft answers and pull the requirements out of the job description.
+- **Companies:** a list of companies with their applications and a note for each country on whether they sponsor visas.
 - **Contacts:** recruiters, referrers, interviewers and references, with follow-up-due tracking and referral status.
 - **Interviews:** interview rounds grouped by upcoming and past, with scheduling and per-round prep checklists.
 - **Assets:** resume and cover letter versions, grouped by kind, with file uploads, per-country targeting and a screen rate showing what share of applications using a resume reached the Screening stage.
@@ -140,17 +186,6 @@ Details are in [DATA-LICENSE.md](DATA-LICENSE.md).
 
 [Request a company](https://github.com/hjun-escape/job-hunt-hq/issues/new?template=request-company.yml) with the issue form, or write the profile yourself: [CONTRIBUTING.md](CONTRIBUTING.md) explains the file format and the checks.
 
-## Run your own copy
-
-You need a Claude plan with Claude Code and Artifacts.
-
-    git clone https://github.com/hjun-escape/job-hunt-hq.git
-    cd job-hunt-hq
-    npm install
-    npm run build
-
-Then ask Claude Code to publish it, for example: "Publish dist/index.html as an artifact, with dist/app.js and dist/app.css as app.js and app.css, and the capabilities in capabilities.json." The page starts empty and private to you, and creates its default settings the first time you open it.
-
 ## Develop
 
     npm install
@@ -169,7 +204,8 @@ Stop `npm run dev` before building to publish: its watcher writes development bu
 
 - Spec: [`docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md`](docs/superpowers/specs/2026-09-11-job-hunt-hq-design.md)
 - Dashboard as it is now: [`docs/superpowers/specs/2026-12-25-dashboard-calm-list-design.md`](docs/superpowers/specs/2026-12-25-dashboard-calm-list-design.md)
-- Plans: [`docs/superpowers/plans/`](docs/superpowers/plans/): foundation, records, insights and hardening, each built test-first with Claude Code and reviewed before merging.
+- Other designs: [`docs/superpowers/specs/`](docs/superpowers/specs/)
+- Plans: [`docs/superpowers/plans/`](docs/superpowers/plans/), each built test-first with Claude Code and reviewed before merging. The project has more than 8,000 tests.
 
 ## License
 
