@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { shown } from "../../capabilities/ai";
 import { answerUsage } from "../../domain/answers";
-import { companyName, tagsOf } from "../../domain/stage";
+import { appLabel, missingRecord, notAllHere, recordAt } from "../../domain/notLoaded";
+import { tagsOf } from "../../domain/stage";
 import type { Answer } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { maySayNone } from "../../store/store";
 import { useCapability } from "../../store/useCapability";
 import { useConfirm } from "../../ui/Confirm";
 import { copyText } from "../../ui/copyText";
@@ -17,7 +19,6 @@ import { useSaver } from "../../ui/useSaver";
 import { useDraftGuard, useHasDraft } from "../ai/claudeDraft";
 import { DraftPanel } from "../ai/DraftPanel";
 import { useSamplePolicy } from "../ai/useSample";
-import { NOT_ARRIVED } from "../settings/PickListEditor";
 
 const LANGUAGES = [{ id: "en", label: "English" }, { id: "ko", label: "한국어" }, { id: "other", label: "Other" }];
 
@@ -35,13 +36,16 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   const hasDraft = useHasDraft();
   const [tailoring, setTailoring] = useState(hasDraft);
   const guard = useDraftGuard();
-  const answer = state.answers[id];
-  if (!answer) return <Drawer open title="Answer not found" onClose={onClose}><p className="muted">This answer no longer exists.</p></Drawer>;
+  const answer = recordAt(state.answers, id);
+  if (!answer) {
+    const { title, why } = missingRecord(state, "answers", id);
+    return <Drawer open title={title} onClose={onClose}><p className="muted">{why}</p></Drawer>;
+  }
   // As Claude reads it in "Tailor with Claude". It can come from a form or an import.
   const title = shown(answer.title);
   const used = answerUsage(id, Object.values(state.applications));
   /** Until then, nobody can say that no application uses this. */
-  const known = state.fromServer.applications;
+  const known = maySayNone(state, "applications");
   const ro = repo.readOnly;
   const pl = settings.pickLists;
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
@@ -59,7 +63,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
   return (
     <Drawer open wide title={title} onClose={onClose}
       closeGuard={guard.mayLeave}
-      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || used.length > 0 || ro} title={!known && !ro ? NOT_ARRIVED : used.length ? "Detach it from applications first" : undefined} onClick={() => void remove()}>Delete answer</button></>}>
+      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || used.length > 0 || ro} title={!known && !ro ? notAllHere(state) : used.length ? "Detach it from applications first" : undefined} onClick={() => void remove()}>Delete answer</button></>}>
       <div className="grid-2">
         <SelectField label="Kind" value={answer.kindId} options={pl.answerKinds} onChange={(v) => (v ? patch({ kindId: v }) : false)} allowEmpty={false} disabled={ro} />
         <TextField label="Title" value={answer.title} onCommit={(v) => (v.trim() ? patch({ title: v.trim() }) : false)} disabled={ro} />
@@ -84,7 +88,7 @@ export function AnswerEditor({ id, onClose }: { id: string; onClose: () => void 
       )}
       {tailoring || hasDraft ? <DraftPanel sample={sampleCap} answer={answer} onClose={() => setTailoring(false)} guard={guard} /> : null}
       <h3>{known ? `Used in ${used.length} application${used.length === 1 ? "" : "s"}` : "Used in"}</h3>
-      {used.length ? <ul>{used.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{companyName(state.companies, a.companyId)} · {a.title}</a></li>)}</ul> : <p className="muted">{known ? "Attach it from an application's Answers tab." : NOT_ARRIVED}</p>}
+      {used.length ? <ul>{used.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{appLabel(state, a)}</a></li>)}</ul> : <p className="muted">{known ? "Attach it from an application's Answers tab." : notAllHere(state)}</p>}
     </Drawer>
   );
 }

@@ -1,12 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { DateTime } from "luxon";
-import { dueThisWeek, followUpFlags, overdue, upcomingInterviews } from "../../src/domain/agenda";
+import { followUpFlags } from "../../src/domain/agenda";
 import { followUpDue } from "../../src/domain/contacts";
 import { formatDay, formatForHome, formatInstant, isPastDate, rawDate, toLocalInputValue } from "../../src/domain/dates";
 import { defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildCompany, buildContact, buildInterview } from "../../src/domain/factories";
 import { bucketFor, formatSlot, groupInterviews, roundsFor } from "../../src/domain/interviews";
 import { kanbanColumns } from "../../src/domain/kanban";
+import { tasksOf } from "../../src/domain/tasks";
+import { interviewsAhead } from "../../src/domain/upcoming";
 
 const NOW = "2026-09-14T00:00:00.000Z";
 const TZ = "America/Toronto";
@@ -40,9 +42,8 @@ describe.each(BAD)("a date stored as %s", (_name, bad) => {
         good: interview("good", { scheduledAt: { at: "2026-09-16T14:00:00.000Z", tz: TZ } }),
       },
     };
-    expect(overdue(records, settings, now).map((i) => i.applicationId)).toEqual(["late", "later"]);
-    expect(dueThisWeek(records, settings, now).map((i) => `${i.kind}:${i.applicationId}`)).toEqual(["nextAction:good", "interview:good"]);
-    expect(upcomingInterviews(Object.values(records.interviews), TZ, now).map((i) => i.id)).toEqual(["good"]);
+    expect(tasksOf(records, settings, now).filter((t) => t.day).map((t) => `${t.list}:${t.key}`)).toEqual(["late:late:step", "late:later:step", "next:good:step"]);
+    expect(interviewsAhead(records, settings, now).map((i) => i.id)).toEqual(["good"]);
   });
 
   it("does not claim that a contact is due for a follow-up", () => {
@@ -106,8 +107,7 @@ describe.each([["bare text", "2026-12-20", "2026-12-20"], ["a list", ["2026-12-2
         interviews: { bad: interview("bad", { applicationId: "bad", scheduledAt: bad }) },
       };
       const soon = DateTime.fromISO("2026-12-19T13:00:00.000Z", { zone: "utc" });
-      expect(dueThisWeek(records, settings, soon)).toEqual([]);
-      expect(overdue(records, settings, soon.plus({ years: 1 }))).toEqual([]);
+      expect([tasksOf(records, settings, soon), interviewsAhead(records, settings, soon)]).toEqual([[], []]);
       expect(bucketFor(bad as never, TZ, soon)).toBe("unscheduled");
     });
   },

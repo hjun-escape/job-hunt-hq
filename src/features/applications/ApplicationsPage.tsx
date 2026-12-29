@@ -1,22 +1,25 @@
 import { useMemo, useState } from "react";
-import { navigate } from "../../app/router";
+import { entryNow, navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
+import { useAtEntry } from "../../app/wayBack";
 import { allTags, emptyFilter, filterApplications, type AppFilter, type SponsorshipFilter } from "../../domain/applicationFilters";
-import { dayOf, daysToDeadline, formatDay, formatForHome, isPastDate, rawAt, rawDate, sortDate, urgency, type Urgency } from "../../domain/dates";
+import { dayOf, daysToDeadline, formatDay, formatForHome, isPastDate, rawAt, rawDate, readDate, sortDate, urgency, type Urgency } from "../../domain/dates";
 import { slotOf } from "../../domain/interviews";
 import { boardOrder } from "../../domain/kanban";
+import { companyLabel } from "../../domain/notLoaded";
 import { priorityScore } from "../../domain/scoring";
-import { companyName, textOf, titleOf } from "../../domain/stage";
+import { hasStep, isWaiting, stepText, textOf, titleOf } from "../../domain/stage";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { moreMayCome } from "../../store/store";
 import { Chip, PickChip } from "../../ui/Chip";
-import { Table } from "../../ui/Table";
+import { inOnePiece, Table } from "../../ui/Table";
+import { Shown } from "../../ui/Shown";
 import type { Column, SortDir } from "../../ui/sortRows";
 import { ApplicationDetail, type Tab } from "./ApplicationDetail";
 import { ColumnChooser } from "./ColumnChooser";
 import { loadColumnPrefs, saveColumnPrefs } from "./columnPrefs";
 import { KanbanBoard } from "./KanbanBoard";
-import { QuickAdd, QuickAddButton } from "./QuickAdd";
 
 const URGENCY_COLOR: Record<Urgency, ColorToken> = { overdue: "red", urgent: "red", soon: "amber", later: "gray" };
 const SPONSORSHIP_OPTIONS: { value: SponsorshipFilter; label: string }[] = [
@@ -27,13 +30,35 @@ export function ApplicationsPage({ parts, query }: PageProps) {
   const { repo } = useApp();
   const state = useAppState();
   const settings = useSettings();
-  const [filter, setFilter] = useState<AppFilter>(emptyFilter());
-  const [sortKey, setSortKey] = useState(() => (loadColumnPrefs().includes("deadline") ? "deadline" : "company"));
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
-  const [adding, setAdding] = useState(false);
-  const [tab, setTab] = useState<Tab>("overview");
+  /** The stage that the address names, empty where it names none. */
+  const named = query.get("status") ?? "";
+  /** The last one that was taken from the address, and at which entry of the history. The page takes it once for each new entry, as from a
+   * bookmark, and where the address names another one. So what the person has chosen since is still there after a look at a job. */
+  const entry = entryNow(), [taken, setTaken] = useAtEntry("applications stage taken", { stage: named, entry });
+  const [chosen, setChosen] = useAtEntry<AppFilter>("applications filter", () => ({ ...emptyFilter(), statusId: named }));
+  if (named && (named !== taken.stage || entry !== taken.entry)) {
+    setTaken({ stage: named, entry });
+    setChosen({ ...chosen, statusId: named });
+  }
+  const tags = useMemo(() => allTags(Object.values(state.applications)), [state.applications]);
+  /** What is chosen, without what its box does not offer any more: it would say "Any" and hide jobs. A stage, a country or a channel
+   * can be deleted in another window meanwhile, and the last job with a tag can lose it. */
+  const filter = useMemo(() => {
+    const { statuses, countries, channels } = settings.pickLists;
+    const inList = (list: { id: string }[], id: string) => (list.some((entry) => entry.id === id) ? id : "");
+    return {
+      ...chosen, statusId: inList(statuses, chosen.statusId), countryId: inList(countries, chosen.countryId),
+      channelId: inList(channels, chosen.channelId), tag: tags.includes(chosen.tag) ? chosen.tag : "",
+    };
+  }, [chosen, settings, tags]);
   const [visible, setVisible] = useState<string[]>(loadColumnPrefs);
-  // The chosen tab stays when the drawer moves to another application, and is forgotten when it closes.
+  const [sortKey, setSortKey] = useAtEntry("applications sort column", () => (visible.includes("deadline") ? "deadline" : "company"));
+  const [sortDir, setSortDir] = useAtEntry<SortDir>("applications sort direction", "asc");
+  // The column can have been hidden just now, or since the entry that Back leads to.
+  if (!visible.includes(sortKey)) { setSortKey("company"); setSortDir("asc"); }
+  const [tab, setTab] = useAtEntry<Tab>("application tab", "overview");
+  // The chosen tab stays when the drawer moves to another application, and is forgotten when it closes. Back and Forward lead to the
+  // one that was chosen there.
   if (!parts[0] && tab !== "overview") setTab("overview");
   const pl = settings.pickLists;
   const tz = settings.homeTz;
@@ -44,11 +69,12 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     () => filterApplications(Object.values(state.applications), filter, { companies: state.companies, settings }),
     [state.applications, state.companies, settings, filter],
   );
+  /** What it says without a row while more can come. A text also looks in the names of the companies. */
+  const coming = moreMayCome(state, "applications", ...(filter.text.trim() ? ["companies" as const] : []));
   const stageOrder = useMemo(() => new Map(boardOrder(settings).map((s, place) => [s.id, place])), [settings]);
-  const tags = useMemo(() => allTags(Object.values(state.applications)), [state.applications]);
 
   const columns: Column<Application>[] = [
-    { key: "company", header: "Company", render: (a) => <strong>{companyName(state.companies, a.companyId)}</strong>, sortValue: (a) => textOf(state.companies[a.companyId]?.name) },
+    { key: "company", header: "Company", render: (a) => <strong>{companyLabel(state, a.companyId)}</strong>, sortValue: (a) => textOf(state.companies[a.companyId]?.name) },
     { key: "title", header: "Role", render: (a) => <>{titleOf(a)}{a.reqId ? <span className="muted"> · {a.reqId}</span> : null}</>, sortValue: (a) => textOf(a.title) },
     {
       key: "where", header: "Where",
@@ -72,6 +98,7 @@ export function ApplicationsPage({ parts, query }: PageProps) {
       render: (a) => {
         const f = a.deadline ? formatForHome(a.deadline, tz) : null;
         if (!a.deadline || !f?.home) return <span className="muted">—</span>;
+        if (!readDate(a.deadline.at)) return <span className="chip chip-gray chip-text">{f.home}</span>; // the text that an import stored
         const u = urgency(daysToDeadline(a.deadline, tz));
         return <Chip color={URGENCY_COLOR[u]} title={f.source ?? undefined}>{f.home}</Chip>;
       },
@@ -80,9 +107,17 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     },
     {
       key: "next", header: "Next action",
-      render: (a) => a.nextAction ? (
-        <>{a.nextAction}{a.nextActionDue ? <span className={isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"}> {rawDate(a.nextActionDue)}</span> : null}</>
-      ) : <span className="muted">—</span>,
+      render: (a) => {
+        if (!hasStep(a)) return <span className="muted">—</span>;
+        const waits = isWaiting(a), due = rawDate(a.nextActionDue);
+        return (
+          <>
+            {waits ? <span className="muted">Waiting </span> : null}
+            {stepText(a)}
+            {a.nextActionDue ? <>{" "}<span className={!waits && isPastDate(a.nextActionDue, tz) ? "chip chip-red" : "muted"} style={inOnePiece(due)}>{due}</span></> : null}
+          </>
+        );
+      },
       sortValue: (a) => sortDate(a.nextActionDue),
     },
     { key: "channel", header: "Channel", render: (a) => <PickChip list={pl.channels} id={a.channelId} />, sortValue: (a) => a.channelId },
@@ -94,11 +129,10 @@ export function ApplicationsPage({ parts, query }: PageProps) {
     if (key === sortKey) setSortDir(sortDir === "asc" ? "desc" : "asc");
     else { setSortKey(key); setSortDir("asc"); }
   };
-  const set = (p: Partial<AppFilter>) => setFilter({ ...filter, ...p });
+  const set = (p: Partial<AppFilter>) => setChosen({ ...filter, ...p });
   const chooseColumns = (keys: string[]) => {
     setVisible(keys);
     saveColumnPrefs(keys);
-    if (!keys.includes(sortKey)) { setSortKey("company"); setSortDir("asc"); }
   };
   const openDetail = (id: string) => navigate(`/applications/${id}${viewQuery}`);
 
@@ -112,11 +146,10 @@ export function ApplicationsPage({ parts, query }: PageProps) {
             <button type="button" className={view === "board" ? "btn primary" : "btn"} aria-pressed={view === "board"} onClick={() => navigate("/applications?view=board")}>Board view</button>
           </div>
           {view === "table" ? <ColumnChooser visible={visible} onChange={chooseColumns} /> : null}
-          <QuickAddButton onClick={() => setAdding(true)} />
         </div>
       </div>
-      <div className="toolbar">
-        <label className="field"><span className="field-label">Search</span><input value={filter.text} onChange={(e) => set({ text: e.target.value })} placeholder="Company, title, city, tag" /></label>
+      <div className="toolbar filters">
+        <label className="field text-field"><span className="field-label">Search</span><input value={filter.text} onChange={(e) => set({ text: e.target.value })} placeholder="Company, title, city, tag" /></label>
         <label className="field"><span className="field-label">Filter by country</span>
           <select aria-label="Filter by country" value={filter.countryId} onChange={(e) => set({ countryId: e.target.value })}>
             <option value="">All</option>{pl.countries.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -147,17 +180,22 @@ export function ApplicationsPage({ parts, query }: PageProps) {
             <option value="">Any</option>{tags.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
-        <label className="row"><input type="checkbox" checked={filter.includeClosed} onChange={(e) => set({ includeClosed: e.target.checked })} /> Include closed</label>
-        <span className="muted">{rows.length} shown</span>
+        <div className="row">
+          <label className="row"><input type="checkbox" checked={filter.includeClosed} onChange={(e) => set({ includeClosed: e.target.checked })} /> Include closed</label>
+          <Shown rows={rows.length} coming={coming} />
+        </div>
       </div>
       {view === "board" ? (
-        <KanbanBoard apps={rows} includeClosed={filter.includeClosed || !!filter.statusId} selectedId={parts[0]} onOpen={openDetail} />
+        <>
+          {/* Its empty columns alone would say that there is none. */}
+          {rows.length === 0 && coming ? <p className="muted">{coming}</p> : null}
+          <KanbanBoard apps={rows} notKnown={rows.length === 0 && !!coming} includeClosed={filter.includeClosed || !!filter.statusId} selectedId={parts[0]} onOpen={openDetail} />
+        </>
       ) : (
         <Table rows={rows} columns={shownColumns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
           onRowClick={(a) => openDetail(a.id)} selectedId={parts[0]}
-          emptyText={repo.readOnly ? "No applications match." : 'No applications match. Add one with "New application".'} />
+          emptyText={coming || (repo.readOnly ? "No applications match." : 'No applications match. Add one with "Add job".')} />
       )}
-      <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {parts[0] ? <ApplicationDetail key={parts[0]} id={parts[0]} tab={tab} onTab={setTab} onClose={() => navigate(`/applications${viewQuery}`)} /> : null}
     </section>
   );

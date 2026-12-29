@@ -19,7 +19,7 @@ describe("boxes that take no change", () => {
 
   it("look muted by one rule, whether they are switched off or read-only", () => {
     expect(selectors.split(",").map((one) => one.trim()).sort()).toEqual(["input:disabled", "input[readonly]", "select:disabled", "textarea:disabled", "textarea[readonly]"]);
-    expect(body).toContain("background: var(--surface-2)");
+    expect(body).toContain("background-color: var(--surface-2);"); // the short `background` would take the arrow of a drop-down away
   });
 
   it("keep the text as strong as in any other box, in light and in dark", () => {

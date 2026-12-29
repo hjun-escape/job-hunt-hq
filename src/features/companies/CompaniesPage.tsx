@@ -1,14 +1,17 @@
-import { useState } from "react";
 import { navigate } from "../../app/router";
 import type { PageProps } from "../../app/routes";
+import { useAtEntry } from "../../app/wayBack";
 import { formatDay, sortDate } from "../../domain/dates";
+import { notAllHere } from "../../domain/notLoaded";
 import { nameOf, textOf } from "../../domain/stage";
 import type { Company } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { maySayNone, moreMayCome } from "../../store/store";
 import { Chip } from "../../ui/Chip";
 import { Table } from "../../ui/Table";
-import type { Column, SortDir } from "../../ui/sortRows";
+import type { Column } from "../../ui/sortRows";
 import { useSaver } from "../../ui/useSaver";
+import { sortWith, type Sorting } from "../../ui/useSort";
 import { isEnter, lockedBox, useUnsent } from "../../ui/useUnsent";
 import { CompanyEditor, policyOf, sponsorshipNote } from "./CompanyEditor";
 
@@ -17,20 +20,21 @@ export function CompaniesPage({ parts }: PageProps) {
   const state = useAppState();
   const settings = useSettings();
   const { run } = useSaver();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useAtEntry("companies search", "");
   const [newName, setNewName, sendNewName] = useUnsent("new company name", "");
-  const [sortKey, setSortKey] = useState("name");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const sort = sortWith(useAtEntry<Sorting>("companies sorting", { sortKey: "name", sortDir: "asc" }));
 
-  const appCount = (id: string) => Object.values(state.applications).filter((a) => a.companyId === id).length;
+  /** None as long as the page can have only a part of the applications: before the storage has answered, and while a restore runs. */
+  const appCount = (id: string) => (maySayNone(state, "applications") ? Object.values(state.applications).filter((a) => a.companyId === id).length : null);
   const needle = q.trim().toLowerCase();
-  const rows = Object.values(state.companies).filter((c) => !needle || c.name.toLowerCase().includes(needle));
+  const all = Object.values(state.companies);
+  const rows = all.filter((c) => !needle || c.name.toLowerCase().includes(needle));
 
   const columns: Column<Company>[] = [
     { key: "name", header: "Company", render: (c) => <strong>{nameOf(c)}</strong>, sortValue: (c) => textOf(c.name) },
     { key: "hq", header: "HQ", render: (c) => c.hq ?? <span className="muted">—</span>, sortValue: (c) => c.hq ?? null },
     { key: "industry", header: "Industry", render: (c) => c.industry ?? <span className="muted">—</span>, sortValue: (c) => c.industry ?? null },
-    { key: "apps", header: "Applications", align: "right", render: (c) => appCount(c.id), sortValue: (c) => appCount(c.id) },
+    { key: "apps", header: "Applications", align: "right", render: (c) => appCount(c.id) ?? <span className="muted" title={notAllHere(state, "applications")}>—</span>, sortValue: (c) => appCount(c.id) },
     {
       key: "sponsorship", header: "Sponsorship",
       render: (c) => (
@@ -45,10 +49,7 @@ export function CompaniesPage({ parts }: PageProps) {
     { key: "updated", header: "Updated", render: (c) => formatDay(c.updatedAt), sortValue: (c) => sortDate(c.updatedAt) },
   ];
 
-  const onSort = (key: string) => {
-    if (key === sortKey) setSortDir(sortDir === "asc" ? "desc" : "asc");
-    else { setSortKey(key); setSortDir("asc"); }
-  };
+  const none = all.length > 0 ? "No companies match." : repo.readOnly ? "No companies yet." : "No companies yet. Add one above, or create an application and its company is created for you.";
   const create = () => {
     if (repo.readOnly || !newName.trim()) return;
     sendNewName((name) => run(async () => {
@@ -61,19 +62,19 @@ export function CompaniesPage({ parts }: PageProps) {
     <section>
       <h1>Companies</h1>
       <div className="toolbar">
-        <label className="field">
+        <label className="field text-field">
           <span className="field-label">Search</span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Company name" />
         </label>
-        <label className="field">
+        <label className="field text-field">
           <span className="field-label">New company</span>
           <input value={newName} {...lockedBox(repo.readOnly, newName)} onChange={(e) => setNewName(e.target.value)} placeholder="Name" onKeyDown={(e) => { if (isEnter(e)) create(); }} />
         </label>
         <button type="button" className="btn primary" onClick={create} disabled={repo.readOnly}>Add company</button>
       </div>
-      <Table rows={rows} columns={columns} sortKey={sortKey} sortDir={sortDir} onSort={onSort}
+      <Table rows={rows} columns={columns} sortKey={sort.sortKey} sortDir={sort.sortDir} onSort={sort.onSort}
         onRowClick={(c) => navigate(`/companies/${c.id}`)} selectedId={parts[0]}
-        emptyText={repo.readOnly ? "No companies yet." : "No companies yet. Add one above, or create an application and its company is created for you."} />
+        emptyText={moreMayCome(state, "companies") || none} />
       {parts[0] ? <CompanyEditor key={parts[0]} id={parts[0]} onClose={() => navigate("/companies")} /> : null}
     </section>
   );

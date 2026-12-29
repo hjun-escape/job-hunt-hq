@@ -2,9 +2,13 @@ import { describe, it, expect } from "vitest";
 import { buildAnswer, buildApplication, buildCompany, buildContact } from "../../src/domain/factories";
 import { searchAll } from "../../src/domain/search";
 import type { RecordSets } from "../../src/domain/types";
+import { emptyState } from "../../src/store/store";
 
 const NOW = "2026-09-14T00:00:00.000Z";
-const records: RecordSets = {
+const fromServer = { applications: true, companies: true, contacts: true, assets: true, answers: true, interviews: true, prep: true };
+const { gone } = emptyState();
+const records: RecordSets & { fromServer: typeof fromServer; gone: typeof gone; restoring: boolean } = {
+  fromServer, gone, restoring: false,
   applications: { app_1: buildApplication({ companyId: "co_1", title: "Backend Engineer", countryId: "CA", channelId: "linkedin", statusId: "applied" }, "app_1", NOW) },
   companies: { co_1: buildCompany({ name: "Shopify" }, "co_1", NOW), co_2: buildCompany({ name: "Shopping Cart Inc" }, "co_2", NOW) },
   contacts: { ct_1: buildContact({ name: "Dana Shop", relationshipId: "recruiter", companyId: "co_1" }, "ct_1", NOW) },
@@ -24,10 +28,15 @@ describe("searchAll", () => {
     expect(searchAll(some, "dana").map(({ title, subtitle }) => [title, subtitle])).toEqual([["Dana Fern", "Baker"], ["Dana Shop", "Shopify"]]);
   });
 
-  it("is case-insensitive, trims, returns nothing for a blank query, and caps results", () => {
+  it("is case-insensitive, trims, and returns nothing for a blank query", () => {
     expect(searchAll(records, "  BACKEND ")).toHaveLength(1);
     expect(searchAll(records, "   ")).toEqual([]);
-    expect(searchAll(records, "o", 2)).toHaveLength(2);
+  });
+
+  it("finds the contact and the answer behind any number of jobs", () => {
+    const many = Object.fromEntries(Array.from({ length: 300 }, (_, n) => [`app_${n}`, { ...records.applications.app_1, id: `app_${n}` }]));
+    const kinds = searchAll({ ...records, applications: many }, "shop").map(({ kind }) => kind);
+    expect([kinds.length, kinds.filter((kind) => kind === "application").length, kinds.slice(-2)]).toEqual([304, 300, ["contact", "answer"]]);
   });
 
   it("reads what is no text as its text, and a name that is missing as an empty one", () => {
@@ -51,5 +60,13 @@ describe("searchAll", () => {
     const found = (query: string) => searchAll(some, query).map(({ kind, title, subtitle }) => [kind, title, subtitle]);
     expect([found("backend"), found("dana")]).toEqual([[["application", "Backend Engineer", "?"]], [["contact", "Dana Fern", ""], ["contact", "Dana Shop", "Recruiter"]]]);
     expect([found("?"), found("shopify")]).toEqual([[], [["answer", "Why Shopify", ""]]]);
+  });
+
+  it("says of a company that is missing that it is not loaded until the storage has answered for the companies, and finds nothing by that", () => {
+    const { co_2 } = records.companies, some = { ...records, companies: { co_2 }, contacts: { ct_1: { ...records.contacts.ct_1, title: "Recruiter" } } };
+    const found = (query: string, companies: boolean) => searchAll({ ...some, fromServer: { ...fromServer, companies } }, query).map(({ title, subtitle }) => [title, subtitle]);
+    expect([found("backend", false), found("backend", true)]).toEqual([[["Backend Engineer", "Company not loaded"]], [["Backend Engineer", "?"]]]);
+    expect([found("dana", false), found("dana", true)]).toEqual([[["Dana Shop", "Company not loaded"]], [["Dana Shop", "Recruiter"]]]);
+    expect(["not loaded", "company", "loaded"].map((query) => found(query, false))).toEqual([[], [], []]);
   });
 });

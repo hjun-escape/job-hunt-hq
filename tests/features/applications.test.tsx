@@ -32,7 +32,7 @@ describe("Applications", () => {
 
   it("quick-adds an application, creating the company, and opens it", async () => {
     const db = await open("#/applications");
-    fireEvent.click(screen.getByRole("button", { name: "New application" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add job" }));
     fireEvent.change(await screen.findByLabelText("Role title"), { target: { value: "Backend Engineer" } });
     fireEvent.change(screen.getByLabelText("Company"), { target: { value: "Shopify" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
@@ -48,7 +48,7 @@ describe("Applications", () => {
     const { db, asked, lose, refuse } = gapDb(real);
     window.location.hash = "#/applications";
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db) }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New application" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add job" }));
     fireEvent.change(await screen.findByLabelText("Role title"), { target: { value: "Backend Engineer" } });
     fireEvent.change(screen.getByLabelText("Company"), { target: { value: "Fernway" } });
     act(lose);
@@ -98,7 +98,7 @@ describe("Applications", () => {
     window.location.hash = "#/applications";
     render(<App capabilities={{ ...absentCapabilities(), db: Promise.resolve(db) }} />);
     await screen.findByRole("heading", { name: "Applications" });
-    fireEvent.click(screen.getByRole("button", { name: "New application" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add job" }));
     expect(await screen.findByText(/no open status/i)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -127,6 +127,21 @@ describe("Applications", () => {
     expect(screen.queryByRole("button", { name: "Channel" })).toBeNull();
     expect(loadColumnPrefs()).not.toContain("channel");
     expect((screen.getByRole("checkbox", { name: "Show Company column" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("closes the chooser with Escape, with a press beside it and when the focus goes elsewhere, and leaves the focus with somebody", async () => {
+    localStorage.clear();
+    await open("#/applications");
+    const button = screen.getByRole("button", { name: "Columns" }), tick = () => screen.getByRole("checkbox", { name: "Show Channel column" }), isOpen = () => screen.queryByRole("group", { name: "Visible columns" }) !== null;
+    fireEvent.click(button); act(() => tick().focus()); fireEvent.pointerDown(tick());
+    expect(isOpen()).toBe(true);
+    fireEvent.keyDown(tick(), { key: "Escape" });
+    expect([isOpen(), button.getAttribute("aria-expanded"), document.activeElement]).toEqual([false, "false", button]);
+    fireEvent.click(button); fireEvent.pointerDown(screen.getByRole("main"));
+    expect(isOpen()).toBe(false);
+    const other = screen.getByLabelText("Filter by tag");
+    fireEvent.click(button); act(() => tick().focus()); act(() => other.focus());
+    expect(isOpen()).toBe(false);
   });
 
   it("falls back to sorting by company when the sorted column is hidden", async () => {
@@ -333,7 +348,7 @@ describe("a deadline that is stored as a day alone", () => {
     expect([head.getAttribute("aria-sort"), rows()]).toEqual(["descending", ["words", "next", "day", "evening", "morning", "eve", "text", "us", "none"]]);
   });
 
-  it("stands behind a time of that day also where it holds one itself, in the column and in Due this week", async () => {
+  it("stands behind a time of that day also where it holds one itself, in the column and on the dashboard", async () => {
     localStorage.clear();
     vi.useFakeTimers({ toFake: ["Date"], now: DateTime.fromISO("2026-12-28T09:00", { zone: TZ }).toMillis() });
     await open("#/applications", async (db) => {
@@ -349,8 +364,10 @@ describe("a deadline that is stored as a day alone", () => {
     const table = screen.getByRole("columnheader", { name: /Deadline/ }).closest("table")!;
     expect([jobs(table), words(table)]).toEqual([ORDER, WORDS]);
     window.location.hash = "#/";
-    const due = await screen.findByRole("region", { name: "Due this week" });
-    expect([jobs(due), words(due)]).toEqual([ORDER, WORDS]);
+    const next = await screen.findByRole("region", { name: "Due next" }), today = screen.getByRole("region", { name: "Due today" });
+    // Nothing is due today, so the first of them stands there.
+    expect([...jobs(today), ...jobs(next)]).toEqual(ORDER);
+    expect([today, next].map((part) => [...part.querySelectorAll(".d-lead, .d-key, .d-note")].map((el) => el.textContent))).toEqual([["Next, Wed, Dec 30", "Closes at 10:00"], ["Wed, Dec 30", "Wed, Dec 30", "Wed, Dec 30"]]);
   });
 
   it.each(["2026-12-30T00:00:00", "2026-12-29T15:00:00Z"])("is that day in its own zone in the drawer too, where it holds a time itself: %s", async (at) => {

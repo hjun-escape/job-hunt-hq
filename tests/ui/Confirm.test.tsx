@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
-import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ConfirmProvider, useConfirm, type ConfirmRequest } from "../../src/ui/Confirm";
+import { Drawer } from "../../src/ui/Drawer";
 import { ToastProvider, useToast, type ToastApi } from "../../src/ui/Toast";
+import { click, ownClock, tap } from "./clicks";
 
 function Harness({ typed, onResult }: { typed?: string; onResult: (v: boolean) => void }) {
   const confirm = useConfirm();
@@ -101,6 +103,14 @@ describe("a question without words of its own", () => {
     await press("Delete");
     expect(answered.mock.calls).toEqual([[true]]);
   });
+});
+
+it("stays when text is selected out of it, and is a No with a press that begins beside it", async () => {
+  const answered = await page().ask(), beside = box().parentElement!;
+  fireEvent.mouseDown(screen.getByText("This cannot be undone.")); await act(async () => { fireEvent.click(beside); });
+  expect(answered).not.toHaveBeenCalled();
+  fireEvent.mouseDown(beside); await act(async () => { fireEvent.click(beside); });
+  expect(answered.mock.calls).toEqual([[false]]);
 });
 
 describe("cancelLabel", () => {
@@ -444,5 +454,227 @@ describe("a second question while one is open", () => {
     await escape();
     expect([first.mock.calls, second.mock.calls]).toEqual([[[false]], [[false]]]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+describe("a key that goes on while a question comes and goes", () => {
+  const NOON = Date.parse("2026-12-27T12:00:00.000Z");
+  const answers: boolean[] = [];
+  const heard = vi.fn();
+  let ask!: (also?: ConfirmRequest["also"]) => void;
+  /** A page with a button that asks, and with more that can have the focus when something else does. */
+  function Asks() {
+    const confirm = useConfirm();
+    ask = (also) => void confirm({ title: "Delete it?", message: "It will be gone.", confirmLabel: "Delete", also }).then((answer) => answers.push(answer));
+    return (
+      <>
+        <button type="button" onClick={() => ask()}>Ask</button>
+        <a href="#/companies">Oakline</a>
+        <textarea aria-label="Notes" />
+        <article tabIndex={0} onKeyDown={heard}>Fernway</article>
+      </>
+    );
+  }
+  beforeEach(() => {
+    answers.length = 0;
+    heard.mockClear();
+    vi.useFakeTimers({ toFake: ["Date"], now: NOON });
+    render(<ConfirmProvider><Asks /></ConfirmProvider>);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  const isOpen = () => screen.queryByRole("alertdialog") !== null;
+  /** What a browser does with a key: what has the focus hears it, and Enter or Space presses a button unless that is prevented.
+   * Gives whether it was not. */
+  const send = async (key: string, repeat: boolean) => {
+    const on = document.activeElement!;
+    let goesOn = false;
+    await act(async () => {
+      goesOn = fireEvent.keyDown(on, { key, repeat });
+      if (goesOn && on.matches("button") && ["Enter", " "].includes(key)) fireEvent.click(on);
+    });
+    return goesOn;
+  };
+  const down = (key = "Enter") => send(key, false);
+  /** How many of ten repeats still did something. */
+  const hold = async (key = "Enter") => { let n = 0; for (let i = 0; i < 10; i++) { later(90); if (await send(key, true)) n++; } return n; };
+
+  it("asks once and answers once, however long Enter is held down", async () => {
+    button("Ask").focus();
+    expect([await down(), await hold(), isOpen(), document.activeElement, answers]).toEqual([true, 0, true, button("Cancel"), []]);
+    expect([await down(), await hold(), isOpen(), document.activeElement, answers]).toEqual([true, 0, false, button("Ask"), [false]]);
+    expect([await down(), isOpen()]).toEqual([true, true]); // a press of its own
+    button("Delete").focus();
+    expect([await down(), await hold(), isOpen(), document.activeElement, answers]).toEqual([true, 0, false, button("Ask"), [false, true]]);
+  });
+
+  it.each([["a link", () => screen.getByRole("link")], ["a text", () => screen.getByRole("textbox")], ["a card with keys of its own", () => screen.getByRole("article")]])("does nothing to %s that gets the focus back while Enter is held down", async (_what, asker) => {
+    asker().focus();
+    await act(async () => ask());
+    expect([await down(), document.activeElement, await hold(), heard.mock.calls.length]).toEqual([true, asker(), 0, 0]);
+  });
+
+  it("lets Enter go on in the text where it went down, and any other key everywhere", async () => {
+    screen.getByRole("textbox").focus();
+    expect([await down(), await hold(), await down(" "), await hold(" ")]).toEqual([true, 10, true, 10]);
+    button("Ask").focus();
+    expect(await hold("ArrowDown")).toBe(10);
+  });
+
+  it.each(["Enter", " "].flatMap((key) => ["Cancel", "Delete"].map((answer) => [key, answer])))("takes a second \"%s\" right after one on %s for the same press", async (key, answer) => {
+    button("Ask").focus();
+    await down();
+    later(600);
+    button(answer).focus();
+    await down(key);
+    for (const ms of [0, 300, 299]) { later(ms); expect([await down(key), isOpen()], `${ms} ms more`).toEqual([false, false]); }
+    later(1);
+    expect([await down(key), isOpen()]).toEqual([true, true]);
+  });
+
+  it.each(["Enter", " "].flatMap((key) => ["Ask", "Notes"].map((asker) => [key, asker])))("takes a second \"%s\" that is held down past that time for the same press until it is up, on %s", async (key, asker) => {
+    const on = asker === "Ask" ? button("Ask") : screen.getByRole("textbox");
+    on.focus();
+    await act(async () => ask());
+    await down(key);
+    later(130);
+    expect([document.activeElement, await down(key), await hold(key), isOpen()]).toEqual([on, false, 0, false]); // for 900 ms
+    expect([await down("Shift"), await hold(key), isOpen()]).toEqual([true, 0, false]); // the first key is still down
+    expect([await down(key), isOpen()]).toEqual([true, asker === "Ask"]);
+    if (asker === "Notes") expect(await hold(key)).toBe(10); // a new press goes on in a text
+  });
+
+  /** Holds Space down for so long on a computer that repeats no keys. A browser presses the button only as the key comes up. */
+  const space = async (ms = 0) => {
+    const on = document.activeElement!;
+    let goesOn = false;
+    await act(async () => { goesOn = fireEvent.keyDown(on, { key: " " }); });
+    later(ms);
+    await act(async () => { fireEvent.keyUp(on, { key: " " }); if (goesOn && on.matches("button")) fireEvent.click(on); });
+    return goesOn;
+  };
+  it.each(["Cancel", "Delete"])("counts the time of a Space on %s from when it comes up", async (answer) => {
+    button("Ask").focus();
+    expect([await space(), isOpen()]).toEqual([true, true]);
+    later(5000); button(answer).focus();
+    expect([await space(650), isOpen(), answers.length]).toEqual([true, false, 1]);
+    later(100); expect([await space(650), isOpen()]).toEqual([false, false]);
+    // The one that was stopped begins no time of its own.
+    expect([await space(), isOpen()]).toEqual([true, true]);
+    later(5000); button(answer).focus(); await space(650);
+    later(599); expect([await space(), isOpen()]).toEqual([false, false]);
+    later(1); expect([await space(), isOpen()]).toEqual([true, true]);
+  });
+  it.each(["Enter", " "])("lets another key go on that is held down after a \"%s\" that was stopped", async (key) => {
+    screen.getByRole("textbox").focus();
+    await act(async () => ask());
+    await down(key);
+    expect([document.activeElement, await down(key)]).toEqual([screen.getByRole("textbox"), false]);
+    for (const other of ["Backspace", "ArrowLeft"]) expect([await down(other), await hold(other)], other).toEqual([true, 10]);
+  });
+
+  it("presses a button once that keeps the focus, such as the one more step of a question", async () => {
+    const onPress = vi.fn();
+    await act(async () => ask({ label: "Save a copy", onPress }));
+    button("Save a copy").focus();
+    expect([await down(), await hold(), document.activeElement, onPress.mock.calls.length]).toEqual([true, 0, button("Save a copy"), 1]);
+  });
+
+  it("keeps the second one from the answers of a question that follows, and neither from those of the same nor from a message above it", async () => {
+    await act(async () => ask({ label: "Save a copy", onPress: () => {} }));
+    screen.getByRole("link").focus(); // stands for a button of a message
+    expect([await down(), await down()]).toEqual([true, true]);
+    button("Save a copy").focus();
+    await down();
+    button("Delete").focus();
+    expect([await down(), answers]).toEqual([true, [true]]);
+    await act(async () => ask());
+    expect([document.activeElement, await down(), isOpen(), answers]).toEqual([button("Cancel"), false, true, [true]]);
+  });
+
+  it("takes no space for a second one that is typed into the text right after an answer", async () => {
+    screen.getByRole("textbox").focus();
+    for (const [answer, typed] of [["Enter", [" "]], ["Enter", ["I", " "]], ["Enter", ["I", "Enter"]], [" ", ["I", " "]]] as const) {
+      await act(async () => ask());
+      await down(answer);
+      expect(document.activeElement).toBe(screen.getByRole("textbox"));
+      for (const key of typed) expect(await down(key), `${answer}, ${typed}`).toBe(true);
+    }
+  });
+
+  it("takes nothing for a second one after Escape, or when the clock was set back", async () => {
+    button("Ask").focus();
+    await down();
+    await escape();
+    expect(await down("Escape")).toBe(true); // it closes the record that asked
+    expect([await down(), isOpen()]).toEqual([true, true]);
+    await down();
+    later(-3_600_000);
+    expect([await down(), isOpen(), answers]).toEqual([true, true, [false, false]]);
+  });
+});
+
+describe("the second click of a double one", () => {
+  /** A button that asks, and what the answers were. */
+  const show = () => { const onResult = vi.fn(); render(<ConfirmProvider><Harness onResult={onResult} /></ConfirmProvider>); return onResult; };
+
+  it("answers no question that the first one asked, neither on an answer nor beside the box", async () => {
+    const onResult = show();
+    await click(screen.getByText("open"));
+    for (const el of [button("Delete"), button("Cancel"), box(), box().parentElement!]) await click(el, 2);
+    expect([onResult.mock.calls.length, screen.queryAllByRole("alertdialog").length]).toEqual([0, 1]);
+    await click(button("Delete"));
+    expect([onResult.mock.calls, screen.queryByRole("alertdialog")]).toEqual([[[true]], null]);
+  });
+  it("counts where both began in it, and each question is a new one", async () => {
+    const onResult = show();
+    await click(screen.getByText("open")); await click(box()); await click(box().parentElement!, 2);
+    expect(onResult.mock.calls).toEqual([[false]]);
+    await click(screen.getByText("open")); await click(box().parentElement!, 2);
+    expect([onResult.mock.calls.length, screen.queryAllByRole("alertdialog").length]).toEqual([1, 1]);
+  });
+  it("leaves a record alone that the question lay over: the first one was the answer", async () => {
+    const onClose = vi.fn();
+    render(<ConfirmProvider><Drawer open title="T" onClose={onClose}><Harness onResult={() => {}} /></Drawer></ConfirmProvider>);
+    await click(screen.getByText("open")); await click(button("Cancel")); await click(screen.getByRole("dialog").parentElement!, 2);
+    expect(onClose).not.toHaveBeenCalled();
+    await click(screen.getByRole("dialog").parentElement!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it("leaves a page alone that the question lay over", async () => {
+    const onResult = show();
+    for (const answer of ["Cancel", "Delete"]) { await click(screen.getByText("open")); await click(button(answer)); await click(screen.getByText("open"), 2); }
+    expect([onResult.mock.calls, screen.queryByRole("alertdialog")]).toEqual([[[false], [true]], null]);
+  });
+
+  describe("of a finger, whatever the browser counts it as", () => {
+    beforeEach(() => { ownClock(); });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("answers no question that the first one asked", async () => {
+      const onResult = show();
+      await wait(5000); await tap(screen.getByText("open")); await wait(499);
+      for (const nth of [1, 2, 3]) for (const el of [button("Delete"), button("Cancel"), box().parentElement!]) await tap(el, [0, 0], nth);
+      expect([onResult.mock.calls.length, screen.queryAllByRole("alertdialog").length]).toEqual([0, 1]);
+      await wait(500); await tap(button("Delete"));
+      expect([onResult.mock.calls, screen.queryByRole("alertdialog")]).toEqual([[[true]], null]);
+    });
+    it("leaves a record alone that the question lay over, however long that is open", async () => {
+      const pressed = vi.fn(), onClose = vi.fn();
+      render(<ConfirmProvider><Drawer open title="T" onClose={onClose}><Harness onResult={() => {}} /><button onClick={pressed}>Weaknesses</button></Drawer></ConfirmProvider>);
+      await wait(5000); await tap(screen.getByText("open")); await wait(5000);
+      await tap(button("Cancel")); await wait(150);
+      for (const nth of [1, 2]) { await tap(button("Weaknesses"), [0, 0], nth); await tap(screen.getByRole("dialog").parentElement!, [0, 0], nth); }
+      expect([pressed.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
+      await wait(500); await tap(button("Weaknesses"));
+      expect(pressed).toHaveBeenCalledTimes(1);
+    });
+    it("presses a box to tick each time that is tapped soon after an answer, where that was not", async () => {
+      render(<ConfirmProvider><Harness onResult={() => {}} /><input type="checkbox" /></ConfirmProvider>);
+      const ticked = () => screen.getByRole<HTMLInputElement>("checkbox").checked, tick = () => tap(screen.getByRole("checkbox"), [200, 163]); // 63 px below the answer
+      await wait(5000); await tap(screen.getByText("open")); await wait(5000); await tap(button("Cancel"), [200, 100]);
+      await wait(150); await tick(); expect(ticked()).toBe(true);
+      await wait(250); await tick(); expect(ticked()).toBe(false);
+    });
   });
 });

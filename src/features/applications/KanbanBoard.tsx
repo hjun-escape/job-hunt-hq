@@ -2,7 +2,8 @@ import { useContext, useLayoutEffect, useRef, useState, type DragEvent } from "r
 import { daysToDeadline, formatForHome, rawDate, urgency } from "../../domain/dates";
 import { nowIso } from "../../domain/ids";
 import { kanbanColumns } from "../../domain/kanban";
-import { companyName, textOf, titleOf } from "../../domain/stage";
+import { appLabel, companyLabel } from "../../domain/notLoaded";
+import { textOf, titleOf } from "../../domain/stage";
 import type { Application, ColorToken } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { Chip } from "../../ui/Chip";
@@ -19,6 +20,8 @@ const pageOf = (appId: string) => `/applications/${appId}`;
 
 interface Props {
   apps: Application[];
+  /** Whether there is no job here and more can still come. The columns are not called empty then. */
+  notKnown: boolean;
   includeClosed: boolean;
   selectedId?: string;
   onOpen: (id: string) => void;
@@ -45,7 +48,7 @@ function MoveMenu({ name, stored, move, hold, moved }: MoveMenuProps) {
   );
 }
 
-export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) {
+export function KanbanBoard({ apps, notKnown, includeClosed, selectedId, onOpen }: Props) {
   const { repo, store } = useApp();
   const state = useAppState();
   const settings = useSettings();
@@ -104,7 +107,6 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
     if (held?.id !== appId) changing.current = { appId };
     return saved;
   };
-  const label = (a: Application) => `${companyName(state.companies, a.companyId)} · ${a.title}`;
   // Later occurrences of a status label (two statuses sharing a display name) get a
   // disambiguated region name so screen readers and tests can tell the columns apart.
   const labelCounts = new Map<string, number>();
@@ -133,27 +135,27 @@ export function KanbanBoard({ apps, includeClosed, selectedId, onOpen }: Props) 
         {columns.map(({ status: s, apps: cards, gone }) => (
           <section key={s.id} className={over === s.id ? "kanban-col over" : "kanban-col"} aria-label={regionName(s)}
             onDragOver={(e) => { if (repo.readOnly || gone) return; e.preventDefault(); if (over !== s.id) setOver(s.id); }} onDragLeave={() => setOver(null)} onDrop={(e) => { if (!gone) onDrop(e, s.id); }}>
-            <h3 className="kanban-head">{s.label} <span className="muted">{cards.length}</span></h3>
+            <h3 className="kanban-head">{s.label} {notKnown ? null : <span className="muted">{cards.length}</span>}</h3>
             {cards.map((a) => {
               const deadline = a.deadline ? formatForHome(a.deadline, settings.homeTz) : null;
               return (
                 <article key={a.id} id={`kanban-card-${a.id}`} className={selectedId === a.id ? "kanban-card selected" : "kanban-card"} draggable={!repo.readOnly} tabIndex={0}
                   onDragStart={(e) => { e.dataTransfer.setData("text/plain", a.id); e.dataTransfer.effectAllowed = "move"; }}
                   onClick={() => onOpen(a.id)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(a.id); }}>
-                  <div><strong>{companyName(state.companies, a.companyId)}</strong></div>
+                  <div><strong>{companyLabel(state, a.companyId)}</strong></div>
                   <div>{titleOf(a)}</div>
                   <div className="row" style={{ marginTop: 4 }}>
                     {a.tier ? <Chip color="blue">{a.tier}</Chip> : null}
                     {a.deadline && deadline?.home ? <Chip color={URGENCY_COLOR[urgency(daysToDeadline(a.deadline, settings.homeTz))]} title={deadline.source ?? undefined}>{deadline.home}</Chip> : null}
                   </div>
                   <DraftPlace value={pageOf(a.id)}>
-                    <MoveMenu name={`Move ${label(a)} to`} stored={storedStage(a.id)} move={(statusId) => move(a.id, statusId)}
+                    <MoveMenu name={`Move ${appLabel(state, a)} to`} stored={storedStage(a.id)} move={(statusId) => move(a.id, statusId)}
                       hold={(waits) => (waits ? setHeld(a) : letGo(a.id))} moved={{ shown: rawDate(a.statusId), past: pastOf(a.id) }} />
                   </DraftPlace>
                 </article>
               );
             })}
-            {cards.length === 0 && !repo.readOnly ? <p className="muted kanban-empty">Drop here</p> : null}
+            {cards.length === 0 && !repo.readOnly && !notKnown ? <p className="muted kanban-empty">Drop here</p> : null}
           </section>
         ))}
       </div>

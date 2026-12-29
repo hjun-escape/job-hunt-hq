@@ -25,6 +25,10 @@ export function dayAloneOf(scheduledAt: ZonedInstant | undefined, homeTz: string
 export const bySlot = (homeTz: string) => (a: Interview, b: Interview): number =>
   compareDates(slotOf(a.scheduledAt, homeTz).at, slotOf(b.scheduledAt, homeTz).at);
 
+/** The end of a day or a week, taken from its start: where the clocks go back at midnight, Luxon takes any later time of it an
+ * hour into the next one. */
+const endOf = (time: DateTime, unit: "day" | "week"): DateTime => time.startOf(unit).endOf(unit);
+
 /** Buckets by the home-zone calendar: anything before now is past; weeks end on Sunday in the home zone.
  * A round without a time stands under the day that its line names, until that day is over in its own zone.
  * A time that cannot be read is no time: the round counts as not scheduled. */
@@ -36,10 +40,9 @@ export function bucketFor(scheduledAt: ZonedInstant | undefined, homeTz: string,
   if (!end || !t) return "unscheduled";
   const local = now.setZone(tz);
   if (end < local) return "past";
-  if (t <= local.endOf("day")) return "today";
-  const weekEnd = local.endOf("week");
-  if (t <= weekEnd) return "thisWeek";
-  if (t <= weekEnd.plus({ weeks: 1 })) return "nextWeek";
+  if (t <= endOf(local, "day")) return "today";
+  if (t <= endOf(local, "week")) return "thisWeek";
+  if (t <= endOf(local.plus({ weeks: 1 }), "week")) return "nextWeek";
   return "later";
 }
 

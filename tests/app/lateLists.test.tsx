@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../src/app/App";
 import { createFakeDownloads } from "../../src/capabilities/downloads";
@@ -8,7 +8,9 @@ import { buildBackup } from "../../src/domain/backup";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview } from "../../src/domain/factories";
 import { COLLECTIONS } from "../../src/domain/types";
+import { app, now } from "../domain/made";
 import { listAnswer, shown } from "../store/gapDb";
+import { go, openAt, pass } from "./openAt";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 const job = (fields: object) => buildApplication({ companyId: "co_2", title: "Baker", countryId: "CA", channelId: "linkedin", statusId: "applied", ...fields }, "app_1", NOW);
@@ -84,13 +86,17 @@ describe("the drawer of a record before the storage has answered for a list that
     "answers/an_1": ["Used in 0 applicationsAttach it from an application's Answers tab."],
   };
 
+  /** What it says of a list that the storage has answered for: a company of its applications or of its contacts, and a contact of the
+   * applications while the interviews are late. */
+  const KNOWN: Record<string, string> = { "companies/co_1 contacts": "Applications (0)None yet.", "companies/co_1 applications": "Contacts (0)No contacts at this company yet. Add them under Contacts.", "contacts/ct_1 interviews": "Not linked to any application yet. Pick this contact as referrer or recruiter on an application." };
   it.each(USED)("%s does not say that nothing names it: %s, %s", async (path, _name, list, user) => {
-    const { arrive } = await open(path, list);
-    expect(words()).toContain(WAITS);
-    expect(words()).not.toMatch(/None yet|yet\. (Add|Pick)|\(0\)|Used in 0|Attach it/);
+    const { arrive } = await open(path, list), known = KNOWN[`${path} ${list}`] ?? "";
+    expect(words()).toContain(list === "interviews" ? "Not all interviews have arrived yet." : WAITS);
+    expect(words()).toContain(known);
+    expect(words()?.replace(known, "")).not.toMatch(/None yet|yet\. (Add|Pick)|\(0\)|Used in 0|Attach it/);
     await arrive([]);
     for (const line of NOTHING[path]) expect(words()).toContain(line);
-    expect(words()).not.toContain(WAITS);
+    expect(words()).not.toMatch(/arrived yet/);
     await arrive([user]);
     expect(NOTHING[path].every((line) => words()?.includes(line))).toBe(list === "interviews");
   });
@@ -255,4 +261,14 @@ describe("an export before everything has arrived", () => {
     await arrive();
     expect(says(BACKUP)).toEqual([false, null]);
   });
+});
+
+it("a list that never says anything keeps nobody out for longer than 15 seconds, and says that it has not arrived", async () => {
+  onTestFinished(() => { vi.useRealTimers(); });
+  await openAt(now, { hash: "#/companies", apps: [app("Fernway")], db: (real) => ({ ...real, collection: (name: string) => ({ ...real.collection(name), ...(name === "prep" ? { onSnapshot: () => () => {} } : {}) }) }) as typeof real });
+  const isClosed = () => screen.queryByText("Connecting to storage…") !== null;
+  await pass(14_900); expect(isClosed()).toBe(true);
+  await pass(200); expect([isClosed(), screen.getByText("Fernway").tagName]).toEqual([false, expect.any(String)]);
+  expect(screen.queryByText("What you see may be out of date, and changes will not be saved.")).toBeNull();
+  await go("#/prep"); expect(screen.getByText("The prep items have not arrived yet.")).toBeTruthy();
 });

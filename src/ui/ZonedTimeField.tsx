@@ -4,6 +4,7 @@ import type { ZonedInstant } from "../domain/types";
 import { Note } from "./fields";
 import type { CommitOutcome } from "./useDraft";
 import { useDateDraft } from "./useDateDraft";
+import { useGoOn } from "./useGoOn";
 import { inUsedZone, otherZone, zoneOf, ZoneSelect } from "./ZoneSelect";
 
 interface Props {
@@ -37,6 +38,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
     },
   });
   const shown = value ? formatForHome(value, homeTz) : null;
+  const goOn = useGoOn();
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -44,7 +46,7 @@ export function ZonedTimeField({ label, value, homeTz, onCommit, disabled }: Pro
         <input aria-label={`${label} date and time`} disabled={disabled} {...dateBox(true)} />
         <ZoneSelect aria-label={`${label} timezone`} value={draft.tz} stored={storedTz} homeTz={homeTz} disabled={disabled} {...dropDown((tz) => ({ tz }))} />
         {/* Always there, so that nothing in the row moves when a date is saved in the middle of a click. */}
-        <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={() => clear({ date: "", tz: "", day: "" }, onCommit(undefined))}>Clear</button>
+        <button type="button" className="btn ghost" style={{ visibility: value ? "visible" : "hidden" }} disabled={disabled} onClick={(e) => { goOn(e, { add: "input" }); clear({ date: "", tz: "", day: "" }, onCommit(undefined)); }}>Clear</button>
       </div>
       <span className="field-hint">{shown && `${shown.home}${dayAlone ? ", no time given" : ""}${shown.source ? ` · ${shown.source} there` : ""}`}</span>
       <Note text={hint} />

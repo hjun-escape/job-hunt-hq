@@ -1,8 +1,10 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { DateTime } from "luxon";
 import { App } from "../../src/app/App";
 import { createFakeDb } from "../../src/capabilities/fakeDb";
 import { absentCapabilities } from "../../src/capabilities/types";
+import { makeDeadline } from "../../src/domain/dates";
 import { defaultProfile, defaultSettings } from "../../src/domain/defaults";
 import { buildAnswer, buildApplication, buildAsset, buildCompany, buildContact, buildInterview, buildPrep, type NewApplication } from "../../src/domain/factories";
 import type { Application, Settings } from "../../src/domain/types";
@@ -909,6 +911,103 @@ describe("a card on the board shows at once where it was moved", () => {
         back(STATUS);
         await landAll(land);
         expect([(await stored<Application>("applications/app_1")).statusId, await moves(stored), dropDown(STATUS).value, newMessages()]).toEqual(["saved", BOTH, "saved", []]);
+      });
+
+      describe("on the dashboard, and then in the drawer of the job", () => {
+        /** A job that has not been applied to, with a deadline that is so many days away. */
+        const due = (id: string, title: string, days: number) => ({ [`applications/${id}`]: job(id, title, { deadline: makeDeadline(DateTime.now().plus({ days }).toISODate(), "America/Toronto", true) }) });
+        const ALONE = due("app_1", "Baker", 3);
+        const button = () => document.querySelector<HTMLButtonElement>('[data-row="app_1:deadline"] button')!;
+        const press = (name: string) => { expect(button().getAttribute("aria-label")).toMatch(new RegExp(`^${name}: .*Fernway, Baker$`)); fireEvent.click(button()); };
+
+        it.each<[string, string, Record<string, object>]>([["the large task", "today", ALONE], ["one in a list below that", "next", { ...ALONE, ...due("app_2", "Miller", 2) }]])("by Mark applied for %s", async (_which, list, records) => {
+          const { land, stored } = await open("#/", { records });
+          expect(button().closest<HTMLElement>("[data-list]")!.dataset.list).toBe(list);
+          press("Mark applied");
+          await go(JOB);
+          expect(dropDown(STATUS).value).toBe("saved");
+          for (const stage of ["screening", "saved"]) step(STATUS, stage);
+          enter(STATUS);
+          await landAll(land);
+          expect([(await stored<Application>("applications/app_1")).statusId, await moves(stored), dropDown(STATUS).value, newMessages()]).toEqual(["saved", BOTH, "saved", []]);
+        });
+
+        /** Undo counts from 400 ms on. */
+        const pressUndo = () => {
+          const passed = performance.now() + 500;
+          vi.spyOn(performance, "now").mockImplementation(() => passed);
+          press("Undo");
+        };
+
+        it("by its Undo", async () => {
+          const { land, stored } = await open("#/", { records: ALONE });
+          press("Mark applied");
+          await landAll(land);
+          expect((await stored<Application>("applications/app_1")).statusId).toBe("applied");
+          pressUndo();
+          await go(JOB);
+          expect(dropDown(STATUS).value).toBe("applied");
+          for (const stage of ["screening", "applied"]) step(STATUS, stage);
+          enter(STATUS);
+          await landAll(land);
+          expect([(await stored<Application>("applications/app_1")).statusId, await moves(stored), dropDown(STATUS).value, newMessages()]).toEqual(["applied", [["saved", "applied"]], "applied", []]);
+        });
+
+        describe("by Mark applied and by its Undo at once, both on their way", () => {
+          const byKeys = (...stages: string[]) => (name: string) => { for (const stage of stages) step(name, stage); enter(name); };
+          const byPointer = (...stages: string[]) => (name: string) => { for (const stage of stages) choose(name, stage); };
+          /** All that is chosen after the Undo is newer than it. So the Undo takes back Mark applied, with its day, and nothing else. */
+          const NEXT: [string, (name: string) => void, string, string[][]][] = [
+            ["to Applied by pointer", byPointer("applied"), "applied", [["saved", "applied"]]],
+            ["to Applied by keys", byKeys("applied"), "applied", [["saved", "applied"]]],
+            ["by keys through Screening to Applied", byKeys("screening", "applied"), "applied", [["saved", "applied"]]],
+            ["to Screening and then to Applied", (name) => { byKeys("screening")(name); byKeys("applied")(name); }, "applied", [["saved", "screening"], ["screening", "applied"]]],
+            ["to Screening", byPointer("screening"), "screening", [["saved", "screening"]]],
+            ["by keys back to Saved", byKeys("screening", "saved"), "saved", []],
+            ["nowhere", () => {}, "saved", []],
+          ];
+          const PLACES: [string, string, string][] = [["in the drawer", JOB, STATUS], ["on the card of the board", BOARD, MENU]];
+          const now = async (stored: <T>(path: string) => Promise<T>, name: string) => {
+            const { statusId, appliedAt } = await stored<Application>("applications/app_1");
+            return [statusId, appliedAt, await moves(stored), dropDown(name).value, newMessages()];
+          };
+
+          it.each(PLACES.flatMap(([where, hash, name]) => NEXT.map(([how, go, last, log]) => [where, how, hash, name, go, last, log] as const)))("%s %s", async (_where, _how, hash, name, choice, last, log) => {
+            const { land, stored } = await open("#/", { records: ALONE });
+            press("Mark applied");
+            pressUndo();
+            await go(hash);
+            expect(dropDown(name).value).toBe("saved");
+            choice(name);
+            await landAll(land);
+            expect(await now(stored, name)).toEqual([last, undefined, log, last, []]);
+          });
+
+          it("where Mark applied is refused, which takes the Undo with it, and only that is said", async () => {
+            const { land, refuse, stored } = await open("#/", { records: ALONE });
+            press("Mark applied");
+            pressUndo();
+            await go(JOB);
+            choose(STATUS, "applied");
+            await refuse();
+            expect(newMessages()).toEqual([`Not saved: Apply before the deadline, Fernway, Baker. ${REFUSED}`]);
+            await landAll(land);
+            expect(await now(stored, STATUS)).toEqual(["applied", undefined, [["saved", "applied"]], "applied", []]);
+          });
+
+          it("where the Undo is refused, which says so", async () => {
+            const { land, refuse, stored } = await open("#/", { records: ALONE });
+            press("Mark applied");
+            pressUndo();
+            await go(JOB);
+            choose(STATUS, "applied");
+            await land();
+            await refuse();
+            expect(newMessages()).toEqual([`Not undone: Apply before the deadline, Fernway, Baker. ${REFUSED}`]);
+            await landAll(land);
+            expect(await now(stored, STATUS)).toEqual(["applied", expect.any(String), [["saved", "applied"]], "applied", []]);
+          });
+        });
       });
 
       // The card still shows its own move then, and knows nothing of the newer choice in the drawer.

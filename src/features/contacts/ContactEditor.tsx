@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { contactLinks, isContactReferenced } from "../../domain/contacts";
 import { rawDate } from "../../domain/dates";
+import { appLabelOf, COMPANY_NOT_LOADED, isOnItsWay, missingRecord, notAllHere, recordAt, withOnItsWay } from "../../domain/notLoaded";
 import { isRow } from "../../domain/profile";
-import { companyName, nameOf, noteInPlace, tagsOf, textOf } from "../../domain/stage";
+import { nameOf, noteInPlace, tagsOf, textOf } from "../../domain/stage";
 import type { Contact, ReferralStatus } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { asFarAsKnown, maySayNone } from "../../store/store";
 import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
 import { DateField, Field, NumberField, SelectField, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { namingChoice } from "../../ui/useChosen";
+import { useGoOn } from "../../ui/useGoOn";
 import { useSaver } from "../../ui/useSaver";
-import { NOT_ARRIVED } from "../settings/PickListEditor";
 import { REFERRAL_STATUSES } from "./referral";
 
 const REFERRAL = REFERRAL_STATUSES.map(({ id, label }) => ({ id, label }));
@@ -28,21 +30,23 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
   const state = useAppState();
   const settings = useSettings();
   const { status, run, erase } = useSaver();
+  const goOn = useGoOn();
   const confirm = useConfirm();
   const [useFor, setUseFor] = useState("");
   /** The parts that have a note, or had one since the drawer opened: its box stays when it is emptied. */
   const [noted, setNoted] = useState<Part[]>([]);
-  const contact = state.contacts[id];
+  const contact = recordAt(state.contacts, id);
   if (!contact) {
-    return <Drawer open title="Contact not found" onClose={onClose}><p className="muted">This contact no longer exists.</p></Drawer>;
+    const { title, why } = missingRecord(state, "contacts", id);
+    return <Drawer open title={title} onClose={onClose}><p className="muted">{why}</p></Drawer>;
   }
 
   const apps = Object.values(state.applications);
   const interviews = Object.values(state.interviews);
   const links = contactLinks(id, apps, interviews);
   const referenced = isContactReferenced(id, apps, interviews);
-  /** Until then, nobody can say that nothing names this contact. */
-  const known = state.fromServer.applications && state.fromServer.interviews;
+  /** Until then, nobody can say that no application or no round names this contact. */
+  const knowsApps = maySayNone(state, "applications"), knowsRounds = maySayNone(state, "interviews"), known = knowsApps && knowsRounds;
   const ro = repo.readOnly;
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   const patch = (p: Partial<Contact>) => run(() => repo.update("contacts", id, p));
@@ -59,8 +63,8 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
     return { reference: { ...held, ...change(held) } };
   });
   const setReferral = (p: Partial<Contact["referral"]>) => modify((c) => ({ referral: { ...referralOf(c), ...p } }));
-  const companies = Object.values(state.companies).map((c) => ({ id: c.id, label: nameOf(c) }));
-  const appLabel = (appId: string) => { const a = state.applications[appId]; return a ? `${companyName(state.companies, a.companyId)} · ${a.title}` : "(deleted application)"; };
+  const companies = withOnItsWay(Object.values(state.companies).map((c) => ({ id: c.id, label: nameOf(c) })), state, "companies", contact.companyId, COMPANY_NOT_LOADED);
+  const appLabel = (appId: string) => appLabelOf(state, appId);
   const isReference = contact.relationshipId === "reference";
   const isReferrer = contact.relationshipId === "referrer";
   const reference = refOf(contact), referral = referralOf(contact);
@@ -74,7 +78,7 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
 
   return (
     <Drawer open title={nameOf(contact)} onClose={onClose}
-      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || referenced || ro} title={!known && !ro ? NOT_ARRIVED : referenced ? "Unlink this contact from applications and interviews first" : undefined} onClick={() => void remove()}>Delete contact</button></>}>
+      footer={<><SaveIndicator status={status} /><button type="button" className="btn danger" disabled={!known || referenced || ro} title={!known && !ro ? notAllHere(state) : referenced ? "Unlink this contact from applications and interviews first" : undefined} onClick={() => void remove()}>Delete contact</button></>}>
       <div className="grid-2">
         <TextField label="Name" value={contact.name} onCommit={(v) => (v.trim() ? patch({ name: v.trim() }) : false)} disabled={ro} />
         <SelectField label="Relationship" value={contact.relationshipId} options={settings.pickLists.contactRelationships} onChange={(v) => (v ? patch({ relationshipId: v }) : false)} allowEmpty={false} disabled={ro} />
@@ -108,10 +112,11 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
           </div>
           {noted.includes("reference") ? <TextField label="Reference note" value={rawDate(reference.note)} onCommit={(v) => setReference(() => ({ note: opt(v) }))} disabled={ro} /> : null}
           <h4>Used for</h4>
+          {/* While a job can still come, its use cannot be taken out: nobody sees yet which job that is. */}
           {reference.usedInApplicationIds.length === 0 ? <p className="muted">Not used yet.</p> : (
             <ul>{reference.usedInApplicationIds.map((appId) => (
               <li key={appId}><a href={`#/applications/${appId}`}>{appLabel(appId)}</a>{" "}
-                <button type="button" className="btn ghost" aria-label={`Remove use for ${appLabel(appId)}`} disabled={ro} onClick={() => void setReference((held) => ({ usedInApplicationIds: held.usedInApplicationIds.filter((x) => x !== appId) }))}>×</button></li>
+                <button type="button" className="btn ghost" aria-label={`Remove use for ${appLabel(appId)}`} disabled={ro || isOnItsWay(state, "applications", appId)} onClick={(e) => { goOn(e, { entry: "li", add: "#ref-use-for" }); void setReference((held) => ({ usedInApplicationIds: held.usedInApplicationIds.filter((x) => x !== appId) })); }}>×</button></li>
             ))}</ul>
           )}
           <div className="row">
@@ -129,13 +134,14 @@ export function ContactEditor({ id, onClose }: { id: string; onClose: () => void
       <TextArea label="Notes" rows={6} value={contact.notes} onCommit={(v) => patch({ notes: v })} disabled={ro} />
 
       <h3>Linked applications</h3>
-      {links.asReferrer.length + links.asRecruiter.length === 0 ? <p className="muted">{known ? "Not linked to any application yet. Pick this contact as referrer or recruiter on an application." : NOT_ARRIVED}</p> : (
+      {links.asReferrer.length + links.asRecruiter.length === 0 ? <p className="muted">{knowsApps ? "Not linked to any application yet. Pick this contact as referrer or recruiter on an application." : notAllHere(state)}</p> : (
         <ul>
           {links.asReferrer.map((a) => <li key={`r-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(a.id)}</a> <span className="muted">· referrer</span></li>)}
           {links.asRecruiter.map((a) => <li key={`c-${a.id}`}><a href={`#/applications/${a.id}`}>{appLabel(a.id)}</a> <span className="muted">· recruiter</span></li>)}
         </ul>
       )}
-      {links.asInterviewer.length ? <p className="muted">Interviewer on {links.asInterviewer.length} round(s).</p> : null}
+      {links.asInterviewer.length ? <p className="muted">{asFarAsKnown(state, `Interviewer on ${links.asInterviewer.length} round(s).`, "interviews")}</p>
+        : knowsRounds ? null : <p className="muted">{notAllHere(state, "interviews")}</p>}
     </Drawer>
   );
 }

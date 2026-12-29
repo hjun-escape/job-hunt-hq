@@ -3,6 +3,7 @@ import { saveText } from "../../capabilities/downloads";
 import { buildBackup, inWords, leftOutOf, leftOutSays, missingIn, partsAre, planRestore, validateBackup, type Backup, type RestoreMode, type RestoreStep } from "../../domain/backup";
 import { collectionCsv } from "../../domain/csv";
 import { nowIso } from "../../domain/ids";
+import { notAllHere } from "../../domain/notLoaded";
 import { COLLECTIONS, type CollectionName } from "../../domain/types";
 import { useApp, useAppState, useProfile, useSettings } from "../../store/context";
 import { runRestore, type RestoreProgress } from "../../store/restore";
@@ -11,7 +12,6 @@ import { useConfirm } from "../../ui/Confirm";
 import { Field } from "../../ui/fields";
 import { useToast } from "../../ui/Toast";
 import { UnsentContext } from "../../ui/useUnsent";
-import { NOT_ARRIVED } from "./PickListEditor";
 
 const NOT_COMPLETE = "The tracker is not loaded yet, so a backup would not be complete.";
 /** A full restore deletes the records that the page has. One that has not come in yet, nobody would delete. */
@@ -62,7 +62,7 @@ export function BackupSection() {
   const complete = state.settledOnServer.settings && state.settledOnServer.profile && toExport.every((c) => state.fromServer[c]);
   const noBackup = busy ? RESTORING : complete ? undefined : NOT_COMPLETE;
   const noReplacing = complete ? undefined : SOME_STAY;
-  const noCsv = busy ? RESTORING : state.fromServer[csvCollection] ? undefined : NOT_ARRIVED;
+  const noCsv = busy ? RESTORING : state.fromServer[csvCollection] ? undefined : notAllHere(state);
   const [pending, setPending] = useState<{ backup: Backup; fileName: string } | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [mode, setMode] = useState<RestoreMode>("merge");

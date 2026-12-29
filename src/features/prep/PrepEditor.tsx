@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { rawDate, todayIso } from "../../domain/dates";
+import { missingRecord, recordAt } from "../../domain/notLoaded";
 import { allPatterns, attemptsOf, logAttempt } from "../../domain/prep";
 import { tagsOf } from "../../domain/stage";
 import type { PrepItem, Rating } from "../../domain/types";
@@ -20,8 +21,11 @@ export function PrepEditor({ id, onClose }: { id: string; onClose: () => void })
   const { status, run, erase } = useSaver();
   const confirm = useConfirm();
   const [preview, setPreview] = useState(false);
-  const item = state.prep[id];
-  if (!item) return <Drawer open title="Prep item not found" onClose={onClose}><p className="muted">This item no longer exists.</p></Drawer>;
+  const item = recordAt(state.prep, id);
+  if (!item) {
+    const { title, why } = missingRecord(state, "prep", id);
+    return <Drawer open title={title} onClose={onClose}><p className="muted">{why}</p></Drawer>;
+  }
   const ro = repo.readOnly;
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   type PrepPatch = Partial<PrepItem> | ((current: PrepItem) => Partial<PrepItem>);

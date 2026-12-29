@@ -3,12 +3,14 @@ import { assetsOfKind } from "../../domain/assets";
 import { dayOf, formatDay, rawDate, shortDay, todayIso, usableZone } from "../../domain/dates";
 import { withHidden } from "../../domain/hidden";
 import { formatNormalizedRange, rateOf } from "../../domain/money";
+import { COMPANY_NOT_LOADED, companyLabel, withOnItsWay } from "../../domain/notLoaded";
 import { isRow } from "../../domain/profile";
-import { companyName, movesOf, nameOf, noteInPlace, tagsOf, textOf } from "../../domain/stage";
+import { hasStep, isWaiting, movesOf, nameOf, noteInPlace, stepText, tagsOf, textOf, versionedName } from "../../domain/stage";
 import type { Application, Comp, PickEntry, Rating, Settings } from "../../domain/types";
 import { useApp, useAppState, useSettings } from "../../store/context";
 import { useCapability } from "../../store/useCapability";
 import { DateField, NumberField, RatingField, SelectField, TagInput, TextField, TriStateField, UrlField } from "../../ui/fields";
+import { NothingSaved } from "../../ui/useSaver";
 import { RequirementsPanel } from "../ai/RequirementsPanel";
 import type { PatchApp } from "./ApplicationDetail";
 import { DeadlineField } from "./DeadlineField";
@@ -33,14 +35,16 @@ export function OverviewTab({ app, patch }: { app: Application; patch: PatchApp 
   const sampleCap = useCapability(caps.sample);
   const ro = repo.readOnly;
   const pl = settings.pickLists;
-  const companies = Object.values(state.companies).map((c) => ({ id: c.id, label: nameOf(c) }));
+  const companies = withOnItsWay(Object.values(state.companies).map((c) => ({ id: c.id, label: nameOf(c) })), state, "companies", app.companyId, COMPANY_NOT_LOADED);
   const allAssets = Object.values(state.assets);
-  const resumeOptions = assetsOfKind(allAssets, ["resume", "cv"]).map((a) => ({ id: a.id, label: `${nameOf(a)} (${a.version})` }));
-  const coverOptions = assetsOfKind(allAssets, ["cover-letter"]).map((a) => ({ id: a.id, label: `${nameOf(a)} (${a.version})` }));
+  const resumeOptions = assetsOfKind(allAssets, ["resume", "cv"]).map((a) => ({ id: a.id, label: versionedName(a) }));
+  const coverOptions = assetsOfKind(allAssets, ["cover-letter"]).map((a) => ({ id: a.id, label: versionedName(a) }));
   const contactOptions = Object.values(state.contacts)
     .sort((a, b) => Number(b.companyId === app.companyId) - Number(a.companyId === app.companyId) || a.name.localeCompare(b.name))
-    .map((c) => ({ id: c.id, label: c.companyId && c.companyId !== app.companyId ? `${nameOf(c)} (${companyName(state.companies, c.companyId)})` : nameOf(c) }));
-  const orHidden = (options: PickEntry[], id: string | undefined) => withHidden(options, [id], state.canEdit);
+    .map((c) => ({ id: c.id, label: c.companyId && c.companyId !== app.companyId ? `${nameOf(c)} (${companyLabel(state, c.companyId)})` : nameOf(c) }));
+  /** With the one that is chosen, also when this person does not get it or it has not come in yet. */
+  const withChosen = (options: PickEntry[], list: "assets" | "contacts", id: string | undefined, name: string) =>
+    withOnItsWay(withHidden(options, [id], state.canEdit), state, list, id, `${name} not loaded`);
   const opt = (v: string) => (v.trim() ? v.trim() : undefined);
   const defaultComp = (): Comp => ({ currency: settings.displayCurrency, period: "year" });
   /** The pay of a job. What an import wrote in its place is its note. */
@@ -54,6 +58,19 @@ export function OverviewTab({ app, patch }: { app: Application; patch: PatchApp 
     const exact = byMoves !== null && "day" in byMoves && !byMoves.about;
     return { appliedAt: date, appliedDayUnknown: byMoves && !exact ? true : undefined };
   }, { replace: ["appliedDayUnknown"] });
+  // The text of the next step, its date and its mark belong together: whoever writes one of them writes all three, as they
+  // are when the write begins. Where no step is left, no mark is either. `workedOut`: what follows from the change by itself.
+  const setStep = (change: (cur: Application) => Partial<Application>, workedOut: (keyof Application)[] = ["nextActionWaiting"]) => patch((cur) => {
+    const next = { ...cur, nextActionWaiting: isWaiting(cur), ...change(cur) };
+    return { nextAction: next.nextAction, nextActionDue: next.nextActionDue, nextActionWaiting: isWaiting(next) || undefined };
+  }, { replace: workedOut });
+  // Another text is another step, and that one waits for nobody until someone says so. The first text of a step that was
+  // only a date belongs to that step.
+  const setStepText = (text: string) => setStep((cur) => ({ nextAction: opt(text), ...(["", text.trim()].includes(stepText(cur)) ? {} : { nextActionWaiting: undefined }) }));
+  const setWaiting = (nextActionWaiting: boolean) => setStep((cur) => {
+    if (nextActionWaiting && !hasStep(cur)) throw new NothingSaved("Write the next action first, then tick this.");
+    return { nextActionWaiting };
+  }, []);
   const closed = pl.statuses.find((s) => s.id === app.statusId)?.group !== "open";
   const hasAmounts = comp.min != null || comp.max != null;
   const normalized = formatNormalizedRange(comp, settings);
@@ -93,10 +110,10 @@ export function OverviewTab({ app, patch }: { app: Application; patch: PatchApp 
       <div className="section">
         <h3>Documents and people</h3>
         <div className="grid-2">
-          <SelectField label="Resume version" value={app.resumeAssetId ?? ""} options={orHidden(resumeOptions, app.resumeAssetId)} onChange={(v) => patch({ resumeAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
-          <SelectField label="Cover letter" value={app.coverLetterAssetId ?? ""} options={orHidden(coverOptions, app.coverLetterAssetId)} onChange={(v) => patch({ coverLetterAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
-          <SelectField label="Referrer" value={app.referrerContactId ?? ""} options={orHidden(contactOptions, app.referrerContactId)} onChange={(v) => patch({ referrerContactId: opt(v) })} emptyLabel="No referrer" disabled={ro} />
-          <SelectField label="Recruiter" value={app.recruiterContactId ?? ""} options={orHidden(contactOptions, app.recruiterContactId)} onChange={(v) => patch({ recruiterContactId: opt(v) })} emptyLabel="No recruiter" disabled={ro} />
+          <SelectField label="Resume version" value={app.resumeAssetId ?? ""} options={withChosen(resumeOptions, "assets", app.resumeAssetId, "Resume")} onChange={(v) => patch({ resumeAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
+          <SelectField label="Cover letter" value={app.coverLetterAssetId ?? ""} options={withChosen(coverOptions, "assets", app.coverLetterAssetId, "Cover letter")} onChange={(v) => patch({ coverLetterAssetId: opt(v) })} emptyLabel="None yet" disabled={ro} />
+          <SelectField label="Referrer" value={app.referrerContactId ?? ""} options={withChosen(contactOptions, "contacts", app.referrerContactId, "Contact")} onChange={(v) => patch({ referrerContactId: opt(v) })} emptyLabel="No referrer" disabled={ro} />
+          <SelectField label="Recruiter" value={app.recruiterContactId ?? ""} options={withChosen(contactOptions, "contacts", app.recruiterContactId, "Contact")} onChange={(v) => patch({ recruiterContactId: opt(v) })} emptyLabel="No recruiter" disabled={ro} />
         </div>
         {state.canEdit ? <p className="field-hint">Manage files under <a href="#/assets">Assets</a> and people under <a href="#/contacts">Contacts</a>.</p> : null}
       </div>
@@ -106,8 +123,14 @@ export function OverviewTab({ app, patch }: { app: Application; patch: PatchApp 
         <DeadlineField value={app.deadline} homeTz={settings.homeTz} onCommit={(d) => patch({ deadline: d })} disabled={ro} />
         <div className="grid-3 last-row">
           <DateField label="Applied on" value={app.appliedAt ?? ""} onCommit={(v) => setApplied(opt(v))} note={dayWithoutDate(app, settings)} disabled={ro} />
-          <TextField label="Next action" value={app.nextAction ?? ""} onCommit={(v) => patch({ nextAction: opt(v) })} placeholder="Follow up with recruiter" disabled={ro} />
-          <DateField label="Next action due" value={app.nextActionDue ?? ""} onCommit={(v) => patch({ nextActionDue: opt(v) })} disabled={ro} />
+          <TextField label="Next action" value={app.nextAction ?? ""} onCommit={setStepText} placeholder="Follow up with recruiter" disabled={ro} />
+          <div className="step-due">
+            <DateField label="Next action due" value={app.nextActionDue ?? ""} onCommit={(v) => setStep(() => ({ nextActionDue: opt(v) }))} disabled={ro} />
+            <label className="row">
+              <input type="checkbox" checked={isWaiting(app)} disabled={ro} onChange={(e) => void setWaiting(e.target.checked)} />
+              Waiting for them
+            </label>
+          </div>
         </div>
       </div>
 

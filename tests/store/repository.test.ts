@@ -315,6 +315,48 @@ describe("Repository", () => {
     ]);
   });
 
+  it("remembers which records the page saw go: from the start of a deletion, or once a change found them missing, and until they are kept or saved again", async () => {
+    const { db, store, repo } = await boot();
+    const ends: ((ok: boolean) => void)[] = [];
+    const slow = new Repository({ ...db, doc: (path: string) => {
+      const ref = db.doc(path);
+      return { ...ref, delete: async () => { if (!(await new Promise<boolean>((end) => { ends.push(end); }))) throw { code: "quota_exceeded", message: "" }; await ref.delete(); } };
+    } } as unknown as DB, store, () => NOW);
+    const gone = () => { const { companies, ...rest } = store.getState().gone; return [[...companies], Object.values(rest).reduce((n, ids) => n + ids.size, 0)]; };
+    const co = buildCompany({ name: "Fernway" }, "co_1", NOW), before = store.getState().gone;
+    await repo.create("companies", co);
+    // Nothing was gone, so nothing is told.
+    expect([gone(), store.getState().gone === before]).toEqual([[[], 0], true]);
+    const refused = slow.remove("companies", "co_1").catch((e: RepoError) => e.code);
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    let told = 0;
+    store.subscribe(() => { told++; });
+    expect([gone(), store.getState().companies.co_1.name]).toEqual([[["co_1"], 0], "Fernway"]);
+    ends[0](false);
+    expect([await refused, gone(), told]).toEqual(["quota_exceeded", [[], 0], 1]);
+    const done = slow.remove("companies", "co_1");
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    ends[1](true);
+    await done;
+    expect([gone(), store.getState().companies]).toEqual([[["co_1"], 0], {}]);
+    await repo.create("companies", co);
+    expect(gone()).toEqual([[], 0]);
+    // Another window deletes it, and this page has not heard of that.
+    const page = createStore({ ...store.getState(), companies: { co_1: co } });
+    await db.doc("companies/co_1").delete();
+    await expect(new Repository(db, page, () => NOW).update("companies", "co_1", { hq: "Toronto" })).rejects.toMatchObject({ code: "not_found" });
+    expect([[...page.getState().gone.companies], page.getState().companies]).toEqual([["co_1"], {}]);
+  });
+
+  it("counts a record as gone also while a save of it is on its way or refused, until one was stored", () => {
+    const store = createStore(), body = buildCompany({ name: "Fernway" }, "co_1", NOW), of = { list: "companies", id: "co_1" } as const;
+    const isGone = () => store.getState().gone.companies.has("co_1");
+    store.wrote({ ...of, step: "deleted" });
+    expect((["saving", "refused", "saved"] as const).map((step) => { store.wrote({ ...of, step, body }); return isGone(); })).toEqual([true, true, false]);
+    store.wrote({ ...of, step: "saving", body });
+    expect(isGone()).toBe(false);
+  });
+
   it("rejects writes with read_only once the store is marked read-only", async () => {
     const { repo, store } = await boot();
     store.setState({ readOnly: true });
@@ -330,11 +372,11 @@ describe("who may change the tracker", () => {
 
   /** They change nothing. */
   const READS = ["readOnly", "get"];
-  /** Parts of the methods below. `write` and `writeProfile` end in `send`, which asks `requireDb`, and `change` ends in `write`.
-   * `pageOf`, `readStored`, `readFresh` and `latest` only read. `ask` runs what it is handed, and `apply` works out what is to be
-   * stored. `show` and `drop` only change what the page shows. `restore` only says that the steps it is handed run, and each of
-   * them is one of the methods below. */
-  const PARTS = ["constructor", "requireDb", "requireSettings", "requireProfile", "guard", "serialize", "pageOf", "ask", "apply", "send", "readStored", "readFresh", "latest", "change", "show", "drop", "writeProfile", "restore"];
+  /** Parts of the methods below. `write` and `writeProfile` end in `send`, which asks `requireDb`, and `change` ends in `write`, by
+   * way of `changeInTurn`. `pageOf`, `readStored`, `readFresh` and `latest` only read. `ask` runs what it is handed, and `apply` works
+   * out what is to be stored. `changedByUs` only compares. `show` and `drop` only change what the page shows. `restore` only says that
+   * the steps it is handed run, and each of them is one of the methods below. */
+  const PARTS = ["constructor", "requireDb", "requireSettings", "requireProfile", "guard", "serialize", "pageOf", "ask", "apply", "send", "readStored", "readFresh", "latest", "change", "changeInTurn", "show", "drop", "writeProfile", "restore", "changedByUs"];
   /** Every other method, with a call that changes something. */
   const WRITES: Record<string, (repo: Repository) => Promise<unknown>> = {
     write: (repo) => repo["write"]("companies", company),
@@ -355,6 +397,8 @@ describe("who may change the tracker", () => {
     createPrep: (repo) => repo.createPrep({ kindId: "coding", title: "Two Sum" }),
     changeStatus: (repo) => repo.changeStatus("app_1", "applied"),
     logActivity: (repo) => repo.logActivity("app_1", { type: "note", text: "Called back" }),
+    quick: (repo) => repo.quick("applications", "app_1", ["title"], (app) => ({ ...app, title: "Data Engineer" })),
+    undoQuick: (repo) => repo.undoQuick("applications", "app_1", { fields: { title: { from: "Data Engineer", to: "Backend Engineer" } } }),
   };
 
   const open = (state: { canEdit?: boolean; readOnly?: boolean } = {}) => {
@@ -370,7 +414,7 @@ describe("who may change the tracker", () => {
 
   // `save = async () => ...` in the class body is a method too, but one that stands on the object itself.
   it("has no method outside the prototype, where the list above would miss it", () => {
-    expect(Reflect.ownKeys(new Repository(null, createStore())).map(String).sort()).toEqual(["db", "now", "onTheWay", "own", "store", "writeChains"]);
+    expect(Reflect.ownKeys(new Repository(null, createStore())).map(String).sort()).toEqual(["db", "now", "onTheWay", "own", "pressed", "store", "writeChains"]);
   });
 
   it("is read-only for a viewer, and not for an editor", () => {

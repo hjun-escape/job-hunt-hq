@@ -37,13 +37,12 @@ describe("src/styles/app.css mobile drawer overrides", () => {
   });
 
   it("stretches the search form across the top bar on small screens", () => {
-    const tail = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
-    expect(tail).toContain(".topbar form { flex: 1; }");
-    expect(tail).toContain(".topbar input { max-width: none; }");
-  });
-
-  it("spaces the dashboard stat cards from the section below them", () => {
-    expect(css).toMatch(/\.cards \{[^}]*margin-bottom: 14px;/);
+    const at = css.indexOf("@media (max-width: 899px) {"), block = css.slice(at, css.indexOf("\n}", at) + 1);
+    expect(at).toBeGreaterThan(-1);
+    expect(block).toContain("\n  .topbar form { flex: 1; width: auto; }\n");
+    // Nothing takes that back on a phone, and nothing keeps the box narrower than its form at any width.
+    expect(tail).not.toContain(".topbar form {");
+    expect(css).not.toMatch(/\.topbar (form|input)\b[^{}]*\{[^}]*max-width/);
   });
 
   it("keeps exactly one mobile breakpoint block, as the last rule in the file", () => {

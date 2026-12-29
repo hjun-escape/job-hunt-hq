@@ -9,10 +9,14 @@ interface Props {
   value: string[];
   onChange: (update: (current: string[]) => string[]) => CommitOutcome;
   disabled?: boolean;
+  /** Chosen ones that cannot be pressed, because nobody can tell yet what they are. */
+  locked?: string[];
+  /** What stands there where nothing can be chosen. */
+  none?: string;
 }
 
 /** Multi-select over a pick list as toggle chips; archived options stay visible only while selected. */
-export function MultiPick({ label, options, value, onChange, disabled }: Props) {
+export function MultiPick({ label, options, value, onChange, disabled, locked = [], none = "No options" }: Props) {
   const id = useId();
   const visible = options.filter((o) => !o.archived || value.includes(o.id));
   /** Which way to flip is decided from what the click saw rendered (on vs. off); the flip
@@ -29,12 +33,12 @@ export function MultiPick({ label, options, value, onChange, disabled }: Props) 
         {visible.map((o) => {
           const on = value.includes(o.id);
           return (
-            <button key={o.id} type="button" className={on ? "chip chip-blue chip-toggle" : "chip chip-gray chip-toggle"} aria-pressed={on} disabled={disabled} onClick={() => toggle(o.id)}>
+            <button key={o.id} type="button" className={on ? "chip chip-blue chip-toggle" : "chip chip-gray chip-toggle"} aria-pressed={on} disabled={disabled || locked.includes(o.id)} onClick={() => toggle(o.id)}>
               {o.label}
             </button>
           );
         })}
-        {visible.length === 0 ? <span className="muted">No options</span> : null}
+        {visible.length === 0 ? <span className="muted">{none}</span> : null}
       </div>
     </div>
   );

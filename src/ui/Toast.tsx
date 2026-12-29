@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "./copyText";
+import { useGoOn } from "./useGoOn";
 
 export type ToastKind = "info" | "success" | "error";
 interface ToastItem { id: number; message: string; kind: ToastKind; text?: string }
@@ -15,6 +16,8 @@ export const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  /** The number of the last message. Not taken from the clock: two can come in the same millisecond. */
+  const lastId = useRef(0);
   const dismiss = (id: number) => setItems((list) => list.filter((t) => t.id !== id));
   /** What takes the messages away again. There is nothing to take away, and no list, once the page has gone. */
   const timers = useRef<ReturnType<typeof setTimeout>[] | null>([]);
@@ -24,7 +27,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const api = useMemo<ToastApi>(() => ({
     show(message, kind = "info", text) {
-      const id = Date.now() + Math.random();
+      const id = ++lastId.current;
       setItems((list) => [...list, { id, message, kind, text }]);
       if (!text) timers.current?.push(setTimeout(() => dismiss(id), kind === "error" ? 8000 : 4000));
     },
@@ -33,6 +36,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       else api.show("Could not copy.", "error");
     },
   }), []);
+  const goOn = useGoOn();
   // In a narrow window they scroll. A new one comes in below the others, and has to be seen.
   const list = useRef<HTMLDivElement>(null), newest = items.at(-1)?.id;
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [newest]);
@@ -46,7 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             {t.text ? (
               <div className="row">
                 <button type="button" className="btn" onClick={() => void api.copy(t.text!)}>Copy</button>
-                <button type="button" className="btn" onClick={() => dismiss(t.id)}>Dismiss</button>
+                <button type="button" className="btn" onClick={(e) => { goOn(e, { entry: ".toast" }); dismiss(t.id); }}>Dismiss</button>
               </div>
             ) : null}
           </div>

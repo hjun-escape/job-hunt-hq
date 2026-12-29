@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { DateTime } from "luxon";
-import { dueThisWeek } from "../../src/domain/agenda";
 import { makeDeadline } from "../../src/domain/dates";
 import { defaultSettings } from "../../src/domain/defaults";
 import { buildApplication, buildInterview } from "../../src/domain/factories";
 import { bucketFor, dayAloneOf, formatSlot, groupInterviews, roundsFor, slotOf } from "../../src/domain/interviews";
+import { tasksOf } from "../../src/domain/tasks";
+import { interviewsAhead, standing } from "../../src/domain/upcoming";
 
 const NOW = "2026-09-11T00:00:00.000Z";
 // Friday 2026-09-11 08:00 in Toronto
@@ -22,11 +23,43 @@ describe("bucketFor", () => {
     expect(bucketFor(undefined, "America/Toronto", now)).toBe("unscheduled");
   });
 
+  it("ends the next week with its Sunday, seen from the first and from the last day of this one", () => {
+    // Jan 4, 2027 is a Monday and Jan 10 a Sunday.
+    const seenOn = (today: string, day: string) => bucketFor(z(`${day}T15:00:00.000Z`), "America/Toronto", DateTime.fromISO(`${today}T12:00:00Z`));
+    expect(seenOn("2027-01-04", "2027-01-17")).toBe("nextWeek");
+    expect([seenOn("2027-01-10", "2027-01-11"), seenOn("2027-01-10", "2027-01-18")]).toEqual(["nextWeek", "later"]);
+  });
+
   it("still tells past from coming when the home time zone is unknown", () => {
     // Weeks apart, so that the browser's own zone, which stands in, cannot change the answer.
     expect(bucketFor(z("2026-08-01T15:00:00.000Z"), "KST", now)).toBe("past");
     expect(bucketFor(z("2026-10-01T15:00:00.000Z"), "KST", now)).toBe("later");
     expect(bucketFor(z("2026-09-15T15:00:00.000Z"), "KST", now)).toBe("nextWeek");
+  });
+});
+
+describe("where the clocks go back at midnight", () => {
+  const buckets = (zone: string, when: string, times: string[]) => times.map((time) => bucketFor(z(time, zone), zone, DateTime.fromISO(when)));
+
+  // At 01:00 on Oct 31 it is 00:00 again, so 00:30 comes twice: at 00:30 and at 01:30 in UTC.
+  it("today ends with its own day, also for a round in an hour that comes twice", () => {
+    for (const when of ["2027-10-30T00:30:00Z", "2027-10-30T12:00:00Z", "2027-10-30T23:30:00Z"]) {
+      expect(buckets("Atlantic/Azores", when, ["2027-10-30T23:45:00Z", "2027-10-31T00:30:00Z", "2027-10-31T01:30:00Z"])).toEqual(["today", "thisWeek", "thisWeek"]);
+    }
+    expect(buckets("Atlantic/Azores", "2027-10-31T00:15:00Z", ["2027-10-31T00:30:00Z", "2027-10-31T01:30:00Z", "2027-11-01T00:59:00Z", "2027-11-01T01:00:00Z"])).toEqual(["today", "today", "today", "nextWeek"]);
+  });
+
+  // The clocks seldom do this on a Monday. In 2001 they did in Jerusalem, on Sep 24: 00:30 was at 21:30 and at 22:30 in UTC.
+  it("a week ends with its Sunday", () => {
+    const rounds = ["2001-09-23T20:45:00Z", "2001-09-23T21:30:00Z", "2001-09-23T22:30:00Z"];
+    expect(buckets("Asia/Jerusalem", "2001-09-23T20:30:00Z", rounds)).toEqual(["today", "nextWeek", "nextWeek"]);
+    expect(buckets("Asia/Jerusalem", "2001-09-19T09:00:00Z", rounds)).toEqual(["thisWeek", "nextWeek", "nextWeek"]);
+    expect(buckets("Asia/Jerusalem", "2001-09-12T09:00:00Z", rounds)).toEqual(["nextWeek", "later", "later"]);
+  });
+
+  // In Tehran, the last hour of Sunday, Sep 21 came twice in 2014: 23:30 was at 19:00 and at 20:00 in UTC.
+  it("the next week ends with its Sunday too, also when the last hour of that comes twice", () => {
+    expect(buckets("Asia/Tehran", "2014-09-10T09:00:00Z", ["2014-09-21T19:00:00Z", "2014-09-21T20:00:00Z", "2014-09-21T20:30:00Z"])).toEqual(["nextWeek", "nextWeek", "later"]);
   });
 });
 
@@ -197,20 +230,25 @@ describe("a round whose time is stored without a zone", () => {
     expect(groupInterviews(rounds, HOME, local("2026-12-25T09:00")).today.map((i) => i.id)).toEqual(["before", "seoul", "after"]);
   });
 
-  it("is due this week at that moment, and so is a deadline", () => {
+  it("is due on the dashboard at that moment, from six days before, and so is a deadline", () => {
     const settings = defaultSettings(HOME, NOW);
     const due = (stored: object, from: string) => {
       const job = buildApplication({ companyId: "co_1", title: "Baker", countryId: "CA", channelId: "linkedin", statusId: "saved", deadline: stored } as never, "app_1", NOW);
       const round = buildInterview({ applicationId: "app_1", roundTypeId: "coding", scheduledAt: stored } as never, "iv_1", NOW);
-      return dueThisWeek({ applications: { app_1: job }, companies: {}, contacts: {}, interviews: { iv_1: round } }, settings, local(from)).map((item) => [item.kind, item.at]);
+      const records = { applications: { app_1: job }, companies: {}, contacts: {}, interviews: { iv_1: round } }, utc = (ms: number) => new Date(ms).toISOString();
+      const deadlines = tasksOf(records, settings, local(from)).filter(({ list, over }) => !over && ["today", "next"].includes(list)).map(({ closesAt }) => ["deadline", utc(closesAt)]);
+      const { day, noTimeYet } = standing(round, HOME, local(from));
+      const rounds = interviewsAhead(records, settings, local(from)).filter(({ days }) => days <= 6).map(({ start }) => ["interview", utc(start)]);
+      return [...deadlines, ...rounds, ...(noTimeYet ? [["no time yet", day]] : [])];
     };
     const both = (moment: string) => [["deadline", moment], ["interview", moment]];
     for (const [tz, moment, firstDay, lastDay] of [["Asia/Seoul", "2026-12-25T17:00:00.000Z", "2026-12-19", "2026-12-25"], ["KST", "2026-12-26T07:00:00.000Z", "2026-12-20", "2026-12-26"]]) {
-      const from = (day: string, days = 0) => local(`${day}T09:00`).plus({ days }).toISO()!;
+      const from = (day: string, days = 0) => local(`${day}T01:00`).plus({ days }).toISO()!;
       expect([from(firstDay, -1), from(firstDay), from(lastDay), from(lastDay, 1)].map((time) => due({ at, tz, dateOnly: false }, time))).toEqual([[], both(moment), both(moment), []]);
     }
-    // One that is marked as a day alone is due until the end of that day in Seoul, 10:00 at home.
-    for (const time of ["T00:00:00", "T23:59:59", "T00:00:00+09:00", ""]) expect(due({ at: `2026-12-25${time}`, tz: "Asia/Seoul", dateOnly: true }, "2026-12-25T09:00")).toEqual(both(makeDeadline("2026-12-25", "Asia/Seoul", true).at));
+    // One that is marked as a day alone is due until the end of that day in Seoul, 10:00 at home. The round has no time until then.
+    for (const time of ["T00:00:00", "T23:59:59", "T00:00:00+09:00", ""]) expect(["2026-12-25T09:59", "2026-12-25T10:00"].map((from) => due({ at: `2026-12-25${time}`, tz: "Asia/Seoul", dateOnly: true }, from)))
+      .toEqual([[["deadline", makeDeadline("2026-12-25", "Asia/Seoul", true).at], ["no time yet", "2026-12-25"]], []]);
   });
 });
 

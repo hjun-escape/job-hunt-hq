@@ -9,7 +9,8 @@ export async function copyText(text: string): Promise<boolean> {
     /* fall through to the legacy path */
   }
   try {
-    const ta = document.createElement("textarea");
+    // The hidden box takes the focus, and it goes away with it.
+    const had = document.activeElement, ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
@@ -18,6 +19,7 @@ export async function copyText(text: string): Promise<boolean> {
     ta.select();
     const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
     ta.remove();
+    if (had instanceof HTMLElement) had.focus({ preventScroll: true });
     return ok;
   } catch {
     return false;

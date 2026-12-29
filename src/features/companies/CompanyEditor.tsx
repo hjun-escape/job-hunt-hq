@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { CONTACTS_HIDDEN } from "../../domain/hidden";
+import { missingRecord, notAllHere, recordAt } from "../../domain/notLoaded";
 import { isRow } from "../../domain/profile";
 import { nameOf, noteInPlace, tagsOf, textOf, titleOf } from "../../domain/stage";
 import { listOf } from "../../domain/status";
 import type { Company, LabeledLink, SponsorshipPolicy } from "../../domain/types";
 import { yesOrNo } from "../../domain/whole";
 import { useApp, useAppState, useSettings } from "../../store/context";
+import { maySayNone } from "../../store/store";
 import { useConfirm } from "../../ui/Confirm";
 import { Drawer } from "../../ui/Drawer";
 import { DropDown, Field, TagInput, TextArea, TextField, UrlField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
+import { useGoOn } from "../../ui/useGoOn";
 import { useSaver } from "../../ui/useSaver";
 import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
-import { NOT_ARRIVED } from "../settings/PickListEditor";
 
 const POLICIES = [{ id: "unknown", label: "Unknown" }, { id: "yes", label: "Sponsors" }, { id: "no", label: "Does not sponsor" }];
 
@@ -56,19 +58,17 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   const state = useAppState();
   const settings = useSettings();
   const { status, run, erase } = useSaver();
+  const goOn = useGoOn();
   const confirm = useConfirm();
   const [newSource, setNewSource, sendSource] = useUnsentHere("new source", { label: "", url: "" });
   /** Whether there is a note on all countries, or was one since the drawer opened: its box stays when it is emptied. */
   const [noted, setNoted] = useState(false);
-  const company = state.companies[id];
+  const company = recordAt(state.companies, id);
   const ro = repo.readOnly;
 
   if (!company) {
-    return (
-      <Drawer open title="Company not found" onClose={onClose}>
-        <p className="muted">This company no longer exists.</p>
-      </Drawer>
-    );
+    const { title, why } = missingRecord(state, "companies", id);
+    return <Drawer open title={title} onClose={onClose}><p className="muted">{why}</p></Drawer>;
   }
 
   const noteOnAll = sponsorshipNote(company);
@@ -77,8 +77,8 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
   // An entry that cannot be shown stays as it is stored.
   const sources = listOf(company.sources).flatMap((entry) => sourceOf(entry) ?? []);
   const contacts = Object.values(state.contacts).filter((c) => c.companyId === id).sort((a, b) => a.name.localeCompare(b.name));
-  /** Until then, nobody can say that nothing names this company. */
-  const known = state.fromServer.applications && state.fromServer.contacts;
+  /** Until then, nobody can say that no application or no contact names this company. */
+  const knowsApps = maySayNone(state, "applications"), knowsContacts = maySayNone(state, "contacts"), known = knowsApps && knowsContacts;
   const patch = (p: Partial<Company>) => run(() => repo.update("companies", id, p));
   /** Reads the company at write time, inside its own write chain -- so the sponsorship matrix
    * and the lists never clobber a sibling field that a concurrent write just set. An import can leave out all of them. */
@@ -112,7 +112,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
         <>
           <SaveIndicator status={status} />
           <button type="button" className="btn danger" disabled={!known || linked.length > 0 || contacts.length > 0 || repo.readOnly}
-            title={ro ? undefined : !known ? NOT_ARRIVED : deleteBlockedBy ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
+            title={ro ? undefined : !known ? notAllHere(state) : deleteBlockedBy ? `Reassign or delete its ${deleteBlockedBy} first` : undefined} onClick={() => void remove()}>
             Delete company
           </button>
         </>
@@ -151,7 +151,7 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
           {sources.map((s, i) => (
             <li key={`${s.url}-${i}`}>
               {isSafeUrl(s.url) ? <a href={s.url} target="_blank" rel="noreferrer">{s.label || s.url}</a> : <span>{s.label || s.url}</span>}{" "}
-              <button type="button" className="btn ghost" aria-label={`Remove source ${s.label || s.url}`} disabled={ro} onClick={() => void removeSource(s)}>×</button>
+              <button type="button" className="btn ghost" aria-label={`Remove source ${s.label || s.url}`} disabled={ro} onClick={(e) => { goOn(e, { entry: "li", add: '[aria-label="Source label"]' }); void removeSource(s); }}>×</button>
             </li>
           ))}
         </ul>
@@ -167,13 +167,13 @@ export function CompanyEditor({ id, onClose }: { id: string; onClose: () => void
 
       <TextArea label="Notes" rows={6} value={company.notes} disabled={ro} onCommit={(v) => patch({ notes: v })} />
 
-      <h3>Applications{known ? ` (${linked.length})` : null}</h3>
-      {linked.length === 0 ? <p className="muted">{known ? "None yet." : NOT_ARRIVED}</p> : (
+      <h3>Applications{knowsApps ? ` (${linked.length})` : null}</h3>
+      {linked.length === 0 ? <p className="muted">{knowsApps ? "None yet." : notAllHere(state)}</p> : (
         <ul>{linked.map((a) => <li key={a.id}><a href={`#/applications/${a.id}`}>{titleOf(a)}</a></li>)}</ul>
       )}
 
-      <h3>Contacts{state.canEdit && known ? ` (${contacts.length})` : null}</h3>
-      {!state.canEdit ? <p className="muted">{CONTACTS_HIDDEN}</p> : contacts.length === 0 ? <p className="muted">{known ? <>No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</> : NOT_ARRIVED}</p> : (
+      <h3>Contacts{state.canEdit && knowsContacts ? ` (${contacts.length})` : null}</h3>
+      {!state.canEdit ? <p className="muted">{CONTACTS_HIDDEN}</p> : contacts.length === 0 ? <p className="muted">{knowsContacts ? <>No contacts at this company yet. Add them under <a href="#/contacts">Contacts</a>.</> : notAllHere(state)}</p> : (
         <ul>{contacts.map((c) => <li key={c.id}><a href={`#/contacts/${c.id}`}>{nameOf(c)}</a> <span className="muted">· {settings.pickLists.contactRelationships.find((r) => r.id === c.relationshipId)?.label ?? c.relationshipId}</span></li>)}</ul>
       )}
     </Drawer>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { defaultSettings } from "../../domain/defaults";
 import { nowIso } from "../../domain/ids";
 import { isCurrency } from "../../domain/money";
+import { notAllHere } from "../../domain/notLoaded";
 import { resetPickLists } from "../../domain/pickLists";
 import { numberIn } from "../../domain/status";
 import type { Settings } from "../../domain/types";
@@ -11,18 +12,20 @@ import { Field, NumberField, TextField } from "../../ui/fields";
 import { SaveIndicator } from "../../ui/SaveIndicator";
 import { useToast } from "../../ui/Toast";
 import { namingChoice, useDropDown } from "../../ui/useChosen";
+import { useGoOn } from "../../ui/useGoOn";
 import { useSaver } from "../../ui/useSaver";
 import { lockedBox, useUnsentHere } from "../../ui/useUnsent";
 import { ZoneSelect } from "../../ui/ZoneSelect";
 import { BackupSection } from "./BackupSection";
-import { allArrived, NOT_ARRIVED, PickListEditor } from "./PickListEditor";
+import { allArrived, PickListEditor } from "./PickListEditor";
 import { StorageMeter } from "./StorageMeter";
 
 export function SettingsPage() {
   const { repo, store } = useApp();
   const settings = useSettings();
-  const known = allArrived(useAppState());
+  const state = useAppState(), known = allArrived(state);
   const { status, run, erase } = useSaver();
+  const goOn = useGoOn();
   const confirm = useConfirm();
   const toast = useToast();
   const [fx, setFx, sendFx] = useUnsentHere("new exchange rate", { currency: "", rate: "" });
@@ -98,7 +101,7 @@ export function SettingsPage() {
               {Object.entries(settings.fxRates).map(([cur, rate]) => (
                 <tr key={cur}>
                   <td>{cur}</td><td>{rate}</td>
-                  <td><button type="button" className="btn ghost" aria-label={`Remove ${cur}`} disabled={ro} onClick={() => removeFx(cur)}>Remove</button></td>
+                  <td><button type="button" className="btn ghost" aria-label={`Remove ${cur}`} disabled={ro} onClick={(e) => { goOn(e, { add: '[aria-label="Currency code"]' }); removeFx(cur); }}>Remove</button></td>
                 </tr>
               ))}
             </tbody>
@@ -130,7 +133,7 @@ export function SettingsPage() {
 
       <div className="section">
         <h2>Reset</h2>
-        <button type="button" className="btn danger" onClick={() => void reset()} disabled={!known || ro} title={ro || known ? undefined : NOT_ARRIVED}>Reset settings to defaults</button>
+        <button type="button" className="btn danger" onClick={() => void reset()} disabled={!known || ro} title={ro || known ? undefined : notAllHere(state)}>Reset settings to defaults</button>
       </div>
     </section>
   );

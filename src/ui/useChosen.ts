@@ -19,7 +19,7 @@ interface Row {
 const rowOf = new WeakMap<object, Row>();
 
 /** Why a save failed, for a message that has said already that it did. */
-const reasonOf = (why: unknown): string => (why instanceof RepoError ? why.reason : why instanceof Error ? why.message : "");
+export const reasonOf = (why: unknown): string => (why instanceof RepoError ? why.reason : why instanceof Error ? why.message : "");
 
 /** What is said of a choice with this name that was not saved. */
 export const notSaved = (name: string, why?: unknown): string => [`${name} was not saved.`, reasonOf(why)].filter(Boolean).join(" ");
