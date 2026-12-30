@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (then: () => void) => window.setTimeout(then, FRAME));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
 });
-afterEach(() => { cleanup(); media(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); under = document.body; });
+afterEach(() => { cleanup(); media(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); under = document.body; });
 
 const apps = [app("Oakline"), app("Fernway", "applied"), went("Noru Bank", ["applied", "rejected"]), went("Pinegate", ["applied", "screening", "rejected"]), went("Tallow", ["applied", "screening"], { countryId: "US" })];
 const buttons = () => within(screen.getByRole("group", { name: "Stages" })).getAllByRole("button");
@@ -55,6 +55,7 @@ it("leaves the other two views their addresses, also with a job open", async () 
 });
 it("says where the jobs of a box came from and went on to", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps });
+  await press("Applied (4 jobs)");
   expect(sides("Applied (4 jobs)")).toEqual(["Added 4", "Screening 2", "Waiting for a reply 1", "Rejected 1"]);
   await press("Screening (2 jobs)");
   expect(panel("Screening (2 jobs)")).toEqual(["Tallow Data Engineer Screening", "Pinegate Data Engineer Rejected after Screening", "Applied 2", "Rejected 1", "Still here 1"]);
@@ -89,6 +90,8 @@ it("draws the bands and marks those of the chosen box, with each further stage f
   await openAt(now, { hash: "#/applications?view=flow", apps });
   const bands = () => Array.from(document.querySelectorAll('.flow path[d^="M"]'), (band) => band.getAttribute("class"));
   const pressed = () => boxes().filter((_, i) => buttons()[i].getAttribute("aria-pressed") === "true");
+  expect([bands(), pressed()]).toEqual([["flow-blue on", "flow-gray on", "flow-blue", "flow-amber", "flow-red", "flow-red"], ["Added (5 jobs)"]]);
+  await press("Applied (4 jobs)");
   expect([bands(), pressed()]).toEqual([["flow-blue on", "flow-gray", "flow-blue on", "flow-amber on", "flow-red on", "flow-red"], ["Applied (4 jobs)"]]);
   await press("Rejected (2 jobs)");
   expect([bands(), pressed()]).toEqual([["flow-blue", "flow-gray", "flow-blue", "flow-amber", "flow-red on", "flow-red on"], ["Rejected (2 jobs)"]]);
@@ -187,7 +190,7 @@ it("says whether the chosen box is gone because of the start or because of a fil
   await press("Applied (4 jobs)"); await press("How it started");
   expect([gone(), region("Company site (4 jobs)")]).toEqual([["Applied has no box with this start."], expect.anything()]);
   await press("Company site (4 jobs)"); await press("Every job");
-  expect([gone(), region("Applied (4 jobs)")]).toEqual([["Company site has no box with this start."], expect.anything()]);
+  expect([gone(), region("Added (5 jobs)")]).toEqual([["Company site has no box with this start."], expect.anything()]);
   await press("Not applied yet (1 job)"); country("US");
   expect(gone()).toEqual(["Not applied yet: no jobs here now"]);
   await press("Applied"); // it would have no job with any start
@@ -236,7 +239,7 @@ it("says that the chosen box is gone in the last words that it had, and moves no
   for (const label of ["First call", "Phone call"]) await act(() => db.doc(SETTINGS_PATH).set({ ...named(label) })); // in another window
   expect([region("Phone call (2 jobs)"), shown.mock.calls]).toEqual([expect.anything(), []]);
   await act(() => db.doc(SETTINGS_PATH).set({ ...stages((list) => list.filter(({ id }) => id !== "screening")) }));
-  expect([region("Applied (4 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Phone call: no jobs here now"])]);
+  expect([region("Added (5 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Phone call: no jobs here now"])]);
   await press("Rejected (2 jobs)"); // whatever is chosen next has its own
   fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value: "US" } });
   expect(said()).toEqual(expect.arrayContaining(["Rejected: no jobs here now"]));
@@ -247,6 +250,7 @@ it("tells two stages with one label apart as the board does, but in the boxes th
   expect(boxes()).toEqual(["Added (3 jobs)", "Applied (3 jobs)", "Interview (1 job)", "Interview (own6) (2 jobs)", "Rejected (1 job)"]);
   expect(buttons().map((b) => b.querySelector(".flow-name")?.textContent)).toEqual(["Added", "Applied", "Interview", "Interview", "Rejected"]);
   for (const b of buttons()) expect(b.querySelector(".flow-name")?.getAttribute("dir")).toBe("auto"); // or an Arabic one that is cut would lose its beginning
+  await press("Applied (3 jobs)");
   expect(sides("Applied (3 jobs)")).toEqual(["Added 3", "Interview (own6) 2", "Interview 1"]);
   expect(Array.from(document.querySelectorAll("main details tbody tr"), (tr) => Array.from(tr.children, (td) => td.textContent).join(", "))).toEqual(["Added, Applied, 3", "Applied, Interview, 1", "Applied, Interview (own6), 2", "Interview (own6), Rejected, 1"]);
   await press("Interview (1 job)");
@@ -269,7 +273,7 @@ const sources = [
 ];
 it("can start with how each job started: one box for each channel, with the largest chosen", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: sources });
-  expect([boxes().slice(0, 4), region("Applied (5 jobs)")]).toEqual([["Added (7 jobs)", "Recruiter reached out (1 job)", "Applied (5 jobs)", "Not applied yet (1 job)"], expect.anything()]);
+  expect([boxes().slice(0, 4), region("Added (7 jobs)")]).toEqual([["Added (7 jobs)", "Recruiter reached out (1 job)", "Applied (5 jobs)", "Not applied yet (1 job)"], expect.anything()]);
   await press("Applied");
   expect([boxes(), region("Applied (5 jobs)")]).toEqual([["Applied (5 jobs)", "Screening (3 jobs)", "Waiting for a reply (2 jobs)"], expect.anything()]);
   await press("How it started");
@@ -297,14 +301,14 @@ it("chooses the largest channel also where two are the largest, and the one that
   fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value: "US" } });
   expect(region("Company site (1 job)")).toBeTruthy();
 });
-it("chooses the largest channel with every job too, where nobody applied and recruiters wrote first", async () => {
+it("opens with every job also where nobody applied and only recruiters wrote", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: [app("Oakline"), app("Fernway"), went("Sable Media", ["saved", "screening"], { channelId: "recruiter-inbound" })] });
-  expect([boxes(), region("Recruiter reached out (1 job)")]).toEqual([["Added (3 jobs)", "Recruiter reached out (1 job)", "Not applied yet (2 jobs)", "Screening (1 job)"], expect.anything()]);
+  expect([boxes(), region("Added (3 jobs)")]).toEqual([["Added (3 jobs)", "Recruiter reached out (1 job)", "Not applied yet (2 jobs)", "Screening (1 job)"], expect.anything()]);
 });
 const detour = [
   went("Oakline", ["applied", "oa", "screening"]), went("Fernway", ["applied", "screening"], { countryId: "US" }), went("Tidewater", ["applied", "screening", "oa"], { countryId: "US" }), went("Noru Bank", ["applied", "oa", "screening", "rejected"]),
 ];
-const line = (name: string) => region(name).querySelector("h2 + p")?.textContent;
+const line = (name: string) => region(name).querySelector(".flow-heading + p")?.textContent;
 it("has a second box for a stage that a job came to after a further one, and names it by its way everywhere but in the box itself", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: detour });
   expect(boxes()).toEqual(["Added (4 jobs)", "Applied (4 jobs)", "Screening (2 jobs)", "Online assessment (3 jobs)", "Screening after Online assessment (2 jobs)", "Rejected (1 job)"]);
@@ -318,7 +322,7 @@ it("has a second box for a stage that a job came to after a further one, and nam
   expect(panel("Screening after Online assessment (2 jobs)")).toEqual(["Oakline Data Engineer Screening", "Noru Bank Data Engineer Rejected after Screening", "Online assessment 2", "Rejected 1", "Still here 1"]);
   expect(said()).toEqual(expect.arrayContaining(["Screening after Online assessment: 2 jobs"]));
   fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value: "US" } });
-  expect([region("Applied (2 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Screening after Online assessment: no jobs here now"])]);
+  expect([region("Added (2 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Screening after Online assessment: no jobs here now"])]);
 });
 it("says of a stage with more than one box how many jobs were at it in all, and nothing of another one", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: detour });
@@ -372,6 +376,7 @@ it("has up to fifteen jobs of a box there at once, and from sixteen on ten with 
   await openAt(now, { hash: "#/applications?view=flow", apps: Array.from({ length: 16 }, (_, i) => app(`Firm ${i}`, "applied", { countryId: i < 2 ? "KR" : "CA", channelId: i < 15 ? "referral" : "linkedin" })) });
   const filter = (name: string, value: string) => fireEvent.change(screen.getByRole("combobox", { name: `Filter by ${name}` }), { target: { value } });
   const more = () => screen.queryByRole("button", { name: /^Show/ })?.textContent;
+  await press("Applied (16 jobs)");
   expect([jobs().length, more()]).toEqual([10, "Show 6 more"]);
   await press("Show 6 more");
   expect([jobs().length, more(), document.activeElement?.textContent]).toEqual([16, undefined, "Firm 4 Data Engineer"]); // the first that it brought
@@ -479,8 +484,60 @@ it("has the row of a job that its address opens, also behind the first ten, and 
 });
 it("has the jobs right below the heading, then the button for the rest, and then where they came from and went on to", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps: Array.from({ length: 16 }, (_, i) => app(`Firm ${i}`, "applied")) });
+  await press("Applied (16 jobs)"); // Added has nothing that its jobs came from
   const parts = Array.from(region("Applied (16 jobs)").querySelectorAll("h2, h3, ul, button"), (part) => part.getAttribute("aria-label") ?? (part.matches("ul") ? "" : part.textContent));
-  expect(parts.filter(Boolean)).toEqual(["Applied (16 jobs)", "Jobs", "Show 6 more", "Came from", "Went on to"]);
+  expect(parts.filter(Boolean)).toEqual(["Applied (16 jobs)", "Hide job titles", "Jobs", "Show 6 more", "Came from", "Went on to"]);
+});
+const HIDE = "Hide job titles", SHOW = "Show job titles";
+it("hides the titles of the jobs in the list and in the card, and keeps that for every box, start and visit in this browser", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps });
+  screen.getByRole("button", { name: HIDE }).focus();
+  await press(HIDE);
+  const all = ["Tallow Screening", "Pinegate Rejected after Screening", "Noru Bank Rejected after applying", "Fernway Applied", "Oakline Saved"];
+  expect([jobs(), screen.getByRole("list", { name: "Jobs" }).className]).toEqual([all, "flow-jobs untitled"]);
+  expect([document.activeElement, screen.queryByRole("button", { name: HIDE })]).toEqual([screen.getByRole("button", { name: SHOW }), null]);
+  expect(screen.getByRole("link", { name: "Pinegate" }).getAttribute("href")).toBe("#/applications/Pinegate?view=flow"); // which still opens the job
+  point("Screening (2 jobs)"); await pass(200);
+  expect(card()).toEqual(["Screening 2 jobs", "Tallow | Screening", "Pinegate | Rejected after Screening"]);
+  pointAway(); await pass(1000);
+  await press("Rejected (2 jobs)");
+  expect(jobs()).toEqual(["Pinegate after Screening", "Noru Bank after applying"]);
+  await press("Applied"); await press("Applied (4 jobs)");
+  expect(jobs()).toEqual(all.slice(0, 4));
+  await press("Board view"); await press("Flow view");
+  expect(jobs()).toEqual(all);
+  expect(document.querySelector("main")!.textContent).not.toContain("Data Engineer");
+  cleanup();
+  await openAt(now, { hash: "#/applications?view=flow", apps });
+  expect(jobs()).toEqual(all);
+  await press(SHOW);
+  expect([jobs()[0], screen.queryByRole("button", { name: SHOW })]).toEqual(["Tallow Data Engineer Screening", null]);
+  cleanup();
+  await openAt(now, { hash: "#/applications?view=flow", apps });
+  expect(jobs()[0]).toBe("Tallow Data Engineer Screening");
+});
+it("hides them also in a browser that keeps nothing, for as long as the view is open", async () => {
+  const refuse = () => { throw new DOMException("denied", "SecurityError"); };
+  await openAt(now, { hash: "#/applications?view=flow", apps });
+  vi.stubGlobal("localStorage", { getItem: refuse, setItem: refuse, removeItem: refuse });
+  await press(HIDE); await press("Rejected (2 jobs)");
+  expect(jobs()).toEqual(["Pinegate after Screening", "Noru Bank after applying"]);
+  await press("Board view"); await press("Flow view");
+  expect(jobs()[0]).toBe("Tallow Data Engineer Screening");
+});
+it("changes nothing but the titles: the rows that are there, their order and the open one stay", async () => {
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: sixteen });
+  await press("Show 6 more");
+  await go("#/applications/Firm-2?view=flow"); await act(() => db.doc("applications/Firm-2").update({ statusId: "rejected" })); await leave();
+  const before = jobs();
+  await press(HIDE);
+  expect(jobs()).toEqual(before.map((row) => row!.replace(" Data Engineer", "")));
+  expect(before.length).toBe(16);
+});
+it("has no such button where there is no list", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps: [app("Oakline")] });
+  await press("Applied"); // where nobody applied
+  expect(screen.queryByRole("button", { name: HIDE })).toBeNull();
 });
 it("says why there is no flow", async () => {
   for (const [canEdit, text] of [[true, 'No applications match. Add one with "Add job".'], [false, "No applications match."]] as const) {
@@ -533,7 +590,7 @@ it("shows the jobs of a box on which the pointer rests, with the stage of each",
   await pass(100);
   expect(card()).toEqual(SCREENING);
   expect(document.querySelector(".flow-card")?.getAttribute("aria-hidden")).toBe("true");
-  expect([region("Applied (4 jobs)"), buttons().filter((b) => b.getAttribute("aria-pressed") === "true").length]).toEqual([expect.anything(), 1]); // nothing is chosen by it
+  expect([region("Added (5 jobs)"), buttons().filter((b) => b.getAttribute("aria-pressed") === "true").length]).toEqual([expect.anything(), 1]); // nothing is chosen by it
 });
 it("waits until the pointer stands still, but not for a hand that trembles", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps });
@@ -633,6 +690,139 @@ it("says of a closed job which stage came before its end, and has them in the or
   expect(named()).toEqual(["Oakline after Screening", "Noru Bank before applying"]);
   await press("Accepted (1 job)");
   expect(named()).toEqual(["Sable Media"]);
+});
+it("opens with every job, so that one to which a recruiter wrote first is there too", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps: [...apps, went("Sable Media", ["saved", "screening", "rejected"], { channelId: "recruiter-inbound" })] });
+  expect([region("Added (6 jobs)"), jobs()]).toEqual([expect.anything(), [
+    "Tallow Data Engineer Screening", "Pinegate Data Engineer Rejected after Screening", "Sable Media Data Engineer Rejected after Screening",
+    "Noru Bank Data Engineer Rejected after applying", "Fernway Data Engineer Applied", "Oakline Data Engineer Saved",
+  ]]);
+  await press("Applied"); // the start, which has no box for that one
+  expect([region("Applied (4 jobs)"), jobs().some((row) => row!.startsWith("Sable Media"))]).toEqual([expect.anything(), false]);
+});
+/** So many jobs that got past Applied, half of them closed since, and so many that did not. */
+const mixed = (past: number, others: number) => [
+  ...Array.from({ length: past }, (_, i) => went(`Past ${String(i).padStart(2, "0")}`, i % 2 ? ["applied", "screening"] : ["applied", "screening", "rejected"])),
+  ...Array.from({ length: others }, (_, i) => (i % 2 ? app(`Other ${i}`, "applied") : went(`Other ${i}`, ["applied", "rejected"]))),
+];
+it.each([[13, 40, 13, "Show 40 more"], [4, 40, 10, "Show 34 more"], [0, 40, 10, "Show 30 more"], [13, 6, 13, "Show 6 more"], [13, 5, 18, undefined], [40, 0, 40, undefined], [40, 6, 40, "Show 6 more"]])(
+  "with %i jobs past Applied and %i others it shows %i of them at once", async (past, others, there, text) => {
+    await openAt(now, { hash: "#/applications?view=flow", apps: mixed(past, others) });
+    const more = () => screen.queryByRole("button", { name: /^Show/ })?.textContent, isPast = (row: string | null) => row!.startsWith("Past");
+    expect([jobs().length, more(), jobs().filter(isPast).length]).toEqual([there, text, Math.min(past, there)]); // and none of them below the button
+    if (!text) return;
+    await press(text);
+    expect([jobs().length, more(), document.activeElement]).toEqual([past + others, undefined, screen.getByRole("list", { name: "Jobs" }).querySelectorAll("a")[there]]);
+  });
+it("shows as many of them when the others are gone, by a filter or because the last one is deleted", async () => {
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: [...mixed(18, 0).map((a) => ({ ...a, countryId: "US" })), ...mixed(0, 1)] });
+  expect(jobs().length).toBe(19);
+  const country = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: "Filter by country" }), { target: { value } });
+  country("US");
+  expect([region("Added (18 jobs)"), jobs().length]).toEqual([expect.anything(), 18]);
+  country(""); await act(() => db.doc("applications/Other-0").delete());
+  expect([region("Added (18 jobs)"), jobs().length]).toEqual([expect.anything(), 18]);
+});
+it("counts accepted jobs among those that got past Applied, as the first that are closed", async () => {
+  const accepted = Array.from({ length: 12 }, (_, i) => went(`Taken ${String(i).padStart(2, "0")}`, ["applied", "offer", "accepted"]));
+  await openAt(now, { hash: "#/applications?view=flow", apps: [...mixed(0, 30), ...accepted] });
+  expect(jobs()).toEqual(accepted.map(({ id }) => `${id.replace("-", " ")} Data Engineer Accepted`));
+});
+it("leaves the others behind the button when one is opened that is there already, also below the tenth row", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps: mixed(13, 40) });
+  expect(jobs()[12]).toBe("Past 12 Data Engineer Rejected after Screening");
+  await go("#/applications/Past-12?view=flow");
+  expect([jobs().length, marked()]).toEqual([13, ["Past 12 Data Engineer Rejected after Screening"]]);
+});
+it("brings up a job from behind the button that gets past Applied meanwhile, and moves none that is there already", async () => {
+  const waiting = Array.from({ length: 30 }, (_, i) => app(`Wait ${String(i).padStart(2, "0")}`, "applied"));
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: [...mixed(3, 0), ...waiting] });
+  const before = jobs(), called = (row: string | null) => row!.replace("Applied", "Screening");
+  const call = (name: string) => act(async () => { // in another window, or by the daily check of the mail
+    const { id, ...data } = went(name, ["applied", "screening"]);
+    await db.doc(`applications/${id}`).set(data);
+  });
+  expect([before.length, before[9], screen.getByRole("button", { name: /^Show/ }).textContent]).toEqual([10, "Wait 06 Data Engineer Applied", "Show 23 more"]);
+  await call("Wait 20");
+  expect(jobs()).toEqual([before[0], "Wait 20 Data Engineer Screening", ...before.slice(1, 9)]);
+  await call("Wait 05"); // which is there
+  expect(jobs()).toEqual([before[0], "Wait 20 Data Engineer Screening", ...before.slice(1, 8), called(before[8])]);
+  await press("Added (33 jobs)");
+  expect(jobs().slice(0, 3)).toEqual([before[0], "Wait 05 Data Engineer Screening", "Wait 20 Data Engineer Screening"]);
+});
+it("keeps a job that moved on where it stands, also as others come up above it, and unfolds nothing for it", async () => {
+  const waiting = Array.from({ length: 30 }, (_, i) => app(`Wait ${String(i).padStart(2, "0")}`, "applied"));
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: waiting });
+  const call = (name: string) => act(async () => { const { id, ...data } = went(name, ["applied", "screening"]); await db.doc(`applications/${id}`).set(data); });
+  const more = () => screen.getByRole("button", { name: /^Show \d/ }).textContent, before = jobs(), moved = "Wait 09 Data Engineer Screening";
+  await go("#/applications/Wait-09?view=flow"); await call("Wait 09"); await leave();
+  expect([jobs(), more()]).toEqual([[...before.slice(0, 9), moved], "Show 20 more"]);
+  await call("Wait 20"); // from behind the button
+  expect([jobs(), more()]).toEqual([["Wait 20 Data Engineer Screening", ...before.slice(0, 9), moved], "Show 19 more"]);
+  await act(() => db.doc("companies/Aster").set({ id: "Aster", name: "Aster" })); await call("Aster"); // which is new
+  expect([jobs(), more()]).toEqual([["Aster Data Engineer Screening", "Wait 20 Data Engineer Screening", ...before.slice(0, 9), moved], "Show 19 more"]);
+  await press("Added (31 jobs)");
+  expect([jobs().slice(0, 4), more()]).toEqual([["Aster Data Engineer Screening", moved, "Wait 20 Data Engineer Screening", before[0]], "Show 21 more"]);
+});
+it("whatever comes in, moves on or goes: hides no job past Applied, doubles none, and swaps no two that stay on the page", async () => {
+  const WAYS = [["applied"], ["applied", "screening"], ["applied", "screening", "rejected"], ["applied", "rejected"], ["saved"], ["applied", "offer", "accepted"]];
+  for (let seed = 1; seed <= 6; seed += 1) {
+    let x = seed * 7919;
+    const any = (n: number) => { x = (x * 48271) % 2147483647; return x % n; }, stand = new Map<string, number>();
+    const made = (name: string) => { const way = any(WAYS.length); stand.set(name, way); return went(name, WAYS[way] as string[]); };
+    const db = await openAt(now, { hash: "#/applications?view=flow", apps: Array.from({ length: 8 + any(20) }, (_, i) => made(`Firm ${i}`)) });
+    const names = () => jobs().map((row) => row!.split(" Data")[0]);
+    let shown = names();
+    for (let step = 0; step < 14; step += 1) {
+      const known = [...stand.keys()], name = any(4) ? known[any(known.length)] : `New ${step}`;
+      if (any(6) === 0 && known.includes(name)) { stand.delete(name); await act(() => db.doc(`applications/${name.replace(" ", "-")}`).delete()); }
+      else await act(async () => {
+        const { id, ...data } = made(name);
+        await db.doc(`companies/${id}`).set({ id, name }); await db.doc(`applications/${id}`).set(data);
+      });
+      const next = names(), what = `seed ${seed}, step ${step}, ${name}`, hidden = [...stand.keys()].filter((one) => !next.includes(one));
+      expect([new Set(next).size, next.filter((one) => !stand.has(one))], what).toEqual([next.length, []]);
+      expect(hidden.filter((one) => [1, 2, 5].includes(stand.get(one)!)), what).toEqual([]);
+      expect(hidden.length === 0 || (hidden.length > 5 && next.length >= 10), what).toBe(true);
+      expect(next.filter((one) => shown.includes(one)), what).toEqual(shown.filter((one) => next.includes(one)));
+      shown = next;
+    }
+    cleanup();
+  }
+});
+it("keeps the focus on the button for the titles as another box takes the place of the chosen one", async () => {
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps });
+  await press("Screening (2 jobs)");
+  screen.getByRole("button", { name: "Hide job titles" }).focus(); await press("Hide job titles");
+  for (const id of ["Pinegate", "Tallow"]) await act(() => db.doc(`applications/${id}`).delete());
+  expect([region("Added (3 jobs)"), document.activeElement]).toEqual([expect.anything(), screen.getByRole("button", { name: "Show job titles" })]);
+});
+it("hides none of them where a stage and then a job come in from another window", async () => {
+  const past = Array.from({ length: 12 }, (_, i) => went(`Past ${i}`, ["applied", "screening", "rejected"]));
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: [...past, ...mixed(0, 20)] });
+  await act(() => db.doc(SETTINGS_PATH).set({ ...stages((list) => [{ id: "own", label: "Shortlist", group: "open", stageRank: 1.5, color: "gray" }, ...list]) }));
+  const { id, ...data } = went("Aaa", ["applied", "rejected"]);
+  await act(() => db.doc(`applications/${id}`).set(data));
+  expect(jobs().filter((row) => row!.startsWith("Past")).length).toBe(12);
+});
+it("shows one that rises also where it finds no place among the first, since a stage was taken away meanwhile", async () => {
+  const gone = Array.from({ length: 14 }, (_, i) => went(`Gone ${i}`, ["applied", "rejected"])), waiting = Array.from({ length: 20 }, (_, i) => app(`Wait ${i}`, "applied"));
+  const db = await openAt(now, { hash: "#/applications?view=flow", apps: [...gone, ...waiting, app("Zinnia", "applied")] });
+  await act(() => db.doc(SETTINGS_PATH).set({ ...stages((list) => list.filter(({ id }) => id !== "preparing")) }));
+  const { id, ...data } = went("Zinnia", ["applied", "screening", "rejected"]);
+  await act(() => db.doc(`applications/${id}`).set(data));
+  expect(jobs()).toContain("Zinnia Data Engineer Rejected after Screening");
+  await press("Added (35 jobs)");
+  expect([jobs().length, jobs()[0]]).toEqual([10, "Zinnia Data Engineer Rejected after Screening"]);
+});
+it("keeps as many there while the open job is put back to Applied, until the next press", async () => {
+  await openAt(now, { hash: "#/applications?view=flow", apps: mixed(13, 40) });
+  const before = jobs();
+  await act(async () => screen.getByRole("link", { name: "Past 01 Data Engineer" }).focus()); await go("#/applications/Past-01?view=flow");
+  fireEvent.change(screen.getByRole("combobox", { name: "Application status" }), { target: { value: "applied" } }); await pass(0);
+  expect(jobs()).toEqual(before.map((row) => row!.replace("Past 01 Data Engineer Screening", "Past 01 Data Engineer Applied")));
+  await press("Close"); await press("Added (53 jobs)");
+  expect([jobs().length, screen.getByRole("button", { name: /^Show/ }).textContent]).toEqual([12, "Show 41 more"]);
 });
 it("keeps the jobs of two open stages with one rank apart", async () => {
   const twice = stages((list) => [...list, { id: "chat", label: "Coffee chat", group: "open", stageRank: 4 }]);
@@ -897,7 +1087,7 @@ it("follows a job that changes its stage while it is open", async () => {
 });
 
 /** The page in a window of that height, in pixels, since jsdom has no layout: the chosen box begins that far down, the heading below the flow
- * at 640, and the jobs at 672 with 36 for each. Somebody has scrolled there already, by 100. `moves`: how far it is moved up after that, and
+ * at 640, in a row with a button that begins at 630, and the jobs at 672 with 36 for each. Somebody has scrolled there already, by 100. `moves`: how far it is moved up after that, and
  * how. `inSight`: what the window shows then, above the bar of a phone. `isSlow`: it is not there at once where it glides, but goes only as
  * far as the test lets it, with `glide`. */
 function lay({ height, box, bar = 0, isSlow = false }: { height: number; box: number; bar?: number; isSlow?: boolean }) {
@@ -909,6 +1099,7 @@ function lay({ height, box, bar = 0, isSlow = false }: { height: number; box: nu
   document.documentElement.style.scrollPaddingBottom = bar ? `${bar}px` : "";
   const of = (el: Element): [top: number, height: number] => {
     if (el.matches('.flow-box[aria-pressed="true"]')) return [box, 44];
+    if (el.matches(".flow-heading")) return [630, 44];
     if (el.matches(".flow-panel h2")) return [640, 24];
     if (el.matches(".flow-jobs")) return [672, 36 * el.children.length];
     return el.matches(".flow-jobs li") ? [672 + 36 * Array.from(el.parentElement!.children).indexOf(el), 36] : [0, 0];
@@ -919,7 +1110,7 @@ function lay({ height, box, bar = 0, isSlow = false }: { height: number; box: nu
   });
   const isSeen = (el: Element) => { const { top, bottom } = el.getBoundingClientRect(); return top >= 0 && bottom <= height - bar; };
   const inSight = () => ({
-    box: isSeen(document.querySelector('.flow-box[aria-pressed="true"]')!), heading: isSeen(document.querySelector(".flow-panel h2")!), jobs: Array.from(document.querySelectorAll(".flow-jobs li")).filter(isSeen).length,
+    box: isSeen(document.querySelector('.flow-box[aria-pressed="true"]')!), heading: isSeen(document.querySelector(".flow-heading")!), jobs: Array.from(document.querySelectorAll(".flow-jobs li")).filter(isSeen).length,
   });
   return { moves, inSight, glide };
 }
@@ -945,8 +1136,8 @@ it("moves nothing after a press where all is in sight, or where the box has no r
 it("shows the heading and the first jobs in a window that is too low for them and the box", async () => {
   expect(await pressIn({ height: 524, box: 200 })).toEqual({ by: 192, box: true, heading: true, jobs: 1 }); // one job still fits
   expect(await pressIn({ height: 523, box: 200 })).toEqual({ by: 589, box: false, heading: true, jobs: 12 });
-  expect(await pressIn({ height: 420, box: 200 })).toEqual({ by: 632, box: false, heading: true, jobs: 10 });
-  expect(await pressIn({ height: 60, box: 200 })).toEqual({ by: 632, box: false, heading: true, jobs: 0 });
+  expect(await pressIn({ height: 420, box: 200 })).toEqual({ by: 622, box: false, heading: true, jobs: 10 }); // the button beside the heading begins 8 below the edge
+  expect(await pressIn({ height: 60, box: 200 })).toEqual({ by: 622, box: false, heading: true, jobs: 0 });
 });
 it("counts the bar of a phone as the lower edge after a press", async () => {
   expect(await pressIn({ height: 844, bar: 60, box: 560 })).toEqual({ by: 328, box: true, heading: true, jobs: 12 });
@@ -991,7 +1182,7 @@ it("moves nothing after a second press on a box that lies above the window by th
   await openAt(now, { hash: "#/applications?view=flow", apps: many });
   const { moves } = lay({ height: 420, box: 200 }), shown = watchSight(), name = "Applied (12 jobs)";
   await press(name); await pass(FRAME); // the window is too low for both
-  expect([moves, shown.mock.calls.length]).toEqual([[{ by: 632, behavior: "smooth" }], 1]);
+  expect([moves, shown.mock.calls.length]).toEqual([[{ by: 622, behavior: "smooth" }], 1]);
   for (let i = 0; i < 2; i += 1) { await press(name); await pass(FRAME); }
   expect([moves.length, shown.mock.calls.length]).toEqual([1, 1]);
   act(() => box("Added (12 jobs)").focus()); await press(name); await pass(FRAME); // it does end what is still to come of a focus
@@ -1174,7 +1365,7 @@ it("has its start, its box and all jobs of that again after Back, with the focus
   await openAt(now, { hash: "#/applications?view=flow", apps: sixteen });
   const start = () => within(screen.getByRole("group", { name: "Start with" })).getByRole("button", { pressed: true }).textContent;
   const shown = () => [start(), document.querySelector(".flow-panel h2")!.textContent, jobs().length];
-  const [first, chosen] = [["Every job", "Applied (16 jobs)", 10], ["Applied", "Waiting for a reply (16 jobs)", 16]];
+  const [first, chosen] = [["Every job", "Added (16 jobs)", 10], ["Applied", "Waiting for a reply (16 jobs)", 16]];
   expect(shown()).toEqual(first);
   await press("Applied"); await press("Waiting for a reply (16 jobs)"); await press("Show 6 more");
   const { moves } = lay({ height: 800, box: 560 });
@@ -1237,7 +1428,7 @@ it("says after Back, too, that the chosen box is gone, in the last words that it
   await go("#/companies");
   for (const id of ["Pinegate", "Tallow"]) await act(() => db.doc(`applications/${id}`).delete());
   await travel(-1);
-  expect([region("Applied (2 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Screening: no jobs here now"])]);
+  expect([region("Added (3 jobs)"), said()]).toEqual([expect.anything(), expect.arrayContaining(["Screening: no jobs here now"])]);
 });
 it("opens no card after a press for a box that comes under a pointer that rests, until the pointer is away from where it pressed", async () => {
   await openAt(now, { hash: "#/applications?view=flow", apps });
