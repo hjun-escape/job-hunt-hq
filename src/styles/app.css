@@ -320,6 +320,10 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
 .flow-panel { max-width: 640px; margin: 16px 0; }
 .flow-panel ul { margin: 0 0 12px; padding: 0; list-style: none; }
 .flow-panel .btn { margin-bottom: 12px; }
+.flow-heading { justify-content: space-between; margin-bottom: 8px; }
+.flow-heading h2 { margin: 0; }
+.flow-panel .flow-titles { margin: 0 -6px 0 0; padding: 2px 6px; background: transparent; font-size: 13px; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; } /* its words end where the stages do */
+.flow-panel .flow-titles:hover { color: var(--text); } /* a ground would stay after a tap, as high as a thumb */
 .flow-sides { display: flex; flex-wrap: wrap; gap: 0 32px; }
 .flow-sides > div { flex: 1 1 220px; }
 .flow-sides li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
@@ -327,12 +331,13 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
 /* With room for both, where the jobs came from and went on to stands beside them, which stay as wide as they are elsewhere. */
 @media (min-width: 1100px) {
   .flow-panel { display: grid; grid-template-columns: minmax(0, 640px) minmax(200px, 1fr); gap: 56px; max-width: none; }
-  .flow-sides { display: block; max-width: 300px; }
+  .flow-sides { display: block; max-width: 300px; padding-top: 2px; } /* its first heading then stands level with the other one, beside a button */
 }
 .flow-key { flex: none; width: 10px; height: 10px; background: currentColor; }
 .flow-jobs li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 -8px; padding: 0 8px; border-bottom: 1px solid var(--border); }
 .flow-jobs a { padding: 7px 0; }
 .flow-jobs .muted { flex: none; max-width: 50%; } /* or a long title would break it inside a word */
+.flow-jobs.untitled .muted { max-width: 65%; } /* on one line on a phone, beside the name of a company */
 .flow-jobs .selected { background: var(--surface-2); }
 .flow-jobs .selected a { color: var(--text); }
 .flow-table summary { width: fit-content; padding: 7px 0; cursor: pointer; }

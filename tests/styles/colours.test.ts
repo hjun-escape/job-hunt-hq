@@ -491,7 +491,10 @@ describe("the flow of jobs", () => {
       expect(shown(el.firstElementChild ?? el, "overflow-wrap"), html).toBe("anywhere");
     }
     const place = element('<ul class="flow-jobs"><li><a></a><span class="muted"></span></li></ul>').querySelector(".muted")!;
-    expect([shown(place, "flex"), shown(place, "max-width")]).toEqual(["none", "50%"]); // else "Rejected" breaks in the middle
+    const widths = () => new Set([...WINDOWS, ...FORCED].map((window) => taken(place, "max-width", window)));
+    expect([shown(place, "flex"), widths()]).toEqual(["none", new Set(["50%"])]); // else "Rejected" breaks in the middle
+    place.closest("ul")!.classList.add("untitled"); // beside a company alone
+    expect([shown(place, "flex"), widths()]).toEqual(["none", new Set(["65%"])]);
   });
   it("floats the card of a box over the page, under a record that opens, lets the pointer through, is no wider than the window, and keeps its name on two lines and each job on one", () => {
     const card = element('<div class="flow"><div class="flow-card"><p><b></b> <span class="muted"></span></p><ul><li><span></span><span class="flow-now muted"></span></li></ul></div></div>').querySelector(".flow-card")!;
@@ -515,9 +518,16 @@ describe("the flow of jobs", () => {
     expect([shown(row, "display"), shown(row, "flex-wrap")]).toEqual(["flex", "wrap"]);
     for (const window of WINDOWS) expect([taken(row, "justify-content", window), taken(start, "flex-basis", window)], `${window.width}`).toEqual(["space-between", window.width <= 720 ? "100%" : undefined]);
   });
+  it("has the button for the job titles as a small line of text beside the heading, which has no ground, as that would stay after a tap", () => {
+    const row = element('<section class="flow-panel"><div class="row flow-heading"><h2></h2><button class="btn ghost flow-titles"></button></div></section>'), button = row.querySelector("button")!;
+    expect(["font-size", "color", "text-decoration", "padding"].map((what) => shown(button, what))).toEqual(["13px", "var(--text-muted)", "underline", "2px 6px"]);
+    const look = () => ["background", "border-color", "color"].map((what) => taken(button, what));
+    expect(look()).toEqual(["transparent", "transparent", "var(--text-muted)"]);
+    for (const state of ["data-hover", "data-active"]) { button.setAttribute(state, ""); expect(look(), state).toEqual(["transparent", "transparent", "var(--text)"]); }
+  });
   it("is large enough for a thumb on a phone", () => {
     const phone = WINDOWS.find(({ width }) => width === 390)!;
-    for (const html of ['<div class="row views"><button class="btn"></button></div>', '<div class="chooser"><button class="btn"></button></div>', '<div class="flow-start"><button class="btn"></button></div>', '<section class="flow-panel"><button class="btn"></button></section>', '<details class="flow-table"><summary></summary></details>', '<ul class="flow-jobs"><li><a></a></li></ul>']) {
+    for (const html of ['<div class="row views"><button class="btn"></button></div>', '<div class="chooser"><button class="btn"></button></div>', '<div class="flow-start"><button class="btn"></button></div>', '<section class="flow-panel"><button class="btn"></button></section>', '<section class="flow-panel"><div class="flow-heading"><button class="btn ghost flow-titles"></button></div></section>', '<details class="flow-table"><summary></summary></details>', '<ul class="flow-jobs"><li><a></a></li></ul>']) {
       const el = element(html).querySelector("button, summary, a")!;
       // A line of text is 20px high.
       expect(taken(el, "min-height", phone) ?? `20px and ${taken(el, "padding", phone)}`, html).toMatch(/^(44px|20px and 12px 0)$/);

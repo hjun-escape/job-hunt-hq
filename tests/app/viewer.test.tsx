@@ -130,7 +130,8 @@ const STOPS: Stop[] = [
   page("/applications?view=flow"),
   { name: "/applications?view=flow started", open: async () => {
     await visit("/applications?view=flow");
-    if (screen.queryByRole("button", { name: "How it started" })) await press("How it started"); // an empty tracker has no flow
+    if (!screen.queryByRole("button", { name: "How it started" })) return; // an empty tracker has no flow
+    await press("How it started"); await press("Hide job titles");
   } },
   ...["Overview", "Interviews", "Answers", "Activity", "Notes"].map((name) => tab("/applications/app_1", name)),
   drawer("/applications/app_2"),
@@ -172,11 +173,11 @@ const MAY: Record<string, string[]> = {
   ],
   "/applications?view=board": [...TOP, ...FILTERS],
   "/applications?view=flow": [
-    ...IN_FLOW, ...STARTS, "button Save as picture",
+    ...IN_FLOW, ...STARTS, "button Save as picture", "button Hide job titles",
     ...["Added", "Applied", "Not applied yet", "Waiting for a reply", "Rejected"].map((box) => `button ${box} (jobs)`),
   ],
   "/applications?view=flow started": [
-    ...IN_FLOW, ...STARTS, "button Save as picture", ...["LinkedIn", "Waiting for a reply"].map((box) => `button ${box} (jobs)`),
+    ...IN_FLOW, ...STARTS, "button Save as picture", "button Show job titles", ...["LinkedIn", "Waiting for a reply"].map((box) => `button ${box} (jobs)`),
   ],
   "/applications/app_1 Overview": DETAIL,
   "/applications/app_1 Interviews": DETAIL,

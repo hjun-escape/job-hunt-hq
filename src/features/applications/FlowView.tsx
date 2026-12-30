@@ -16,13 +16,14 @@ import type { Column } from "../../ui/sortRows";
 import { Table } from "../../ui/Table";
 import { useToast } from "../../ui/Toast";
 import { flowPicture, lookOf } from "./flowPicture";
+import { loadTitlesHidden, saveTitlesHidden } from "./titlePrefs";
 
 /** From one column to the next in the drawing, which is stretched to the room that it has. */
 const STEP = 100;
-/** A box with no more jobs than this has all of them there at once: a button for the last two would only be in the way. */
-const AT_ONCE = 15;
-/** So many jobs of a larger box are there before anybody asks for more. */
+/** So many jobs of a box are there before anybody asks for more, and more where that would hide one that got past Applied. */
 const FIRST = 10;
+/** No more jobs than this never wait behind a button, which would only be in the way. */
+const SPARE = 5;
 /** So many jobs the card of a box names. */
 const IN_CARD = 8;
 /** The pointer rests so long on a box, in milliseconds, before its card opens. */
@@ -115,7 +116,7 @@ function usePageMoves(): PageMoves {
      * many are in sight as fit below their heading. */
     const showJobs = (id: string) => {
       const page = document.scrollingElement, box = document.querySelector('.flow-box[aria-pressed="true"]');
-      const heading = document.getElementById(HEADING), jobs = document.querySelector(".flow-jobs");
+      const heading = document.querySelector(".flow-heading"), jobs = document.querySelector(".flow-jobs");
       if (!page || !box || !heading || !jobs?.firstElementChild) return;
       const isGlide = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       if (isGlide && isMoved) {
@@ -152,8 +153,9 @@ function usePageMoves(): PageMoves {
   return moves;
 }
 
-/** A job of a box, with all that says where it stands among the others. `words`: what came before its end, see `beforeEnd`. */
-interface Placed extends Job { part: number; place: number; words: string; isUnnamed: boolean }
+/** A job of a box, with all that says where it stands among the others. `words`: what came before its end, see `beforeEnd`. `isPast`:
+ * whether it is past Applied, or was before its end. In their order these come first. */
+interface Placed extends Job { part: number; place: number; words: string; isPast: boolean; isUnnamed: boolean }
 const IN_PROGRESS = 0, CLOSED = 1, WAITS = 2;
 const partOf = (app: Application, rules: StageRules): number => {
   const progress = progressOf(app, rules);
@@ -171,10 +173,13 @@ function useJobs(box: PlacedBox): Placed[] {
   const settings = useSettings();
   return useMemo(() => {
     const rules = stageRules(settings), board = boardOf(settings)!, lists = { companies, fromServer, restoring, gone };
-    const placed = (app: Application): Placed => ({
-      ...jobOf(app, companies, rules), company: companyLabel(lists, app.companyId), isUnnamed: isOnItsWay(lists, "companies", app.companyId),
-      part: partOf(app, rules), ...beforeEnd(app, board),
-    });
+    const placed = (app: Application): Placed => {
+      const part = partOf(app, rules), end = beforeEnd(app, board);
+      return {
+        ...jobOf(app, companies, rules), company: companyLabel(lists, app.companyId), isUnnamed: isOnItsWay(lists, "companies", app.companyId),
+        ...end, part, isPast: part === IN_PROGRESS || (part === CLOSED && end.place > board.places.get(board.applied.id)!),
+      };
+    };
     return box.apps.map(placed).sort(furthestFirst);
   }, [box, companies, fromServer, restoring, gone, settings]);
 }
@@ -243,6 +248,8 @@ export function FlowView({ apps, emptyText, late, openedId, hrefOf }: Props) {
   // As the page showed it last, and with which start: it is still to be said when no job is there any more, or not even the stage.
   const [last, setLast] = useAtEntry<{ name: string; start: FlowStart }>("flow box last", { name: "", start });
   const [isTableOpen, setTableOpen] = useAtEntry("flow table open", false);
+  /** For somebody who shows the flow to others: the list and the card then name the companies only. */
+  const [isUntitled, setUntitled] = useState(loadTitlesHidden);
   const moves = usePageMoves();
   /** The press that was made just now. One that Back finds again moves nothing: the page goes to where the person was. */
   const isNew = useRef<Press>(undefined);
@@ -264,8 +271,9 @@ export function FlowView({ apps, emptyText, late, openedId, hrefOf }: Props) {
   if (!flow || !applied) return <div className="empty">The flow starts from the stage Applied, and your open stages have none.</div>;
 
   const { layout, boxes, lines } = flow;
-  // Without Applied it is the largest channel, the last one from the top.
-  const chosen: PlacedBox | undefined = found ?? boxes.find(({ kind }) => kind === "applied") ?? boxes.filter(({ kind }) => kind === "source").at(-1) ?? boxes[0];
+  // The box where the flow starts, so no job is missing below it: with every job Added, where also those are to which a recruiter wrote
+  // first. Of the channels it is the largest, the last one from the top.
+  const chosen: PlacedBox | undefined = found ?? (start === "source" ? boxes.filter(({ kind }) => kind === "source").at(-1) : boxes[0]);
   if (found && (found.name !== last.name || start !== last.start)) setLast({ name: found.name, start });
   // A name can go over to another stage of that label once its own has no job any more, and then it would say something wrong of that.
   const gone = boxes.some(({ name }) => name === last.name) ? "The stage you chose has no jobs here now." : isByStart ? `${last.name} has no box with this start.` : `${last.name}: no jobs here now`;
@@ -284,13 +292,16 @@ export function FlowView({ apps, emptyText, late, openedId, hrefOf }: Props) {
       </div>
       {chosen ? (
         <>
-          <Drawing layout={layout} boxes={boxes} chosenId={chosen.id} moves={moves} onPress={(press) => { isNew.current = press; setPressed(press); }} />
+          <Drawing layout={layout} boxes={boxes} chosenId={chosen.id} isUntitled={isUntitled} moves={moves} onPress={(press) => { isNew.current = press; setPressed(press); }} />
           {/* Below the flow, which so stays where it is when the last ones arrive. */}
           {late ? <p className="muted flow-late">{late}</p> : null}
           <p role="status" className={missingId === undefined ? "sr" : "muted"}>
             {found ? `${found.name}: ${jobsIn(found)}` : missingId === undefined ? "" : gone}
           </p>
-          <Chosen key={chosen.id} box={chosen} press={pressed} boxes={boxes} lines={lines} openedId={openedId} hrefOf={hrefOf} />
+          <Chosen
+            key={chosen.id} box={chosen} press={pressed} boxes={boxes} lines={lines} openedId={openedId} hrefOf={hrefOf}
+            isUntitled={isUntitled} onUntitled={(is) => { setUntitled(is); saveTitlesHidden(is); }}
+          />
           <details className="flow-table" open={isTableOpen} onToggle={(e) => setTableOpen(e.currentTarget.open)}>
             <summary>As a table</summary>
             <Table rows={lines} columns={COLUMNS} />
@@ -306,7 +317,7 @@ interface Pointed { id: string; el: Element; y: number }
 
 /** The card of the box under the pointer, and what the boxes have to tell for it. Only a mouse and a pen open one: a finger and the
  * keyboard have the press. */
-function useCard(boxes: PlacedBox[]) {
+function useCard(boxes: PlacedBox[], isUntitled: boolean) {
   const [open, setOpen] = useState<Pointed>();
   /** Where it is, on the whole page. `hasMoved`: whether it moved itself. Safari also tells of a page that moved under it. */
   const pointer = useRef({ x: Infinity, y: Infinity, hasMoved: false });
@@ -345,7 +356,7 @@ function useCard(boxes: PlacedBox[]) {
   const box = boxes.find(({ id }) => id === open?.id);
   if (open && !box) setOpen(undefined); // or it would come back with its box
   return {
-    card: open && box ? <Card box={box} at={open} /> : null,
+    card: open && box ? <Card box={box} at={open} isUntitled={isUntitled} /> : null,
     onPress: () => { pressedAt.current = pointer.current; dismiss(); },
     onPointerEnter: () => { isDismissed.current = false; },
     onPointerMove: (id: string, { currentTarget: el, pointerType, buttons }: ReactPointerEvent) => {
@@ -365,7 +376,7 @@ function useCard(boxes: PlacedBox[]) {
 }
 
 /** The bands as shapes that stretch with the page, and over them the boxes as buttons, whose words nothing stretches. */
-function Drawing({ layout: { columns, height, bands }, boxes, chosenId, moves, onPress }: { layout: FlowLayout; boxes: PlacedBox[]; chosenId: string; moves: PageMoves; onPress: (press: Press) => void }) {
+function Drawing({ layout: { columns, height, bands }, boxes, chosenId, isUntitled, moves, onPress }: { layout: FlowLayout; boxes: PlacedBox[]; chosenId: string; isUntitled: boolean; moves: PageMoves; onPress: (press: Press) => void }) {
   const steps = columns - 1, colorOf = new Map(boxes.map(({ id, color }) => [id, color]));
   // The box that moves nothing when the focus comes to it next. One that is being pressed has to stay under the finger, or the press
   // ends on something else and chooses nothing. And one that kept the focus while the window lost it is told of the focus again when
@@ -376,7 +387,7 @@ function Drawing({ layout: { columns, height, bands }, boxes, chosenId, moves, o
   const isOtherEntry = useRef(false), entry = entryNow();
   useLayoutEffect(() => { isOtherEntry.current = true; }, [entry]); // before a job that closes gives the focus back
   useEffect(() => { queueMicrotask(() => { isOtherEntry.current = false; }); }, [entry]); // after the page has given it, which it does last
-  const { card, onPress: dismiss, onPointerEnter, onPointerMove, onPointerLeave } = useCard(boxes);
+  const { card, onPress: dismiss, onPointerEnter, onPointerMove, onPointerLeave } = useCard(boxes, isUntitled);
   const press = (id: string, el: Element) => {
     if (moves.isOnItsWayTo(id)) return;
     dismiss();
@@ -455,7 +466,7 @@ function placeOf(card: HTMLElement, { el, y }: Pointed, count: number): { rows: 
 }
 
 /** The jobs of the box under the pointer. A press shows the same and more below the flow, so a screen reader hears nothing of it. */
-function Card({ box, at }: { box: PlacedBox; at: Pointed }) {
+function Card({ box, at, isUntitled }: { box: PlacedBox; at: Pointed; isUntitled: boolean }) {
   const card = useRef<HTMLDivElement>(null);
   const jobs = useJobs(box);
   // It is measured with all that it can name, and nobody sees it before it has its place.
@@ -469,7 +480,7 @@ function Card({ box, at }: { box: PlacedBox; at: Pointed }) {
       <p><b dir="auto">{box.name}</b> <span className="muted">{jobsIn(box)}</span></p>
       <ul>
         {named.map((job) => (
-          <li key={job.id}><span dir="auto"><b>{job.company}</b> {job.role}</span><Beside box={box} job={job} className="flow-now muted" /></li>
+          <li key={job.id}><span dir="auto"><b>{job.company}</b>{isUntitled ? null : <> {job.role}</>}</span><Beside box={box} job={job} className="flow-now muted" /></li>
         ))}
       </ul>
       {more > 0 ? <p className="muted">and {more} more. Click for the list.</p> : null}
@@ -478,16 +489,20 @@ function Card({ box, at }: { box: PlacedBox; at: Pointed }) {
 }
 
 /** What the chosen box holds. It is made anew for each box, so that each begins with its first jobs. */
-function Chosen({ box, press, boxes, lines, openedId, hrefOf }: { box: PlacedBox; press: Press | undefined; boxes: PlacedBox[]; lines: Line[] } & Pick<Props, "openedId" | "hrefOf">) {
+function Chosen({ box, press, boxes, lines, openedId, hrefOf, isUntitled, onUntitled }: {
+  box: PlacedBox; press: Press | undefined; boxes: PlacedBox[]; lines: Line[]; isUntitled: boolean; onUntitled: (is: boolean) => void;
+} & Pick<Props, "openedId" | "hrefOf">) {
   const now = useJobs(box);
   // The jobs as the last press found them, and those that came in since as they were then. They say who stands where, so that a job
   // which is rejected from the list stays in its place and the page does not jump.
   const [held, setHeld] = useState({ press, found: now });
-  const found = held.press === press ? held.found : [], known = new Set(found.map(({ id }) => id)), added = now.filter(({ id }) => !known.has(id));
-  if (held.press !== press || added.length > 0) setHeld({ press, found: [...found, ...added].sort(furthestFirst) });
-  const jobs = useMemo(() => {
-    const byId = new Map(now.map((job) => [job.id, job]));
-    return held.found.flatMap(({ id }) => byId.get(id) ?? []);
+  const { jobs, first, risen } = useMemo(() => {
+    const byId = new Map(now.map((job) => [job.id, job])), there = held.found.filter(({ id }) => byId.has(id));
+    return {
+      jobs: there.map(({ id }) => byId.get(id)!),
+      first: Math.max(FIRST, there.map(({ isPast }) => isPast).lastIndexOf(true) + 1),
+      risen: new Set(there.filter(({ id, isPast }) => !isPast && byId.get(id)!.isPast).map(({ id }) => id)), // those that got past Applied since
+    };
   }, [held, now]);
 
   /** The box whose jobs all stand there. Back finds it again. Another box begins with its first jobs, also when it is this one's turn again. */
@@ -499,12 +514,18 @@ function Chosen({ box, press, boxes, lines, openedId, hrefOf }: { box: PlacedBox
   const [lastId, setLastId] = useState(openedId);
   if (held.press !== press || (openedId !== undefined && openedId !== lastId)) setLastId(openedId);
   const list = useRef<HTMLUListElement>(null);
-  const isCut = !isWhole && jobs.length > AT_ONCE, more = isCut ? jobs.length - FIRST : 0;
-  if (isCut && jobs.findIndex(({ id }) => id === lastId) >= FIRST) setWhole();
+  const isCut = !isWhole && jobs.length > first + SPARE, more = isCut ? jobs.length - first : 0;
+  if (isCut && jobs.findIndex(({ id }) => id === lastId) >= first) setWhole();
+  // One that got past Applied while it is on the page keeps its place there, whatever comes in above it. One behind the button comes in
+  // anew, as nobody sees it leave its old place.
+  const hidden = new Set(jobs.slice(jobs.length - more).map(({ id }) => id));
+  const found = held.press !== press ? [] : held.found.filter(({ id }) => !(risen.has(id) && hidden.has(id))).map((job) => (risen.has(job.id) ? { ...job, isPast: true } : job));
+  const known = new Set(found.map(({ id }) => id)), added = now.filter(({ id }) => !known.has(id));
+  if (held.press !== press || added.length > 0 || risen.size > 0) setHeld({ press, found: [...found, ...added].sort(furthestFirst) });
   /** The button is gone then, so the focus goes to the first job that it brought. */
   const showAll = () => {
     flushSync(setWhole);
-    list.current?.querySelectorAll("a")[FIRST]?.focus();
+    list.current?.querySelectorAll("a")[first]?.focus();
   };
 
   const mostFirst = (a: Line, b: Line) => b.count - a.count;
@@ -516,13 +537,17 @@ function Chosen({ box, press, boxes, lines, openedId, hrefOf }: { box: PlacedBox
   return (
     <section className="flow-panel" aria-labelledby={HEADING}>
       <div>
-        <h2 id={HEADING}>{nameOf(box)}</h2>
+        <div className="row flow-heading">
+          <h2 id={HEADING}>{nameOf(box)}</h2>
+          {/* By its id the focus finds it again below another box. */}
+          <button id="flow-titles" type="button" className="btn ghost flow-titles" onClick={() => onUntitled(!isUntitled)}>{isUntitled ? "Show job titles" : "Hide job titles"}</button>
+        </div>
         {/* No job is in two boxes of one stage. */}
         {ofStage.length > 1 ? <p className="muted">{ofStage.reduce((sum, { apps }) => sum + apps.length, 0)} jobs were at {box.stageName} in all.</p> : null}
-        <ul ref={list} className="flow-jobs" role="list" aria-label="Jobs">
+        <ul ref={list} className={isUntitled ? "flow-jobs untitled" : "flow-jobs"} role="list" aria-label="Jobs">
           {jobs.slice(0, jobs.length - more).map((job) => (
             <li key={job.id} className={job.id === openedId ? "selected" : undefined}>
-              <a href={hrefOf(job.id)}><strong>{job.company}</strong> {job.role}</a><Beside box={box} job={job} className="muted" />
+              <a href={hrefOf(job.id)}><strong>{job.company}</strong>{isUntitled ? null : <> {job.role}</>}</a><Beside box={box} job={job} className="muted" />
             </li>
           ))}
         </ul>
