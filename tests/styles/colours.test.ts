@@ -502,7 +502,7 @@ describe("the flow of jobs", () => {
     for (const el of [job, stage]) expect(["overflow", "white-space", "text-overflow"].map((what) => shown(el, what))).toEqual(["hidden", "nowrap", "ellipsis"]);
     expect(["display", "-webkit-box-orient", "-webkit-line-clamp", "overflow", "overflow-wrap"].map((what) => shown(name, what))).toEqual(["-webkit-box", "vertical", "2", "hidden", "anywhere"]);
     expect(taken(name, "white-space")).toBeUndefined();
-    expect([shown(job, "min-width"), shown(stage, "flex"), taken(stage, "max-width")]).toEqual(["0", "none", "45%"]); // the title gives way first
+    expect([shown(job, "min-width"), shown(stage, "flex"), taken(stage, "max-width")]).toEqual(["0", "none", "55%"]); // the title gives way first, but a long stage does not take the whole line
     expect([shown(head, "display"), shown(name, "min-width"), shown(count, "flex")]).toEqual(["flex", "0", "none"]); // and in the first line the name, and not the number
     for (const window of [...WINDOWS, ...FORCED]) expect([taken(card, "width", window), taken(card, "max-width", window)], `${window.width}`).toEqual(["420px", "calc(100% - 16px)"]); // or it would be wider than a phone
   });

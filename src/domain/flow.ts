@@ -153,20 +153,41 @@ function cameFirst(app: Application, board: Board): boolean {
   return highestRank(app, rules) > rankOf(applied.stageRank) || stagesOf(app, rules).some((stage) => stage !== applied && isSent(stage, applied));
 }
 
-/** The boxes one job goes through, from left to right, and none for a job that is not in a flow with this start. They are its stages in
- * the order in which it came to each of them last, see `wayOf` and `boxesOn`. Whether it was applied to is what `reachedApplied` says,
- * open or closed. So closing a job whose moves tell its whole way never changes that. A job where a recruiter came first goes through
- * the box of that channel in place of Applied, and through no stage only because every job does: nobody read an application. */
+/** Whether a job was applied to or a recruiter wrote first, `hasBegun`, and the stages after Applied on its way, in the order in which it
+ * came to each of them last, see `wayOf`. Whether it was applied to is what `reachedApplied` says, open or closed. So closing a job whose
+ * moves tell its whole way never changes that. A job where a recruiter came first goes through no stage only because every job does:
+ * nobody read an application. */
+function courseOf(app: Application, board: Board): { hasBegun: boolean; isFirst: boolean; way: StatusEntry[] } {
+  if (!reachedApplied(app, board.settings)) return { hasBegun: false, isFirst: false, way: [] };
+  const group = board.rules.status(app.statusId)?.group, isFirst = cameFirst(app, board);
+  const been = wayOf(app, board), guessed = group === "open" ? undefined : stageOfRank(app, board); // an open job is where it is
+  const known = guessed ? [...been, guessed] : been;
+  return { hasBegun: true, isFirst, way: isFirst ? known : withEvery(known, group === "won", board) };
+}
+
+/** What a closed job came from when it ended, as its last band in the flow says it. `place`: where that stands among the stages, only for
+ * comparing: before all of them for a job that nobody applied to, and after them for one that was won. `words`: to be read behind the
+ * stage that it ended at, as in "Rejected after Screening". They are empty for a job that is open or was won, for one at a stage that is
+ * gone, which may be no end at all, and where a recruiter wrote first and no more is known. */
+export function beforeEnd(app: Application, board: Board): { place: number; words: string } {
+  const { hasBegun, isFirst, way } = courseOf(app, board), group = board.rules.status(app.statusId)?.group, last = way.at(-1);
+  const words = last ? `after ${labelOf(last)}` : !hasBegun ? "before applying" : isFirst ? "" : "after applying";
+  return {
+    place: group === "won" ? Infinity : hasBegun ? board.places.get((last ?? board.applied).id)! : -1,
+    words: group === undefined || group === "open" || group === "won" ? "" : words,
+  };
+}
+
+/** The boxes one job goes through, from left to right, and none for a job that is not in a flow with this start: those of its way, see
+ * `courseOf` and `boxesOn`. A job where a recruiter came first goes through the box of that channel in place of Applied. */
 function pathOf(app: Application, board: Board, start: FlowStart): Stop[] {
-  const { settings, rules, applied } = board;
+  const { rules, applied } = board, { hasBegun, isFirst, way } = courseOf(app, board);
   const now = rules.status(app.statusId), end = now ? idOf(now) : UNKNOWN;
   const open = now?.group === "open", added = start === "all" ? [{ id: ADDED }] : [];
-  if (!reachedApplied(app, settings)) return start === "all" ? [{ id: ADDED }, { id: open ? NOT_YET : end }] : [];
+  if (!hasBegun) return start === "all" ? [{ id: ADDED }, { id: open ? NOT_YET : end }] : [];
 
-  const isFirst = cameFirst(app, board), channel = textOf(app.channelId);
+  const channel = textOf(app.channelId);
   if (isFirst && start === "applied") return [];
-  const been = wayOf(app, board), guessed = open ? undefined : stageOfRank(app, board); // an open job is where it is
-  const known = guessed ? [...been, guessed] : been, way = isFirst ? known : withEvery(known, now?.group === "won", board);
   const path = [...added, isFirst || start === "source" ? { id: boxOfChannel(channel), channel } : { id: idOf(applied) }, ...boxesOn(way, board)];
   return open && way.length > 0 ? path : [...path, { id: open ? WAITING : end }];
 }

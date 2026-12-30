@@ -315,7 +315,7 @@ label.row { flex-wrap: nowrap; } /* words that take two lines stay beside their 
 .flow-card li { display: flex; justify-content: space-between; gap: 16px; }
 .flow-card p > b { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .flow-card li > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.flow-now { flex: none; max-width: 45%; }
+.flow-now { flex: none; max-width: 55%; } /* room for "Withdrawn after Online assessment" */
 .flow-card b { font-weight: 600; }
 .flow-panel { max-width: 640px; margin: 16px 0; }
 .flow-panel ul { margin: 0 0 12px; padding: 0; list-style: none; }
